@@ -106,6 +106,23 @@ def test_process_refuses_protected_files_and_forbidden_words(box):
     assert not (box / "work" / "repo" / ".github" / "ci.yml").exists()  # undone
 
 
+def test_a_failed_job_does_not_block_the_next(box):
+    def half(repo):  # unfinished edits that break the tests, left behind by the failed job
+        (repo / "calc.py").write_text("def add(a, b):\n    return 0\n")
+        (repo / "notes.txt").write_text("wip\n")
+
+    agent, _ = _agent([half])
+    assert not asyncio.run(devbox.process(_job(), agent=agent, token="tok", publish=lambda: {}))["ok"]
+
+    def good(repo):
+        assert not (repo / "notes.txt").exists() and "return a + b" in (repo / "calc.py").read_text()  # clean start
+        (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n")
+
+    agent, _ = _agent([good])
+    res = asyncio.run(devbox.process(_job() | {"id": "q008"}, agent=agent, token="tok", publish=lambda: {"number": 1}))
+    assert res["ok"]
+
+
 def test_process_needs_token_and_repo(box):
     assert "トークン" in asyncio.run(devbox.process(_job(), token=""))["error"]
     assert "リポジトリ" in asyncio.run(devbox.process(_job() | {"repo_slug": ""}, token="t"))["error"]

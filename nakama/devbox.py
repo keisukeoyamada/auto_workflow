@@ -228,7 +228,10 @@ def prepare(slug: str, branch: str) -> None:
                 pass
         git("clone", "-q", f"https://github.com/{slug}.git", str(repo), cwd=WORK)
     git("fetch", "-q", "origin", "main")
-    git("checkout", "-q", "-B", branch, "origin/main")
+    # Start from a clean tree: a failed job leaves its unfinished edits behind, which would block the checkout.
+    git("reset", "-q", "--hard")
+    git("clean", "-q", "-fdx")
+    git("checkout", "-q", "-f", "-B", branch, "origin/main")
     git("reset", "-q", "--hard", "origin/main")
     git("clean", "-q", "-fdx")
 
