@@ -2218,10 +2218,22 @@ function crPaintNow() {
       : `<button class="btn primary" id="cr-close" ${s.can_close ? "" : "disabled"} title="${esc(s.problems.join(" / "))}">確定</button>`}
       <button class="btn" id="cr-export">CSV に書き出す</button>${s.closed ? "" : ' <button class="btn" id="cr-delete">この月を削除</button>'}</span></h2>
     ${crApprovals(s)}
+    ${crTransfers(s)}
     ${s.problems.length && !s.closed ? `<div class="cal-legend" style="clear:both">確定の前に: ${s.problems.map(esc).join(" / ")}</div>` : ""}
     ${s.source ? `<div class="cal-legend">取り込み元: ${esc(s.source.file)}（${esc((s.source.imported_at || "").replace("T", " "))}）</div>` : ""}</div>`;
   main.innerHTML = crSteps(s) + upload + head + tiles + `<div class="card" id="cr-table"></div>` + crMonthList();
   crPaintTableNow();
+}
+// After closing: who has transferred / received what (owner ticks both sides; the family has no input here).
+function crTransfers(s) {
+  if (GUEST_TABS.length || !s.closed || !s.settlement) return "";  // owner only: a guest login gets no checklist
+  const c = state.crCfg, name = k => k === "shared" ? c.shared_label : ((c.members.find(m => m.key === k) || {}).label || k);
+  const st = s.settlement, at = x => x ? esc(x.at.replace("T", " ").slice(5, 16)) : "";
+  const box = (i, side, label) => `<label style="margin-right:12px"><input type="checkbox" data-crtr="${esc(i.key)}" data-side="${side}" ${i[side] ? "checked" : ""}> ${label} ${at(i[side])}</label>`;
+  const rows = s.transfers.map(i => `<tr><td>${esc(name(i.key))}</td><td class="num">${yen(i.amount)}</td>
+    <td>${box(i, "paid", "振り込んだ")}${box(i, "received", "受け取った")}</td><td>${i.done ? '<span class="pill ok">済</span>' : ""}</td></tr>`).join("");
+  return `<div style="clear:both;margin-top:8px"><b>振込チェックリスト</b> ${st.complete ? '<span class="pill ok">精算完了</span>' : `<span class="pill open">振込確認中 あと ${st.remaining} 件</span>`}
+    <div class="tablewrap"><table data-filtered="1"><tr><th>相手</th><th class="num">入金額</th><th>確認</th><th></th></tr>${rows}</table></div></div>`;
 }
 // Every month side by side (newest first); a row opens that month.
 function crMonthList() {
@@ -2231,7 +2243,7 @@ function crMonthList() {
   const row = m => {
     const billedOk = m.billed === null || m.billed === undefined ? "" : m.billed === m.statement_total ? " ✓" : " ⚠";
     return `<tr data-crgo="${esc(m.month)}" class="${m.month === state.crMonth ? "crcur" : ""}" style="cursor:pointer">
-      <td>${esc(m.month)}</td><td>${m.closed ? '<span class="pill ok">確定</span>' : m.unchecked ? `<span class="pill open">未確認 ${m.unchecked}</span>` : '<span class="pill">作業中</span>'}</td>
+      <td>${esc(m.month)}</td><td>${m.closed ? '<span class="pill ok">確定</span>' + (m.settlement && !GUEST_TABS.length ? (m.settlement.complete ? ' <span class="pill ok">精算完了</span>' : ' <span class="pill open">振込確認中</span>') : "") : m.unchecked ? `<span class="pill open">未確認 ${m.unchecked}</span>` : '<span class="pill">作業中</span>'}</td>
       <td class="num">${yen(m.statement_total)}</td><td class="num">${m.billed === null || m.billed === undefined ? "—" : yen(m.billed) + billedOk}</td>
       <td class="num">${yen(m.deposit.a)}</td><td class="num">${yen(m.deposit.b)}</td><td class="num">${yen(m.total.shared)}</td>
       <td class="num">${m.balance === null || m.balance === undefined ? "—" : yen(m.balance)}</td><td class="num">${yen(m.deposit.shared)}</td>
@@ -2299,7 +2311,7 @@ function crPaintTableNow() {
 }
 function crSyncMonth(s) {  // keep the month picker and the month list current after a save
   const m = (state.crMonths || []).find(x => x.month === s.month);
-  if (m) for (const k of ["unchecked", "billed", "balance", "total", "deposit", "statement_total", "excluded", "closed", "approvals"]) m[k] = s[k];
+  if (m) for (const k of ["unchecked", "billed", "balance", "total", "deposit", "statement_total", "excluded", "closed", "approvals", "settlement"]) m[k] = s[k];
 }
 async function crUpdate(ids, change) {
   try {
@@ -2333,7 +2345,7 @@ document.addEventListener("click", async ev => {
   const step = ev.target.closest("[data-crstep]");
   document.querySelectorAll(".crstep.open").forEach(el => { if (el !== step) el.classList.remove("open"); });
   if (step) { step.classList.toggle("open"); return; }
-  const t = ev.target.closest("[data-crsplit],[data-crbulk],[data-crexclude],#cr-import,#cr-close,#cr-reopen,#cr-export,#cr-delete,#cr-approve,#cr-unapprove");
+  const t = ev.target.closest("[data-crtr],[data-crsplit],[data-crbulk],[data-crexclude],#cr-import,#cr-close,#cr-reopen,#cr-export,#cr-delete,#cr-approve,#cr-unapprove");
   if (!t || t.disabled) return;
   const s = state.crData;
   if (t.id === "cr-approve" || t.id === "cr-unapprove") {
@@ -2343,6 +2355,11 @@ document.addEventListener("click", async ev => {
       state.crData = await api("/api/credit/approve", { month: s.month, approved: on }); crSyncMonth(state.crData); crPaint();
       toast(on ? "承認しました" : "承認を取り消しました");
     } catch (e) { toast(e.message); }
+    return;
+  }
+  if (t.dataset.crtr) {
+    try { state.crData = await api("/api/credit/transfer", { month: s.month, key: t.dataset.crtr, side: t.dataset.side, checked: t.checked }); crSyncMonth(state.crData); crPaint(); }
+    catch (e) { toast(e.message); renderCredit(true); }
     return;
   }
   if (t.dataset.crsplit) { crUpdate([t.dataset.crid], { split: t.dataset.crsplit }); return; }

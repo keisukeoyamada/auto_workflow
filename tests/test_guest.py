@@ -177,3 +177,21 @@ def test_guest_sees_only_family_requests(server, tmp_path, monkeypatch):
         assert len(devreq.for_family()) == 3
     finally:
         srv.shutdown()
+
+
+def test_guest_cannot_tick_transfer_checklist(server):
+    token = _token(_req(server, "GET", "/", pw="guest-pw")[1])
+    body = {"month": "202601", "key": "a", "side": "paid", "checked": True}
+    code, text = _req(server, "POST", "/api/credit/transfer", pw="guest-pw", token=token, body=body)
+    assert code == 403 and "forbidden" in text
+    token = _token(_req(server, "GET", "/", pw="owner-pw")[1])
+    # the owner passes the login check: whatever the credit layer answers (e.g. disabled), it is not the guest rejection
+    code, text = _req(server, "POST", "/api/credit/transfer", pw="owner-pw", token=token, body=body)
+    assert "forbidden for this login" not in text
+
+
+def test_checklist_ui_is_hidden_from_guest_login(server):
+    page = _req(server, "GET", "/", pw="guest-pw")[1]
+    assert 'const GUEST_TABS = "credit".split' in page
+    assert "if (GUEST_TABS.length || !s.closed || !s.settlement) return" in page  # no checklist for a guest
+    assert "m.settlement && !GUEST_TABS.length" in page  # nor the pills in the month list
