@@ -2803,6 +2803,14 @@ class _Handler(BaseHTTPRequestHandler):
             from . import credit
             self._dispatch(lambda: credit.approve(str(body.get("month", "")), self._me(), bool(body.get("approved", True)),
                                                   required=self._approvers()))
+        elif url.path == "/api/credit/transfer":
+            from . import credit
+            if self._role() == "guest":  # owner-only: the family has no way to tick these
+                self._send(403, {"error": "forbidden for this login"})
+                return
+            self._dispatch(lambda: credit.set_transfer(str(body.get("month", "")), str(body.get("key", "")),
+                                                       str(body.get("side", "")), bool(body.get("checked")),
+                                                       required=self._approvers()))
         elif url.path == "/api/credit/delete":
             from . import credit
             self._dispatch(lambda: credit.delete_month(str(body.get("month", ""))))

@@ -540,6 +540,37 @@ def parts(r: dict[str, Any]) -> tuple[int, int, int]:
     return a, b, amount - a - b
 
 
+TRANSFER_SIDES = ("paid", "received")  # 振り込んだ (sender) / 受け取った (receiver), each ticked by that side
+
+
+def transfers(st: dict[str, Any], deposit: dict[str, Any]) -> list[dict[str, Any]]:
+    """Checklist of the transfers of a closed month: one row per party whose deposit is not 0.
+    Saved ticks count only while the amount is the one they were made for."""
+    if not st.get("closed"):
+        return []
+    saved = st.get("transfers") or {}
+    out = []
+    for key in ("a", "b", "shared"):
+        amount = deposit.get(key)
+        if not amount:
+            continue
+        old = saved.get(key) or {}
+        same = old.get("amount") == amount
+        item = {"key": key, "amount": amount}
+        for side in TRANSFER_SIDES:
+            item[side] = (old.get(side) or None) if same else None
+        item["done"] = bool(item["paid"] and item["received"])
+        out.append(item)
+    return out
+
+
+def settlement(items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not items:
+        return None
+    left = sum(1 for i in items if not i["done"])
+    return {"complete": left == 0, "remaining": left, "total": len(items)}
+
+
 def summarize(st: dict[str, Any], required: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """`required` = who must approve before the month can be closed: [{"role", "name", "color"}, ...]."""
     order = {"a": 0, "b": 1}
@@ -570,12 +601,14 @@ def summarize(st: dict[str, Any], required: list[dict[str, Any]] | None = None) 
     waiting = [u["name"] for u in required if u["role"] not in approvals]
     if waiting:
         problems.append("承認待ち: " + "・".join(waiting))
+    deposit = {"a": total["a"], "b": total["b"],
+               "shared": None if balance is None else total["shared"] - int(balance)}
+    items = transfers(st, deposit)
     return {
         "month": st["month"], "closed": bool(st.get("closed")), "closed_at": st.get("closed_at"),
         "billed": billed, "balance": balance, "source": st.get("source"),
         "rows": rows, "total": total, "excluded": excluded, "statement_total": statement_total,
-        "deposit": {"a": total["a"], "b": total["b"],
-                    "shared": None if balance is None else total["shared"] - int(balance)},
+        "deposit": deposit, "transfers": items, "settlement": settlement(items),
         "unchecked": unchecked, "negative_shared": over,
         "can_close": not problems, "problems": problems,
         "approvals": approvals, "approvers": required,
@@ -595,7 +628,7 @@ def months() -> dict[str, Any]:
         except (OSError, ValueError, KeyError):
             continue
         out.append({k: s[k] for k in ("month", "closed", "billed", "balance", "total", "deposit", "unchecked",
-                                       "statement_total", "excluded", "approvals")})
+                                       "statement_total", "excluded", "approvals", "settlement")})
     return {"config": public_config(), "months": out}
 
 
@@ -704,6 +737,27 @@ def approve(month: str, who: dict[str, Any], approved: bool = True, now: datetim
     return month_view(month, required)
 
 
+def set_transfer(month: str, key: str, side: str, checked: bool, now: datetime | None = None,
+                 required: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Tick (or untick) one side of one transfer of a closed month."""
+    _require_enabled()
+    if side not in TRANSFER_SIDES:
+        raise ValueError("チェックの種類が不正です")
+    with _lock:
+        st = _load(month)
+        if not st.get("closed"):
+            raise ValueError(f"{month} は確定前です（振込チェックは確定後に使います）")
+        items = {i["key"]: i for i in summarize(st)["transfers"]}
+        if key not in items:
+            raise ValueError("対象の振込が見つかりません（再読み込みしてください）")
+        # rewrite the whole list for the current amounts so stale ticks never linger
+        saved = {k: {"amount": i["amount"], "paid": i["paid"], "received": i["received"]} for k, i in items.items()}
+        saved[key][side] = {"at": (now or datetime.now()).isoformat(timespec="seconds")} if checked else None
+        st["transfers"] = saved
+        _save(st)
+    return month_view(month, required)
+
+
 def export_csv(month: str) -> dict[str, Any]:
     """The month as a CSV laid out like the hand-made sheet (UTF-8 with BOM so Excel opens it)."""
     _require_enabled()
@@ -739,6 +793,7 @@ def close(month: str, closed: bool, now: datetime | None = None,
             st["closed"], st["closed_at"] = True, (now or datetime.now()).isoformat(timespec="seconds")
         else:
             st["closed"], st["closed_at"] = False, None
+            st.pop("transfers", None)  # ticks belong to the closed amounts: reopening clears them
         _save(st)
     if closed:  # keep a plain copy next to the data, readable even without Nakama
         out = DIR / "exports"

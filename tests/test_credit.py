@@ -284,3 +284,52 @@ def test_memo_on_the_joint_account_label(cfg):
     assert credit.set_note("shared", "")["notes"] == {}  # empty removes it
     with pytest.raises(ValueError):
         credit.set_note("other", "x")
+
+
+def _closed_month(cfg):
+    credit.import_csv("statement.csv", _b64(CSV_SECTIONS), now=datetime(2026, 10, 20))
+    ids = [x["id"] for x in credit.month_view("202610")["rows"]]
+    credit.update_rows("202610", ids, {"checked": True})
+    credit.update_rows("202610", ids[:1], {"split": "a"})
+    credit.update_rows("202610", ids[1:], {"split": "shared"})
+    credit.set_meta("202610", balance="500", billed="3001")
+    return credit.close("202610", True, now=datetime(2026, 10, 21))
+
+
+def test_transfer_checklist_flow(cfg):
+    credit.import_csv("statement.csv", _b64(CSV_SECTIONS), now=datetime(2026, 10, 20))
+    with pytest.raises(ValueError, match="確定前"):  # no checklist before closing
+        credit.set_transfer("202610", "a", "paid", True)
+    assert credit.month_view("202610")["transfers"] == []
+    credit.delete_month("202610")
+    v = _closed_month(cfg)
+    # only parties whose deposit is not 0 get a row (B pays nothing), all unchecked
+    assert [(t["key"], t["amount"], t["paid"], t["received"]) for t in v["transfers"]] == [
+        ("a", 1000, None, None), ("shared", 2001 - 500, None, None)]
+    assert v["settlement"] == {"complete": False, "remaining": 2, "total": 2}
+    now = datetime(2026, 10, 22, 8, 0)
+    v = credit.set_transfer("202610", "a", "paid", True, now=now)
+    assert not v["transfers"][0]["done"] and v["settlement"]["remaining"] == 2  # one side only
+    v = credit.set_transfer("202610", "a", "received", True, now=now)
+    assert v["transfers"][0]["done"] and v["transfers"][0]["paid"]["at"] == "2026-10-22T08:00:00"
+    assert credit.month_view("202610")["settlement"]["remaining"] == 1  # persisted
+    credit.set_transfer("202610", "shared", "paid", True)
+    v = credit.set_transfer("202610", "shared", "received", True)
+    assert v["settlement"]["complete"]
+    assert credit.months()["months"][0]["settlement"]["complete"]
+    v = credit.set_transfer("202610", "shared", "received", False)  # can be unticked
+    assert not v["settlement"]["complete"]
+    with pytest.raises(ValueError):
+        credit.set_transfer("202610", "b", "paid", True)  # 0 yen: no row
+    v = credit.close("202610", False)  # reopening clears every tick; closing again starts blank
+    assert v["transfers"] == [] and v["settlement"] is None
+    v = credit.close("202610", True)
+    assert all(not t["paid"] and not t["received"] for t in v["transfers"])
+
+
+def test_closed_month_without_transfer_data_still_opens(cfg):
+    _closed_month(cfg)
+    st = credit._load("202610")
+    st.pop("transfers", None)
+    credit._save(st)
+    assert len(credit.month_view("202610")["transfers"]) == 2
