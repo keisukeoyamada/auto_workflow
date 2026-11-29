@@ -52,6 +52,23 @@ def test_triage_writes_spec_and_asks_back(env):
     assert devtriage.state()["at"] and devtriage.state()["pending"] == 0
 
 
+def test_no_ask_policy_only_for_marked_requests(env):
+    a = devreq.add("表示を変えたい。聞き返し不要で")
+    b = devreq.add("別の要望")
+    prompts = {}
+
+    async def ask(prompt):
+        prompts["a" if "表示を変えたい" in prompt else "b"] = prompt
+        return _answer(), 0.01
+
+    devtriage.run(ask=ask)
+    assert "仮置き" in prompts["a"] and "進め方の方針" not in prompts["b"]
+    rows = {r["id"]: r for r in devreq.load()}
+    assert rows[a["id"]]["status"] == "open" and rows[a["id"]]["triage"]["questions"] == []  # not 要相談
+    devreq.update(b["id"], instruction="仮置きで進めて")
+    assert devtriage.no_ask(devreq.load()[1])
+
+
 def test_bad_answer_is_reported_and_nothing_saved(env):
     devreq.add("x")
 
