@@ -60,6 +60,10 @@ __NAKAMA_ICON_HEAD__
   button.btn:disabled { opacity: .5; cursor: default; }
   .split { display: grid; grid-template-columns: minmax(240px, 360px) 1fr; gap: 16px; }
   @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
+  .answerbox .row { display: flex; gap: 8px; margin: 8px 0; }
+  .answerbox .row[hidden] { display: none; }
+  .answerbox .answer-btn { min-height: 44px; flex: 1; }
+  .answerbox input { min-height: 44px; font-size: 16px; }
   .list { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); max-height: 75vh; overflow: auto; }
   .list .item { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
   .list .item:hover { background: var(--accent-soft); }
@@ -1204,9 +1208,24 @@ async function openFile(path) {
       viewer.blocks = [...f.content.matchAll(/^##\s+(.+)\r?\n+```[^\n]*\n([\s\S]*?)```/gm)].map(m => [m[1].trim(), m[2].trimEnd()]);
       copyBtn = viewer.blocks.map(([h], k) => `<button class="btn primary" data-copyblock="${k}">${esc(h)}をコピー</button>`).join("");
     }
+    let answerBox = "";
+    if (path.includes("/action_items/")) {
+      const ans = (fm.match(/^answer:[ \t]*(.*)$/m) || [])[1] || "";
+      const at = (fm.match(/^answered_at:[ \t]*(.*)$/m) || [])[1] || "";
+      const done = DONE_STATUS.has((fm.match(/^status:[ \t]*(.*)$/m) || [])[1]?.trim());
+      answerBox = `<div class="card answerbox">
+        ${ans ? `<div>回答: <b>${esc(ans)}</b> <span class="s">${esc(at)}</span></div>` : ""}
+        ${done ? "" : `<div class="row">
+          <button class="btn answer-btn" data-answer="はい">はい</button>
+          <button class="btn answer-btn" data-answer="いいえ">いいえ</button>
+          <button class="btn answer-btn" data-answer-other="1">その他</button></div>
+          <div class="row" id="answer-other" hidden><input type="text" id="answer-text" maxlength="1000" placeholder="回答を入力" style="flex:1;min-width:0">
+          <button class="btn primary answer-btn" id="answer-send">送信</button></div>`}
+      </div>`;
+    }
     viewer.innerHTML = `
       <div class="toolbar"><span class="path">${esc(path)}</span>${copyBtn}${assistBtn}${statusBtns}</div>
-      ${fm ? `<div class="fm">${esc(fm)}</div>` : ""}
+      ${fm ? `<div class="fm">${esc(fm)}</div>` : ""}${answerBox}
       <div class="md">${renderMarkdown(body)}</div>${path.includes("/drafts/") ? fbBox("メール下書き: " + path.split("/").pop()) : ""}`;
     viewer.dataset.path = path;
     viewer.dataset.raw = f.content;
@@ -3060,7 +3079,7 @@ async function refreshOverview(force = false) {
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save");
+  const t = ev.target.closest("[data-answer],[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -3516,6 +3535,15 @@ document.addEventListener("click", async ev => {
     return;
   }
   if (t.dataset.path && t.classList.contains("item")) { openFile(t.dataset.path); return; }
+  if (t.dataset.answerOther || t.id === "answer-send" || t.dataset.answer) {
+    if (t.dataset.answerOther) { document.getElementById("answer-other").hidden = false; document.getElementById("answer-text").focus(); return; }
+    const answer = t.id === "answer-send" ? document.getElementById("answer-text").value.trim() : t.dataset.answer;
+    if (!answer) { toast("回答を入力してください"); return; }
+    const path = document.getElementById("viewer").dataset.path;
+    try { await api("/api/answer", { path, answer }); toast("回答を保存しました"); await openFile(path); }
+    catch (e) { toast(e.message); }
+    return;
+  }
   if (t.dataset.status) {
     const path = document.getElementById("viewer").dataset.path;
     try { await api("/api/status", { path, status: t.dataset.status }); toast(`status: ${t.dataset.status}`); await refreshOverview(); render(); }

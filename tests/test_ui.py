@@ -288,3 +288,34 @@ def test_deploy_check_in_the_footer(tmp_path, monkeypatch):
     assert "15 分" in ui.deploy_check(now=1000 + 16 * 60)["problem"]  # the task stopped running
     f.write_text(json.dumps({"at": 1000, "result": "fetch failed"}))
     assert ui.deploy_check(now=1100)["problem"] == "自動デプロイ: fetch failed"
+
+
+def test_set_answer_records_without_done(monkeypatch, tmp_path):
+    folder = tmp_path / "action_items"
+    folder.mkdir()
+    monkeypatch.setattr(ui, "WORKSPACE_DIR", tmp_path)
+    monkeypatch.setattr(ui, "_safe_path", lambda rel: (tmp_path / rel).resolve())
+    (folder / "a.md").write_text("---\nstatus: open\n---\nbody\n", encoding="utf-8")  # old item: no answer fields
+    r = ui.set_answer("action_items/a.md", "はい")
+    text = (folder / "a.md").read_text(encoding="utf-8")
+    assert "answer: はい" in text and "answered_at: " in text and "status: open" in text and r["answer"] == "はい"
+    ui.set_answer("action_items/a.md", " いいえ\nです ")  # changing replaces, not duplicates
+    assert (folder / "a.md").read_text(encoding="utf-8").count("\nanswer:") == 1
+    for bad in ("", "   "):
+        with pytest.raises(ValueError):
+            ui.set_answer("action_items/a.md", bad)
+    (tmp_path / "other.md").write_text("---\n---\n", encoding="utf-8")
+    with pytest.raises(PermissionError):
+        ui.set_answer("other.md", "はい")
+
+
+def test_answer_api_is_owner_only_and_ui_has_buttons(server):
+    token = server.RequestHandlerClass.token
+    html = ui.INDEX_HTML.read_text(encoding="utf-8")
+    for s in ('data-answer="はい"', 'data-answer="いいえ"', "data-answer-other", "answer-send"):
+        assert s in html
+    assert not any("/api/answer".startswith(p) for p in sum(ui.GUEST_TAB_APIS.values(), ()))  # guests cannot answer
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=30)
+    conn.request("POST", "/api/answer", body=json.dumps({"path": ".env", "answer": "はい"}),
+                 headers={"Host": "localhost", "X-Nakama-Token": token, "Content-Type": "application/json"})
+    assert conn.getresponse().status in (400, 403)
