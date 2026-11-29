@@ -7,7 +7,7 @@ Queue (shared with the devbox container, nothing else is shared): workspace/devq
   devbox.json         the devbox's heartbeat (what it is doing now)
 
 Status flow on the request: 着手OK (ready) -> 実装中 (working) -> レビュー待ち (review, with the PR number)
--> 完了 (done) once the PR is merged (checked on GitHub, public API, no token);
+-> 完了 (done) once the PR is merged (checked on GitHub; GITHUB_READ_TOKEN when the repo is private);
 or, on failure, back to 要相談 (consult) with the reason. Merging the PR is always the owner's.
 Each step is also kept on the request as `impl` so the tab can show where it is.
 """
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -174,6 +175,16 @@ def ingest() -> list[str]:
 _last_pr_check = 0.0
 
 
+def github_headers() -> dict[str, str]:
+    """Headers for GitHub's read API. GITHUB_READ_TOKEN (.env) is needed once the repository is private;
+    a public one is read without it."""
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "nakama"}
+    token = os.environ.get("GITHUB_READ_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 def check_prs(fetch: Any = None, every: float = 600) -> list[str]:
     """レビュー待ち whose PR was merged -> 完了 (closed without merging -> 保留). At most every 10 minutes."""
     global _last_pr_check
@@ -182,7 +193,7 @@ def check_prs(fetch: Any = None, every: float = 600) -> list[str]:
     _last_pr_check = time.time()
 
     def _get(url: str) -> dict[str, Any]:
-        req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "nakama"})
+        req = urllib.request.Request(url, headers=github_headers())
         with urllib.request.urlopen(req, timeout=5) as res:
             return json.loads(res.read().decode())
 
