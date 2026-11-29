@@ -262,6 +262,43 @@ __NAKAMA_ICON_HEAD__
   .rg-fav.cur { background: var(--accent-soft); margin: 0 -14px; padding: 10px 14px; }
   .rg-fav-text { font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Noto Serif JP", serif; font-size: 16px; margin: 4px 0; }
   @media (max-width: 760px) { .rg-text { font-size: 19px; } .rg-book { grid-template-columns: 4.5em 1fr; } .rg-book .cnt { display: none; } }
+  /* kaji: the chore whiteboard (rows = chores, columns = Mon..Sun + Done), drawn like the real board */
+  .kj-top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; align-items: start; }
+  @media (max-width: 1000px) { .kj-top { grid-template-columns: minmax(0, 1fr); } }
+  .kj-top > div { min-width: 0; }  /* let the board scroll inside its card instead of widening the page */
+  .kj-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+  .kj-tools .btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .kj-tools .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+  .kj-board { background: #fdfdfb; border: 10px solid #d9dde2; border-radius: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.15);
+              overflow-x: auto; color: #1b1b1b; -webkit-overflow-scrolling: touch; }
+  .kj-board table { border-collapse: collapse; width: 100%; min-width: 560px; font-family: "Klee", "Hannotate SC", "Yomogi", "Hiragino Maru Gothic ProN", cursive; }
+  .kj-board th, .kj-board td { border: 2px solid #222; padding: 2px 3px; height: 38px; }
+  .kj-board th, .kj-board td { color: #1b1b1b; vertical-align: middle; letter-spacing: 0; }
+  .kj-board table tr:first-child > th { position: static; background: transparent; box-shadow: none; }  /* not the sticky list header */
+  .kj-board thead th { font-size: 17px; font-weight: 600; text-align: center; height: 30px; }
+  .kj-bars a { color: var(--accent); }
+  .kj-board .kj-corner { text-align: left; font-size: 15px; }
+  .kj-board .kj-task, .kj-board .kj-corner { position: sticky; left: 0; z-index: 1; background: #fdfdfb; }  /* chore names stay while scrolling sideways */
+  .kj-board .kj-task { text-align: left; font-weight: 500; font-size: 14px; white-space: nowrap; cursor: pointer; min-width: 110px; }
+  .kj-board .kj-cell { text-align: center; cursor: pointer; min-width: 44px; }
+  .kj-board .kj-cell:hover { background: rgba(47,111,222,.07); } .kj-board .kj-task:hover { background: #eef3fc; }
+  .kj-board .kj-done { vertical-align: top; min-width: 86px; border-right: none; cursor: pointer; padding: 4px; }
+  .kj-l { font-size: 20px; font-weight: 700; margin: 0 1px; cursor: pointer; }
+  .kj-mag { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%;
+            background: var(--c); color: #111; font: 700 11px system-ui, sans-serif; box-shadow: inset 0 -2px 0 rgba(0,0,0,.18), 0 1px 2px rgba(0,0,0,.3);
+            margin: 1px; vertical-align: middle; cursor: pointer; }
+  .kj-mag.big { width: auto; min-width: 40px; padding: 0 6px; border-radius: 14px; }
+  .kj-mag.left { --c: #c9ced6; width: auto; padding: 0 6px; border-radius: 12px; margin-left: 6px; font-size: 10px; }
+  .kj-donecols { display: flex; gap: 2px; justify-content: center; }
+  .kj-donecols > div { display: flex; flex-direction: column; align-items: center; }
+  .kj-donesum { font: 600 11px system-ui, sans-serif; text-align: center; margin-top: 4px; }
+  .kj-photo img { width: 100%; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; display: block; }
+  .kj-bars { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; font-size: 13px; }
+  .kj-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--code); }
+  .kj-bar > span { display: block; height: 100%; }
+  .kj-stat { display: inline-flex; gap: 6px; align-items: baseline; margin-right: 18px; }
+  .kj-stat b { font-size: 22px; }
+  .kj-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
   /* credit: monthly steps + approvals */
   .crsteps { display: flex; flex-wrap: wrap; gap: 8px; }
   .crstep { position: relative; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel);
@@ -494,6 +531,7 @@ const TABS = [
   { id: "overtime", label: "残業", desc: "残業の記録と申請文。" },
   { id: "personal", label: "概要", desc: "個人用の機能の置き場所。fleet.yaml で有効にした機能がここに並ぶ。" },
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
+  { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。週ごとに写真を上げて Claude に読み取らせるか、ボードを直接タップして記入。集計と推移も見られる（fleet.yaml の kaji で有効化）。" },
   { id: "rongo", label: "論語", feature: "rongo", desc: "論語を 1 日 1 章。原文・書き下し文・現代語訳・教訓・今日の問いを読んで「読んだ」を押す。全体の進み具合と連続日数も記録（fleet.yaml の rongo で有効化）。" },
   { id: "routine", label: "ルーティン", desc: "定常作業を営業日ベースで管理。" },
   { id: "memos", label: "メモ", desc: "走り書きメモと Kikitori の振り分け案。" },
@@ -518,7 +556,7 @@ const GROUPS = [
   { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
   // Personal: optional tabs that each instance turns on in fleet.yaml (home NAS: credit; work PC: e.g. career).
   // A group whose tabs are all off is not shown at all.
-  { id: "g-personal", label: "Personal", tabs: ["personal", "credit", "rongo"] },
+  { id: "g-personal", label: "Personal", tabs: ["personal", "credit", "kaji", "rongo"] },
   { id: "g-sys", label: "設定", tabs: ["settings", "devreq", "guide"] },
 ];
 const groupOf = tabId => GROUPS.find(g => g.tabs.includes(tabId)) || GROUPS[0];
@@ -2154,6 +2192,332 @@ document.addEventListener("click", async ev => {
   }
 });
 
+// ---------- kaji: chore whiteboard ----------
+// The week is edited in place (tap = write / magnet / erase) and saved a moment later; `base` (the
+// `updated` we loaded) makes the server refuse a save that would overwrite someone else's newer one.
+const KJ_COLORS = { green: "#5cc27f", pink: "#f07aa4", blue: "#6aa5ff", orange: "#f5a54a", purple: "#b18cf0", gray: "#b8bec8" };
+const KJ_INK = { green: "#1f8a4c", pink: "#d0306e", blue: "#2f6fde", orange: "#b26b00", purple: "#7a4fd0", gray: "#555" };
+const kjMem = k => (state.kj.ov.config.members.find(m => m.key === k) || { key: k, label: k, color: "gray" });
+const kjFill = k => KJ_COLORS[kjMem(k).color] || KJ_COLORS.gray;
+const kjInk = k => KJ_INK[kjMem(k).color] || KJ_INK.gray;
+const kjMonday = d => { const x = new Date(d); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x.toLocaleDateString("sv-SE"); };
+const kjShort = ws => { const [, m, d] = ws.split("-"); return `${+m}/${+d}`; };
+
+async function renderKaji(week) {
+  const main = document.getElementById("main");
+  state.kj = state.kj || { tool: "pen", who: "K", photos: {} };
+  if (state.kj.saveTimer) { clearTimeout(state.kj.saveTimer); await kjSave(); }  // do not lose the last taps
+  let ov;
+  try { ov = await api("/api/kaji"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  state.kj.ov = ov;
+  if (!ov.config.enabled) {
+    main.innerHTML = `<div class="card"><h2>家事ボードは無効です</h2><div class="md">config/fleet.yaml に <code>kaji:</code> を追加して
+      <code>enabled: true</code> にすると使えます（書き方は config/fleet.example.yaml）。</div></div>`;
+    return;
+  }
+  const known = ov.weeks.map(w => w.week);
+  state.kj.week = week && known.includes(week) ? week : (known.includes(state.kj.week) ? state.kj.week : (known[0] || ""));
+  state.kj.data = null;
+  if (state.kj.week) { try { state.kj.data = await api("/api/kaji/week?week=" + state.kj.week); } catch (e) { toast(e.message); } }
+  kjPaint();
+  kjLoadPhoto();
+  kjPollReading();
+}
+
+function kjPaint() {
+  const k = state.kj, ov = k.ov, d = k.data;
+  const opts = ov.weeks.map(w => `<option value="${w.week}" ${w.week === k.week ? "selected" : ""}>${kjShort(w.week)} の週${w.photo ? " 📷" : ""}・${
+    ov.config.members.map(m => `${m.key}${(w.counts || {})[m.key] || 0}`).join(" ")}</option>`).join("");
+  const reading = d && d.reading && d.reading.running;
+  const head = `<div class="card"><h2>家事ボード</h2><div class="row" style="flex-wrap:wrap;gap:6px">
+      ${ov.weeks.length ? `<select id="kj-week">${opts}</select>` : ""}
+      <input type="date" id="kj-newdate" value="${kjMonday(new Date())}" title="この日を含む週（月曜始まり）を追加">
+      <button class="btn" id="kj-new">＋ 週を追加</button>
+      ${d ? `<label class="btn" style="cursor:pointer">📷 写真をアップ<input type="file" id="kj-file" accept="image/*" style="display:none"></label>
+        <button class="btn primary" id="kj-read" ${d.photo && !reading ? "" : "disabled"} title="${d.photo ? "写真を Claude が読んでボードに書き込みます（30〜60 秒）" : "先に写真をアップしてください"}">🤖 写真から読み取る</button>
+        ${d.previous ? '<button class="btn" id="kj-undo" title="写真から読み取る前のボードに戻す">↩ 読み取り前に戻す</button>' : ""}
+        ${GUEST_TABS.length ? "" : '<button class="btn" id="kj-del" style="margin-left:auto">この週を削除</button>'}` : ""}</div>
+      ${d ? kjStatusLine(d) : '<div class="empty" style="text-align:left;margin-top:10px">まだ週がありません。日付を選んで「週を追加」するか、写真をアップしてください。</div>'}</div>`;
+  if (!d) { document.getElementById("main").innerHTML = `<div id="kj">${head}</div>`; kjBind(); return; }
+  const tool = (id, label, tip) => `<button class="btn ${k.tool === id ? "on" : ""}" data-kjtool="${id}" title="${tip}">${label}</button>`;
+  const who = (id, label) => `<button class="btn ${k.who === id ? "on" : ""}" data-kjwho="${id}">${label}</button>`;
+  const board = `<div class="card"><div class="kj-tools">
+      ${ov.config.members.map(m => who(m.key, `<span class="kj-dot" style="--c:${kjFill(m.key)}"></span> ${esc(m.label)}`)).join("")}${who("K,Y", "ふたり")}
+      <span class="sep"></span>
+      ${tool("pen", "✏️ 書く", "マスを押すと、選んだ人の印を書く。家事名を押すと名前を変える")}
+      ${tool("mag", "🧲 磁石", "マス＝時間つきの実績 / Done 列＝精算した磁石 / 家事名＝残った磁石（未実施）")}
+      ${tool("erase", "🧽 消す", "印や磁石を押すと消える。家事名を押すとその行を削除")}
+      <button class="btn" id="kj-addtask" style="margin-left:auto">＋ 家事</button></div>
+    <div class="cal-legend" style="margin:0 0 6px">${{ pen: "✏️ マスを押すと印を書きます。家事名を押すと名前を変えられます。",
+      mag: "🧲 マス＝時間つきの実績、右の Done 列＝精算済みの磁石、家事名＝残った磁石（未実施）。",
+      erase: "🧽 消したい印・磁石を押します。家事名を押すとその行ごと削除します。" }[k.tool]}</div>
+    <div class="kj-board">${kjTable(d)}</div>
+    ${d.unfinished.length ? `<div class="md" style="margin-top:8px"><b>未実施（残った磁石）</b><ul style="margin:4px 0">${
+      d.unfinished.map(u => `<li>${esc(u.task)}${u.note ? ` — <span class="cal-legend" style="margin:0">${esc(u.note)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
+    <div style="margin-top:8px"><div class="cal-legend" style="margin:0 0 2px">メモ（精算で話したこと・読み取りの注意など）</div>
+      <textarea id="kj-notes" style="min-height:60px;width:100%">${esc(d.notes || "")}</textarea></div></div>`;
+  const photo = `<div class="card kj-photo"><h2>写真</h2><div id="kj-photo">${d.photo ? '<div class="empty">読み込み中…</div>'
+    : '<div class="empty" style="text-align:left">この週の写真はまだありません。「📷 写真をアップ」から（スマホならその場で撮影も可）。</div>'}</div></div>`;
+  document.getElementById("main").innerHTML = `<div id="kj">${head}<div class="kj-top"><div>${board}</div><div>${photo}</div></div>${kjStats(d)}</div>`;
+  if (k.photos[k.week]) document.getElementById("kj-photo").innerHTML = `<img src="${k.photos[k.week]}" alt="ボードの写真" data-kjzoom="1">`;
+  kjBind();
+}
+
+function kjStatusLine(d) {
+  const r = d.reading || {};
+  const parts = [];
+  if (r.running) parts.push("🤖 写真を読み取り中です…（30〜60 秒）");
+  else if (r.error) parts.push(`⚠️ 読み取りに失敗: ${esc(r.error)}`);
+  if (d._note) parts.push(esc(d._note));
+  const upd = d.updated ? `最終更新 ${esc(d.updated.slice(5, 16).replace("T", " "))}${d.updated_by ? `（${esc(d.updated_by)}）` : ""}` : "";
+  return `<div class="cal-legend" style="margin:8px 0 0">${[upd, ...parts].filter(Boolean).join("　/　")}<span id="kj-saved"></span></div>`;
+}
+
+function kjTable(d) {
+  const { days, day_label } = state.kj.ov.config;
+  const cells = {};
+  d.entries.forEach((e, i) => (cells[e.task + "\u0000" + e.day] ||= []).push(i));
+  const left = new Set(d.unfinished.map(u => u.task));
+  const mark = i => {
+    const e = d.entries[i];
+    const letters = e.person.split(",").map(p => `<span class="kj-l" style="color:${kjInk(p)}">${esc(p)}</span>`).join("");
+    const mag = e.minutes ? `<span class="kj-mag" style="--c:${kjFill(e.person.split(",")[0])}">${e.minutes}</span>` : "";
+    return `<span data-kjmark="${i}" title="${esc(kjMem(e.person.split(",")[0]).label)}${e.minutes ? `・${e.minutes}分` : ""}">${letters}${mag}</span>`;
+  };
+  const dm = d.done_magnets || {};
+  const hasMags = Object.values(dm).some(v => v && v.length);
+  const total = d.minutes_total || {};
+  const doneCol = state.kj.ov.config.members.map(m => {
+    const list = dm[m.key] || [];
+    const mags = hasMags ? list.map((v, j) => `<span class="kj-mag" style="--c:${kjFill(m.key)}" data-kjdm="${m.key}|${j}">${v}</span>`).join("")
+      : total[m.key] ? `<span class="kj-mag big" style="--c:${kjFill(m.key)}" title="合計だけ記録されている週">${total[m.key]}</span>` : "";
+    const sum = hasMags ? list.reduce((a, b) => a + b, 0) : (total[m.key] || 0);
+    return `<div>${mags}<div class="kj-donesum" style="color:${kjInk(m.key)}">${sum ? sum + "分" : ""}</div></div>`;
+  }).join("");
+  const rows = d.tasks.map((t, ri) => `<tr><th class="kj-task" data-kjtask="${ri}">${esc(t)}${left.has(t) ? '<span class="kj-mag left">残</span>' : ""}</th>${
+    days.map(day => `<td class="kj-cell" data-kjcell="${ri}|${day}">${(cells[t + "\u0000" + day] || []).map(mark).join("")}</td>`).join("")}${
+    ri === 0 ? `<td class="kj-done" rowspan="${d.tasks.length}" data-kjdone="1"><div class="kj-donecols">${doneCol}</div></td>` : ""}</tr>`).join("");
+  return `<table data-filtered="1"><thead><tr><th class="kj-corner">${kjShort(d.week_start)}w</th>${days.map(x => `<th title="${day_label[x]}">${day_label[x]}</th>`).join("")}<th>Done</th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="${days.length + 2}" class="empty">「＋ 家事」で行を追加</td></tr>`}</tbody></table>`;
+}
+
+// Totals for this week and since the first week, as plain CSS bars (one colour per person).
+function kjStats(d) {
+  const ov = state.kj.ov, ms = ov.config.members, a = d.agg;
+  const split = (vals, unit = "") => {
+    const sum = ms.reduce((s, m) => s + (vals[m.key] || 0), 0);
+    return `<div class="kj-bar">${ms.map(m => `<span style="width:${sum ? (vals[m.key] || 0) / sum * 100 : 0}%;background:${kjFill(m.key)}"></span>`).join("")}</div>
+      <span>${ms.map(m => `<span style="color:${kjInk(m.key)}">${vals[m.key] || 0}${unit}</span>`).join(" / ")}</span>`;
+  };
+  const stat = (vals, unit) => ms.map(m => `<span class="kj-stat"><span class="kj-dot" style="--c:${kjFill(m.key)}"></span>${esc(m.label)} <b>${vals[m.key] || 0}</b>${unit}</span>`).join("");
+  const tasks = Object.entries(a.by_task).sort((x, y) => Object.values(y[1]).reduce((s, v) => s + v, 0) - Object.values(x[1]).reduce((s, v) => s + v, 0));
+  const weeks = ov.weeks.slice(0, 12);
+  const share = v => { const s = ms.reduce((t, m) => t + (v[m.key] || 0), 0); return s ? Math.round((v[ms[0].key] || 0) / s * 100) : null; };
+  return `<div class="kj-top" style="margin-top:14px"><div class="card"><h2>${kjShort(d.week_start)} の週</h2>
+      <div style="margin-bottom:6px">回数: ${stat(a.counts, "回")}</div>
+      <div style="margin-bottom:10px">時間: ${stat(a.minutes, "分")} <span class="cal-legend" style="margin:0">${a.minutes_source === "done" ? "（Done 列の磁石の合計）" : "（マスの磁石の合計）"}</span></div>
+      <div class="kj-bars">${tasks.map(([t, v]) => `<span>${esc(t)}</span>${split(v)}`).join("") || '<span class="cal-legend">まだ記入がありません</span>'}</div></div>
+    <div class="card"><h2>累計（${ov.weeks.length} 週）</h2>
+      <div style="margin-bottom:6px">回数: ${stat(ov.total.counts, "回")}</div>
+      <div style="margin-bottom:10px">時間: ${stat(ov.total.minutes, "分")}</div>
+      <div class="cal-legend" style="margin:0 0 4px">週ごとの回数の割合（新しい順・直近 12 週）</div>
+      <div class="kj-bars">${weeks.map(w => `<a href="#kaji" data-kjgo="${w.week}">${kjShort(w.week)}</a>${split(w.counts, "回")}`).join("")}</div>
+      ${share(ov.total.counts) !== null ? `<div class="cal-legend" style="margin:8px 0 0">累計の回数で ${esc(ms[0].label)} ${share(ov.total.counts)}% : ${esc(ms[1].label)} ${100 - share(ov.total.counts)}%</div>` : ""}</div></div>`;
+}
+
+function kjBind() {
+  const root = document.getElementById("kj");
+  if (!root) return;
+  const k = state.kj;
+  const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+  on("kj-week", "change", e => renderKaji(e.target.value));
+  on("kj-new", "click", async () => {
+    const ws = kjMonday(document.getElementById("kj-newdate").value || new Date());
+    try { await api("/api/kaji/new", { week: ws }); renderKaji(ws); } catch (e) { toast(e.message); }
+  });
+  on("kj-file", "change", e => kjUpload(e.target.files[0]));
+  on("kj-read", "click", async () => {
+    if (k.data.entries.length && !confirm("いまのボードを、写真から読み取った内容で置き換えます（あとで「読み取り前に戻す」で戻せます）。よろしいですか？")) return;
+    try { await api("/api/kaji/read", { week: k.week }); toast("写真を読み取っています（30〜60 秒）"); setTimeout(() => renderKaji(k.week), 1500); }
+    catch (e) { toast(e.message); }
+  });
+  on("kj-undo", "click", async () => {
+    if (!confirm("写真から読み取る前のボードに戻します。読み取り後に直した分も消えます。よろしいですか？")) return;
+    try { k.data = await api("/api/kaji/undo", { week: k.week }); kjPaint(); toast("戻しました"); } catch (e) { toast(e.message); }
+  });
+  on("kj-del", "click", async () => {
+    if (!confirm(`${k.week} の週のボードと写真を削除します。元に戻せません。よろしいですか？`)) return;
+    try { await api("/api/kaji/delete", { week: k.week }); delete k.photos[k.week]; k.week = ""; renderKaji(); } catch (e) { toast(e.message); }
+  });
+  on("kj-addtask", "click", () => {
+    const name = (prompt("追加する家事の名前") || "").trim();
+    if (!name) return;
+    if (k.data.tasks.includes(name)) { toast("同じ名前の家事があります"); return; }
+    k.data.tasks.push(name); kjChanged();
+  });
+  on("kj-notes", "change", e => { k.data.notes = e.target.value; kjChanged(false); });
+  root.addEventListener("click", kjClick);
+}
+
+function kjClick(ev) {
+  const k = state.kj, d = k.data, t = ev.target;
+  const tool = t.closest("[data-kjtool]"), who = t.closest("[data-kjwho]");
+  if (tool) { k.tool = tool.dataset.kjtool; kjPaint(); return; }
+  if (who) { k.who = who.dataset.kjwho; kjPaint(); return; }
+  if (t.closest("[data-kjzoom]")) { window.open(k.photos[k.week], "_blank"); return; }
+  const go = t.closest("[data-kjgo]");
+  if (go) { ev.preventDefault(); renderKaji(go.dataset.kjgo); return; }
+  const markEl = t.closest("[data-kjmark]"), dmEl = t.closest("[data-kjdm]");
+  if (k.tool === "erase") {
+    if (markEl) { d.entries.splice(+markEl.dataset.kjmark, 1); kjChanged(); return; }
+    if (dmEl) { const [p, j] = dmEl.dataset.kjdm.split("|"); d.done_magnets[p].splice(+j, 1); kjChanged(); return; }
+  }
+  const taskEl = t.closest("[data-kjtask]");
+  if (taskEl) { kjTaskClick(d.tasks[+taskEl.dataset.kjtask]); return; }
+  if (t.closest("[data-kjdone]")) {
+    if (k.tool !== "mag") return;
+    if (k.who.includes(",")) { toast("Done 列の磁石は 1 人ずつ選んでください"); return; }
+    const m = kjAskMinutes();
+    if (!m) return;
+    d.done_magnets = d.done_magnets || {};
+    (d.done_magnets[k.who] ||= []).push(m);
+    kjChanged(); return;
+  }
+  const cell = t.closest("[data-kjcell]");
+  if (!cell) return;
+  const [ri, day] = cell.dataset.kjcell.split("|"), task = d.tasks[+ri];
+  if (k.tool === "erase") {  // tapped the cell, not a mark: remove its last mark
+    const idx = d.entries.map((e, i) => e.task === task && e.day === day ? i : -1).filter(i => i >= 0).pop();
+    if (idx !== undefined) { d.entries.splice(idx, 1); kjChanged(); }
+    return;
+  }
+  const entry = { day, task, person: k.who };
+  if (k.tool === "mag") { const m = kjAskMinutes(); if (!m) return; entry.minutes = m; }
+  d.entries.push(entry);
+  kjChanged();
+}
+
+function kjAskMinutes() {
+  const v = prompt("磁石の数字（分）", "15");
+  if (v === null) return 0;
+  const n = parseInt(v, 10);
+  if (!(n > 0 && n <= 600)) { toast("1〜600 の数字で入れてください"); return 0; }
+  return n;
+}
+
+function kjTaskClick(task) {
+  const k = state.kj, d = k.data;
+  if (k.tool === "mag") {  // a magnet left on the row = planned but not done
+    const i = d.unfinished.findIndex(u => u.task === task);
+    if (i >= 0) d.unfinished.splice(i, 1);
+    else d.unfinished.push({ task, note: (prompt(`「${task}」を未実施にします。メモ（任意）`) || "").trim() });
+    kjChanged(); return;
+  }
+  if (k.tool === "erase") {
+    const n = d.entries.filter(e => e.task === task).length;
+    if (!confirm(`「${task}」の行を削除します${n ? `（記入 ${n} 件も消えます）` : ""}。よろしいですか？`)) return;
+    d.tasks = d.tasks.filter(x => x !== task);
+    d.entries = d.entries.filter(e => e.task !== task);
+    d.unfinished = d.unfinished.filter(u => u.task !== task);
+    kjChanged(); return;
+  }
+  const name = (prompt("家事の名前を変更", task) || "").trim();
+  if (!name || name === task) return;
+  if (d.tasks.includes(name)) { toast("同じ名前の家事があります"); return; }
+  d.tasks = d.tasks.map(x => x === task ? name : x);
+  d.entries.forEach(e => { if (e.task === task) e.task = name; });
+  d.unfinished.forEach(u => { if (u.task === task) u.task = name; });
+  kjChanged();
+}
+
+// Repaint now, save shortly after (taps in a row become one save). `rev` counts local edits so a save that
+// returns after further taps does not overwrite them; only one save is in flight at a time.
+function kjChanged(repaint = true) {
+  const k = state.kj;
+  k.rev = (k.rev || 0) + 1;
+  if (repaint) kjPaint();
+  const s = document.getElementById("kj-saved"); if (s) s.textContent = "　/　保存待ち…";
+  clearTimeout(k.saveTimer);
+  k.saveTimer = setTimeout(kjSave, 700);
+}
+
+async function kjSave() {
+  const k = state.kj, d = k.data;
+  k.saveTimer = null;
+  if (!d) return;
+  if (k.saving) { k.again = true; return; }
+  k.saving = true;
+  const rev = k.rev;
+  const hasMags = Object.values(d.done_magnets || {}).some(v => v && v.length);
+  const board = { tasks: d.tasks, entries: d.entries, done_magnets: d.done_magnets || {}, unfinished: d.unfinished, notes: d.notes || "" };
+  if (d.minutes_total && !hasMags) board.minutes_total = d.minutes_total;
+  try {
+    const fresh = await api("/api/kaji/save", { week: d.week_start, base: d.updated || "", board });
+    if (k.data !== d) return;  // switched to another week meanwhile
+    if (k.rev !== rev) { d.updated = fresh.updated; return; }  // more taps came in: keep them, save again soon
+    k.data = fresh;
+    k.ov = await api("/api/kaji");  // keep the week picker and the totals in step
+    if (!(document.activeElement && document.activeElement.id === "kj-notes")) kjPaint();
+    const s = document.getElementById("kj-saved"); if (s) s.textContent = "　/　保存しました";
+  } catch (e) { toast(e.message); if (/ほかの人/.test(e.message)) { k.rev = 0; renderKaji(d.week_start); } }
+  finally {
+    k.saving = false;
+    if (k.again) { k.again = false; kjSave(); }
+  }
+}
+
+// Phones send multi-MB photos (HEIC on iPhone): draw it on a canvas and send a ~1800 px JPEG instead.
+async function kjShrink(file) {
+  let img;
+  try { img = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch {
+    const url = URL.createObjectURL(file);
+    try { img = new Image(); img.src = url; await img.decode(); }
+    catch { throw new Error("この写真の形式は読めませんでした（HEIC なら iPhone の Safari からアップするか、JPEG にしてから）"); }
+    finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+  }
+  const w = img.width, h = img.height, sc = Math.min(1, 1800 / Math.max(w, h));
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(w * sc); cv.height = Math.round(h * sc);
+  cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+  const blob = await new Promise(res => cv.toBlob(res, "image/jpeg", 0.85));
+  if (!blob) throw new Error("写真を変換できませんでした");
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(blob); });
+}
+
+async function kjUpload(file) {
+  if (!file) return;
+  const k = state.kj;
+  try {
+    toast("写真を送っています…");
+    const data = await kjShrink(file);
+    k.data = await api("/api/kaji/photo", { week: k.week, data });
+    delete k.photos[k.week];
+    toast(k.data.entries.length ? "写真を保存しました" : "写真を保存しました。「🤖 写真から読み取る」でボードに書き込めます");
+    renderKaji(k.week);
+  } catch (e) { toast(e.message); }
+}
+
+// The photo needs the API token header, so it is fetched as a blob (an <img src> cannot send headers).
+async function kjLoadPhoto() {
+  const k = state.kj, ws = k.week;
+  if (!k.data || !k.data.photo || k.photos[ws]) return;
+  try {
+    const res = await fetch("/api/kaji/photo?week=" + encodeURIComponent(ws), { headers: { "X-Nakama-Token": TOKEN } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    k.photos[ws] = URL.createObjectURL(await res.blob());
+    const el = document.getElementById("kj-photo");
+    if (el && k.week === ws) el.innerHTML = `<img src="${k.photos[ws]}" alt="ボードの写真" data-kjzoom="1">`;
+  } catch (e) { const el = document.getElementById("kj-photo"); if (el) el.innerHTML = `<div class="empty">写真を読み込めませんでした: ${esc(e.message)}</div>`; }
+}
+
+function kjPollReading() {
+  const k = state.kj;
+  clearTimeout(k.poll);
+  if (!(k.data && k.data.reading && k.data.reading.running)) return;
+  k.poll = setTimeout(() => { if (state.tab === "kaji") renderKaji(k.week); }, 4000);
+}
+
 // ---------- credit card statement split ----------
 const yen = v => v === null || v === undefined ? "—" : Number(v).toLocaleString("ja-JP");
 function crSplitLabel(k) {
@@ -3010,6 +3374,7 @@ async function render() {
   else if (tab.id === "overtime") renderOvertime();
   else if (tab.id === "personal") renderPersonal();
   else if (tab.id === "credit") renderCredit();
+  else if (tab.id === "kaji") renderKaji();
   else if (tab.id === "rongo") renderRongo();
   else if (tab.id === "costs") renderCosts();
   else renderKind(tab);
