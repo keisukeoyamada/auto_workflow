@@ -109,3 +109,13 @@ def test_devreq_table_does_not_trap_vertical_swipe_on_phone():
     # nothing in the phone-only (<=640px) rules turns #main into a vertical scroller
     tail = html[html.index("phone UI (<= 640px)"):]
     assert not re.search(r"#main[^{]*\{[^}]*overflow-y:\s*(auto|scroll)", tail)
+
+
+def test_popovers_stay_inside_viewport_on_phone():
+    html = _html()
+    i = html.index("@media (max-width: 640px) {  /* phone: detail popovers")
+    block = html[i : html.index("\n  }", i)]
+    assert ".crstep .tip" in block and "details.memenu .menu" in block
+    assert "position: fixed" in block and "max-width: calc(100vw - 16px)" in block
+    assert "overflow-y: auto" in block and "overflow-wrap: anywhere" in block
+    assert "function popFit()" in html and 'addEventListener("resize", popFit)' in html
