@@ -93,3 +93,19 @@ def test_history_and_agent_tables_are_wrapped():
         assert html[i - len(opener) + len("<tr>") - len("<tr>") : i].endswith(opener), head
         j = html.index("</table>", i)
         assert html[j : j + len("</table></div>")] == "</table></div>", head
+
+
+def test_devreq_table_does_not_trap_vertical_swipe_on_phone():
+    html = _html()
+    assert '<div class="tablewrap dqwrap"><table><tr><th>#</th>' in html
+    block, _, _ = _mobile_block(html)
+    rules = dict(re.findall(r"(\.dqwrap(?: tr:first-child > th)?) \{([^}]*)\}", block))
+    wrap = rules[".dqwrap"]
+    # only vertical overflow allowed is hidden (auto height, nothing clipped); never auto/scroll
+    assert re.search(r"overflow-y:\s*hidden", wrap) and "max-height: none" in wrap
+    assert not re.search(r"overflow-y:\s*(auto|scroll)|overflow:\s*(auto|scroll)", wrap)
+    assert "touch-action" not in wrap  # would block pinch zoom
+    assert "position: static" in rules[".dqwrap tr:first-child > th"]  # no sticky header inside the wrapper
+    # nothing in the phone-only (<=640px) rules turns #main into a vertical scroller
+    tail = html[html.index("phone UI (<= 640px)"):]
+    assert not re.search(r"#main[^{]*\{[^}]*overflow-y:\s*(auto|scroll)", tail)
