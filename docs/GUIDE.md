@@ -176,6 +176,24 @@ status: new
   - `tickets/` 直下に未処理のファイルがある間は昇格しません。PA が処理したかは、次に書き出される planner_state で確かめます。
 - 「今日の am/pm を再現（昇格なし）」は検証専用です。結果を定時の draft と並べて比べられます。
 
+### プライベートの Gmail / カレンダー連携（MCP・任意）
+
+> **仕事用アカウントでは MCP を繋がないでください。** この連携は自宅（プライベート）の環境と個人のアカウント専用です。仕事のメール・予定は対象外で、仕事の環境に `fleet.yaml` を流用しても、下の 3 つがそろわない限り有効になりません。
+
+- 有効になる条件（すべて必要。1 つでも欠けると無効で、理由が「概要」に出ます）
+  1. `config/fleet.yaml` の `private_mcp.enabled: true`
+  2. 環境変数 `NAKAMA_PRIVATE_MCP=1` または `config/private-mcp.yaml`（git 管理外）がある
+  3. トークンファイルがある（既定 `private-mcp/token.json`、`private_mcp.token_path` で変更可）
+- 読み取り専用です。トークンに読み取り専用以外の権限が入っていると、接続せず警告します。メールの送信・削除・下書き作成はしません。
+- 画面には件数（未読メール・今日の予定）だけを出します。件名・本文・予定の中身はログにも通知にも出しません。オーナーだけが見られ、家族（ゲスト）ログインには出ません。
+- 今回エージェントには MCP を付けていません。トークンと設定ファイルはエージェントからも読めません。
+- 手順
+  1. オーナーの PC のブラウザで、読み取り専用の権限だけで Google の認可を行う（コンテナ内ではブラウザ認可をしません）。
+  2. できたトークンファイルを NAS の専用フォルダへ置き、コンテナにマウントする（`compose.override.example.yaml` の例）。
+  3. `config/private-mcp.yaml` に MCP サーバーの起動コマンドと件数を取るツールを書く（Gmail / カレンダーごとに `command` / `args` / `tool` / `arguments`。`arguments` では `{today_start}` `{today_end}` が使えます）。`mcp` パッケージは任意の依存で、無くても本体は動きます。
+  4. `fleet.yaml` に `private_mcp: {enabled: true, services: [gmail, calendar]}` を書く。
+- 無効にするには `enabled: false` にする（または `private-mcp.yaml` かトークンを消す）。
+
 ### Personal タブ（個人用の機能・任意）
 
 「Personal」グループには、使う人ごとに好きな機能を持たせられます。最初は「概要」タブだけで、`config/fleet.yaml` で機能を有効にするとタブが増えます。

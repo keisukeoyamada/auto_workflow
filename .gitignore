@@ -59,5 +59,11 @@ build-info.json
 
 # devbox: its clone of the repository, and secrets (GitHub token, forbidden words)
 devbox/
+
+# Private Gmail/Calendar MCP: token folder and local settings (never commit; see docs/GUIDE.md)
+private-mcp/
+config/private-mcp.yaml
+token.json
+*.token.json
 secrets/*
 !secrets/.gitkeep
