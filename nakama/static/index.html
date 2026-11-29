@@ -1598,7 +1598,7 @@ function dqTriageLine(r) {
   const last = g.running ? "いま実行中…" : g.error ? `<span style="color:var(--bad)">前回失敗: ${esc(g.error)}</span>`
     : g.at ? `前回 ${esc(g.at.slice(5, 16).replace("T", " "))}（${(g.done || []).length} 件）` : "まだ実行していません";
   return `<div class="cal-legend" style="margin:0 0 8px">要件定義（Claude）: ${esc(g.schedule_ja || g.schedule)}に、新しい・変わった要望を読んで要件を書きます。${last}・待ち ${g.pending} 件
-    ${r.guest || g.running ? "" : ' <button class="btn" id="dq-triage" style="padding:2px 10px">今すぐ</button>'}</div>`;
+    ${r.guest || g.running ? "" : ' <button class="btn" id="dq-triage" style="padding:2px 10px" title="要件定義（設計）を今すぐ実行します">今すぐ設計</button>'}</div>`;
 }
 async function renderDevreq() {
   const main = document.getElementById("main");
