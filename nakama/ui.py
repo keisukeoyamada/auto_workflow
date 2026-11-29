@@ -2657,6 +2657,9 @@ class _Handler(BaseHTTPRequestHandler):
             from . import rongo
             who = self._role() or "owner"
             self._dispatch(lambda: rongo.status(q.get("id", ""), user=who, people=self._readers()))
+        elif url.path == "/api/mobile":  # owner only (not in GUEST_TAB_APIS)
+            from . import mobile
+            self._dispatch(mobile.view)
         elif url.path == "/api/credit/months":
             from . import credit
             self._dispatch(credit.months)
@@ -2911,6 +2914,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/holidays/import":
             from . import bizdays
             self._dispatch(bizdays.import_cao_csv)
+        elif url.path == "/api/mobile/layout":
+            from . import mobile
+            self._dispatch(lambda: mobile.set_layout(body.get("order"), body.get("priority")))
+        elif url.path == "/api/mobile/credit_done":
+            from . import mobile
+            self._dispatch(mobile.credit_done)
         elif url.path == "/api/rongo/read":
             from . import rongo
             who = self._role() or "owner"

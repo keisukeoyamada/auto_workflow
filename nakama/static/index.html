@@ -416,6 +416,55 @@ __NAKAMA_ICON_HEAD__
            -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
     #nav nav { padding-right: 12px; }
   }
+  /* ===== phone UI (<= 640px): bottom nav, one-line tiles that expand on tap, reorderable home. PC / tablet untouched. ===== */
+  #bnav, #moresheet { display: none; }
+  .pri-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .pri-row input { width: 24px; height: 24px; }
+  @media (max-width: 640px) {
+    body.mob:not(.guestmode) #nav > nav:first-child { display: none; }  /* group switching moves to the bottom nav; sub tabs stay */
+    body.mob #bnav { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: var(--panel);
+      border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); }
+    body.mob #bnav button { flex: 1; min-height: 56px; min-width: 44px; border: 0; background: none; color: var(--muted); font-size: 11px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; position: relative; cursor: pointer; }
+    body.mob #bnav button.active { color: var(--accent); font-weight: 600; }
+    body.mob #bnav .ic { font-size: 20px; line-height: 1; }
+    body.mob #bnav .badge { position: absolute; top: 4px; right: 18%; }
+    body.mob #moresheet.show { display: block; position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); z-index: 59;
+      max-height: 65vh; overflow-y: auto; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(0,0,0,.2); }
+    body.mob #moresheet .mg { padding: 8px 12px; }
+    body.mob #moresheet .mgt { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    body.mob #moresheet .mgb { display: flex; flex-wrap: wrap; gap: 8px; }
+    body.mob #moresheet button { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 15px; }
+    body.mob #moresheet button.active { background: var(--accent-soft); border-color: var(--accent); }
+    body.mob #main { padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+    body.mob #toast { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
+    body.mob #qmemo-btn { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); left: auto; right: 12px; }
+    body.mob #qmemo { bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
+    body.mob button.btn, body.mob nav button, body.mob .tile { min-height: 44px; }
+    body.mob table td, body.mob table th { padding: 10px 8px; }
+    body.mob { font-size: 16px; }
+    /* home: sections */
+    body.mob #mhome { display: flex; flex-direction: column; gap: 8px; }
+    body.mob .mt-bar { display: flex; justify-content: flex-end; }
+    body.mob .mt { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+    body.mob .mt.dragging { opacity: .6; outline: 2px solid var(--accent); }
+    body.mob .mt-head { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px; cursor: pointer; }
+    body.mob .mt-title { font-weight: 600; white-space: nowrap; }
+    body.mob .mt-sum { flex: 1; min-width: 0; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    body.mob .mt-chev { color: var(--muted); transition: transform .15s; }
+    body.mob .mt.open .mt-chev { transform: rotate(180deg); }
+    body.mob .mt-grip { display: none; font-size: 22px; padding: 8px; touch-action: none; cursor: grab; }
+    body.mob #mhome.editing .mt-grip { display: inline-block; }
+    body.mob #mhome.editing .mt-body { display: none; }
+    body.mob .mt-body { display: none; padding: 0 8px 8px; max-height: 60vh; overflow-y: auto; }
+    body.mob .mt.open .mt-body { display: block; }
+    body.mob .mt-body .card { border: 0; margin-bottom: 8px; box-shadow: none; }
+    body.mob .mt-body .tiles { grid-template-columns: 1fr; gap: 6px; margin: 0; }
+    body.mob .mt-body .tile { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; }
+    body.mob .mt-body .tile .value { font-size: 18px; }
+    body.mob .mt-credit { display: flex; align-items: center; gap: 8px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); padding: 6px 8px 6px 4px; }
+    body.mob .mt-credit-go { flex: 1; display: flex; gap: 8px; align-items: center; min-height: 44px; border: 0; background: none; color: var(--text); font-weight: 600; font-size: 16px; text-align: left; }
+  }
 </style>
 </head>
 <body>
@@ -430,6 +479,8 @@ __NAKAMA_ICON_HEAD__
 <main id="main"></main>
 <footer id="sysinfo"></footer>
 <div id="toast"></div>
+<div id="moresheet"></div>
+<div id="bnav"></div>
 <div id="restarting"><div><b>🔄 新しい版に入れ替え中です</b><br>数十秒で戻ります。戻ったら自動で読み直します。<br><span class="cal-legend" id="restarting-n"></span></div></div>
 <button id="qmemo-btn" title="メモ（どの画面からでも）">📝</button>
 <div id="qmemo"><div class="row" style="justify-content:space-between;margin-bottom:6px"><strong>📝 メモ</strong>
@@ -524,7 +575,7 @@ const GROUPS = [
 const groupOf = tabId => GROUPS.find(g => g.tabs.includes(tabId)) || GROUPS[0];
 // Statuses that mean "handled": hidden unless 完了も表示 (an empty list = everything handled)
 const DONE_STATUS = new Set(["done", "skipped", "drafted", "closed", "skip"]);
-let state = { tab: location.hash.slice(1) || "home", overview: null, selected: {},
+let state = { tab: location.hash.slice(1) || "home", overview: null, selected: {}, mOpen: new Set(), mEdit: false, moreOpen: false, mobile: null,
               agentsOpen: store.get("agentsOpen") === "1", samples: store.get("samples") !== "0", cache: {}, notifOpen: new Set(), notifAcked: false, notif: null };
 const sq = () => "samples=" + (state.samples ? "1" : "0");
 
@@ -632,6 +683,12 @@ function calendarGrid(cal) {
 // Compact strip for the dashboard: number of people out per day.
 function calendarStrip(cal) {
   if (cal.error) return `<div class="empty">${esc(cal.error)}</div>`;
+  { // one-line summary for the phone home: how many are away today (first day of the strip)
+    const d0 = cal.days[0], es = d0 ? cal.entries.filter(e => e.date === d0.date) : [];
+    const off = new Set(es.filter(e => e.level === "off").map(e => e.member));
+    const part = new Set(es.filter(e => e.level !== "off" && !off.has(e.member)).map(e => e.member));
+    state.calSummary = off.size || part.size ? `今日 ${off.size} 人不在${part.size ? `（一部 ${part.size}）` : ""}` : "今日の不在なし";
+  }
   const cells = cal.days.map(d => {
     const es = cal.entries.filter(e => e.date === d.date);
     const off = new Set(es.filter(e => e.level === "off").map(e => e.member));
@@ -715,6 +772,7 @@ function renderHeader() {
   if (GUEST_TABS.length) {  // a guest sees only its own tabs, side by side (no groups)
     setHTMLCached("nav", GUEST_TABS.length < 2 ? "" : "<nav>" + GUEST_TABS.map(id => TABS.find(t => t.id === id)).filter(Boolean)
       .map(t => `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}">${t.label}</button>`).join("") + "</nav>");
+    document.body.classList.add("guestmode");  // guests keep the plain top tabs (no bottom nav)
     return;
   }
   const active = groupOf(state.tab);
@@ -725,6 +783,7 @@ function renderHeader() {
     const t = byId[id]; if (!t) return ""; const n = badge(t);
     return `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}">${t.label}${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   }).join("") : "") + "</nav>");
+  renderBottomNav(byId, badge, active);
 }
 
 // ---------- today's schedule ----------
@@ -1095,9 +1154,11 @@ function renderHome() {
       <div class="card small" style="grid-area:sched"><h2>今日のスケジュール <a href="#settings" data-tab="settings" class="cal-legend" style="font-weight:400">cron の読み方</a></h2><div id="sched">${state.cache.sched || '<div class="empty">読み込み中…</div>'}</div></div>
       <div class="card" style="grid-area:recent"><h2>最新レポート</h2><div id="recent" class="md">${state.cache.recent || '<div class="empty">読み込み中…</div>'}</div></div>
     </div>`;
-  fillCalendar("calstrip", calendarStrip);
+  if (isMobile()) mobilizeHome(o);
+  fillCalendar("calstrip", calendarStrip).then(() => setMobileSummary("cal", state.calSummary));
   loadNotifications();
   loadMemos();
+  if (isMobile()) loadMobile().then(changed => { if (changed && state.tab === "home") renderHome(); });
   api("/api/brief").then(b => {
     const html = b.content ? renderMarkdown(b.content) : '<div class="empty">まだありません（平日 8:30 に Asa が作成。「今すぐ作る」でも可）</div>';
     state.cache.brief = html;
@@ -1248,7 +1309,15 @@ function renderPersonal() {
   document.getElementById("main").innerHTML = `<div class="card"><h2>Personal</h2>
     <div class="md">個人ごとに好きな機能を持たせる場所です。config/fleet.yaml で機能を有効にすると、このグループにタブが増えます。</div>
     ${on.length ? `<div class="row" style="margin-top:10px">${on.map(t => `<button class="btn" data-tab="${t.id}">${esc(t.label)}</button>`).join("")}</div>`
-      : '<div class="empty" style="text-align:left">まだ何も有効になっていません（使い方タブの「Personal」を参照）。</div>'}</div>`;
+      : '<div class="empty" style="text-align:left">まだ何も有効になっていません（使い方タブの「Personal」を参照）。</div>'}</div>
+    ${on.length ? `<div class="card"><h2>📌 表示優先</h2>
+      <div class="md">ONにした機能は、スマホ（幅 640px 以下）のホームの上のほうに出ます。有効化（fleet.yaml）とは別の設定で、このサーバーだけに保存されます。</div>
+      <div id="pri-list">${on.map(t => priSwitch(t)).join("")}</div></div>` : ""}`;
+  if (on.length) loadMobile().then(changed => { if (changed && state.tab === "personal") renderPersonal(); });
+}
+function priSwitch(t) {
+  const on = ((state.mobile || {}).priority || []).includes(t.id);
+  return `<label class="pri-row"><span>${esc(t.label)}</span><input type="checkbox" data-pri="${esc(t.id)}" ${on ? "checked" : ""}></label>`;
 }
 
 // Inline sub-task entry right under the clicked task row (memo feel: no dialog).
@@ -3014,6 +3083,129 @@ async function render() {
   else if (tab.id === "costs") renderCosts();
   else renderKind(tab);
 }
+
+// ---------- phone UI (width <= 640px only; tablets and PCs keep the normal layout) ----------
+const MOBILE_MQ = window.matchMedia("(max-width: 640px)");
+const isMobile = () => MOBILE_MQ.matches && !GUEST_TABS.length;
+const BOTTOM_GROUPS = ["g-home", "g-work", "g-inbox", "g-team"];  // the rest live under 「その他」
+function syncMobileClass() { document.body.classList.toggle("mob", isMobile()); }
+syncMobileClass();
+MOBILE_MQ.addEventListener("change", () => { syncMobileClass(); closeMore(); render(); });
+
+function renderBottomNav(byId, badge, active) {
+  const el = document.getElementById("bnav"), sheet = document.getElementById("moresheet");
+  if (!el || !sheet) return;
+  const groups = GROUPS.filter(g => g.tabs.some(id => byId[id]));
+  const cnt = g => g.tabs.reduce((a, id) => a + (byId[id] ? badge(byId[id]) : 0), 0);
+  const icons = { "g-home": "🏠", "g-work": "✅", "g-inbox": "📥", "g-team": "🗓" };
+  const main = groups.filter(g => BOTTOM_GROUPS.includes(g.id)), rest = groups.filter(g => !BOTTOM_GROUPS.includes(g.id));
+  const moreOn = rest.includes(active) || state.moreOpen;
+  setHTMLCached("bnav", main.map(g => { const n = cnt(g);
+    return `<button data-tab="${state.groupLast?.[g.id] || g.tabs.find(id => byId[id])}" class="${g === active && !state.moreOpen ? "active" : ""}"><span class="ic">${icons[g.id] || ""}</span>${esc(g.label)}${n ? `<span class="badge">${n}</span>` : ""}</button>`;
+  }).join("") + (rest.length ? `<button data-mmore="1" class="${moreOn ? "active" : ""}"><span class="ic">☰</span>その他</button>` : ""));
+  setHTMLCached("moresheet", rest.map(g => `<div class="mg"><div class="mgt">${esc(g.label)}</div><div class="mgb">${
+    g.tabs.filter(id => byId[id]).map(id => `<button data-tab="${id}" class="${state.tab === id ? "active" : ""}">${esc(byId[id].label)}</button>`).join("")}</div></div>`).join(""));
+  sheet.classList.toggle("show", !!state.moreOpen);
+}
+function closeMore() { state.moreOpen = false; const s = document.getElementById("moresheet"); if (s) s.classList.remove("show"); }
+
+async function loadMobile() {
+  try {
+    const m = await api("/api/mobile"), k = JSON.stringify(m), changed = k !== state.mobileKey;
+    state.mobile = m; state.mobileKey = k; return changed;
+  } catch { return false; }  // missing / refused: the default layout is used
+}
+function setMobileSummary(key, text) {
+  const el = document.getElementById("msum-" + key); if (el && text) el.textContent = text;
+}
+function mobilizeHome(o) {
+  const main = document.getElementById("main"), q = sel => { const n = main.querySelector(sel); return n && (n.closest(".card") || n); };
+  const c = o.checks || {}, k = o.counts || {};
+  const nz = [["下書き", k.drafts], ["要対応", k.action_items_open], ["新着", k.inbox_new], ["変更依頼", k.requests_open],
+              ["期限切れ", c.overdue], ["今日期日", c.duetoday]].filter(x => x[1]).map(x => `${x[0]} ${x[1]}`);
+  const defs = [
+    ["counts", "now", "要対応", nz.join("・") || "なし", main.querySelector(".tiles")],
+    ["cal", "now", "不在", state.calSummary || "", q("#calstrip")],
+    ["tasks", "now", "今日のタスク", c.overdue || c.duetoday ? `期限切れ ${c.overdue || 0}・今日 ${c.duetoday || 0}` : "", q("#taskmini")],
+    ["esc", "now", "エスカレ", "", q("#escbox")],
+    ["brief", "other", "☀️ 今日のブリーフ", "", main.querySelector("#briefcard")],
+    ["agents", "other", "エージェント", "", main.querySelector(".card.sq")],
+    ["memo", "other", "メモ", "", q("#memo-text")],
+    ["sched", "other", "今日のスケジュール", "", q("#sched")],
+    ["recent", "other", "最新レポート", "", q("#recent")],
+  ].filter(d => d[4]);
+  const m = state.mobile || {}, saved = m.order || [], pos = (key, i) => { const j = saved.indexOf(key); return j < 0 ? 1000 + i : j; };
+  const bodyOf = (d, i) => ({ key: d[0], grp: d[1], title: d[2], sum: d[3], node: d[4], i });
+  const sections = defs.map(bodyOf);
+  const sec = s => { const open = state.mOpen.has(s.key);
+    return `<section class="mt ${open ? "open" : ""}" data-key="${s.key}" data-grp="${s.grp}"><div class="mt-head" data-mhead="${s.key}">
+      <span class="mt-grip" data-mgrip="1" title="ドラッグで並び替え">☰</span><span class="mt-title">${s.title}</span>
+      <span class="mt-sum" id="msum-${s.key}">${esc(s.sum)}</span><span class="mt-chev">▾</span></div><div class="mt-body"></div></section>`; };
+  const pri = (m.priority || []).map(id => TABS.find(t => t.id === id)).filter(Boolean);
+  const credit = m.credit && m.credit.show ? `<div class="mt-credit"><button class="mt-credit-go" data-tab="credit">💳 クレジット精算
+      <span class="mt-sum">${m.credit.imported ? "未完了" : "未完了（取込待ち）"}</span></button><button class="btn" id="mcredit-done">完了</button></div>` : "";
+  const part = grp => sections.filter(s => s.grp === grp).sort((a, b) => pos(a.key, a.i) - pos(b.key, b.i)).map(sec).join("");
+  const priHtml = pri.map((t, i) => ({ t, i })).sort((a, b) => pos("pri-" + a.t.id, a.i) - pos("pri-" + b.t.id, b.i)).map(({ t }) =>
+    `<section class="mt pri" data-key="pri-${esc(t.id)}" data-grp="pri"><div class="mt-head" data-tab="${esc(t.id)}"><span class="mt-grip" data-mgrip="1">☰</span>
+      <span class="mt-title">📌 ${esc(t.label)}</span><span class="mt-sum"></span><span class="mt-chev">›</span></div></section>`).join("");
+  main.innerHTML = `<div id="mhome" class="${state.mEdit ? "editing" : ""}">${credit}
+    <div class="mt-bar"><button class="btn" id="mt-edit">${state.mEdit ? "✓ 並び替えを終わる" : "↕ 並び替え"}</button></div>
+    ${part("now")}${priHtml}${part("other")}</div>`;
+  sections.forEach(s => { const b = main.querySelector(`.mt[data-key="${s.key}"] .mt-body`); if (b) b.appendChild(s.node); });
+}
+(function mobileEvents() {
+  document.addEventListener("click", async ev => {
+    const el = ev.target;
+    if (el.closest("[data-mmore]")) { state.moreOpen = !state.moreOpen; renderHeader(); return; }
+    if (state.moreOpen && el.closest("#moresheet [data-tab]")) { closeMore(); return; }  // the main handler navigates
+    if (state.moreOpen && !el.closest("#moresheet")) closeMore();
+    if (el.closest("#mt-edit")) { state.mEdit = !state.mEdit; const h = document.getElementById("mhome"); if (h) h.classList.toggle("editing", state.mEdit);
+      el.closest("#mt-edit").textContent = state.mEdit ? "✓ 並び替えを終わる" : "↕ 並び替え"; return; }
+    if (el.closest("#mcredit-done")) {
+      try { state.mobile = { ...(state.mobile || {}), credit: (await api("/api/mobile/credit_done", {})) }; state.mobileKey = JSON.stringify(state.mobile);
+            toast("クレジット精算を完了にしました"); renderHome(); }
+      catch (e) { toast(e.message); }
+      return;
+    }
+    const head = el.closest("[data-mhead]");
+    if (head && !state.mEdit && !el.closest("a,button,input,textarea")) {
+      const key = head.dataset.mhead, sec = head.closest(".mt");
+      if (state.mOpen.has(key)) state.mOpen.delete(key); else state.mOpen.add(key);
+      sec.classList.toggle("open", state.mOpen.has(key));
+    }
+  });
+  document.addEventListener("change", async ev => {
+    const cb = ev.target.closest && ev.target.closest("[data-pri]"); if (!cb) return;
+    const ids = [...document.querySelectorAll("[data-pri]")].filter(x => x.checked).map(x => x.dataset.pri);
+    try { const m = await api("/api/mobile/layout", { priority: ids }); state.mobile = { ...(state.mobile || {}), ...m }; state.mobileKey = ""; toast("表示優先を保存しました"); }
+    catch (e) { cb.checked = !cb.checked; toast(e.message); }
+  });
+  // drag to reorder inside the same area (only in edit mode; the grip is the only element that blocks scrolling)
+  let drag = null;
+  document.addEventListener("pointerdown", ev => {
+    const grip = ev.target.closest && ev.target.closest("[data-mgrip]");
+    if (!grip || !state.mEdit) return;
+    drag = grip.closest(".mt"); drag.classList.add("dragging");
+    try { grip.setPointerCapture(ev.pointerId); } catch {}
+    ev.preventDefault();
+  });
+  document.addEventListener("pointermove", ev => {
+    if (!drag) return;
+    const over = document.elementFromPoint(ev.clientX, ev.clientY), t = over && over.closest && over.closest("#mhome .mt");
+    if (!t || t === drag || t.dataset.grp !== drag.dataset.grp) return;
+    const r = t.getBoundingClientRect(), before = ev.clientY < r.top + r.height / 2;
+    t.parentNode.insertBefore(drag, before ? t : t.nextSibling);
+  });
+  const end = async () => {
+    if (!drag) return;
+    drag.classList.remove("dragging"); drag = null;
+    const order = [...document.querySelectorAll("#mhome .mt")].map(s => s.dataset.key);
+    try { const m = await api("/api/mobile/layout", { order }); state.mobile = { ...(state.mobile || {}), ...m }; state.mobileKey = JSON.stringify(state.mobile); }
+    catch (e) { toast("並び順を保存できません: " + e.message); }
+  };
+  document.addEventListener("pointerup", end);
+  document.addEventListener("pointercancel", end);
+})();
 
 // Auto-deploy (NAS): while the new version is built the old one still answers -> a banner with the estimate;
 // while the container is swapped (tens of seconds) nothing answers -> an overlay that retries, and the page
