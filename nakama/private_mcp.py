@@ -44,6 +44,7 @@ REASONS = {
     "no_server": "MCP サーバーの設定がありません（config/private-mcp.yaml に gmail / calendar の接続を書いてください）",
     "bad_token":"トークンを読めませんでした",
     "bad_scope": "読み取り専用以外の権限を持つトークンです。接続しません",
+    "gui_off": "設定タブの MCP で、プライベートの Gmail・カレンダーがオフです",
     "error": "有効判定でエラーが出たため無効にしました",
 }
 _cache: dict[str, Any] = {"at": 0.0, "data": None}
@@ -106,7 +107,13 @@ def private_mcp_active() -> tuple[bool, str]:
 def _services(cfg: dict[str, Any]) -> list[str]:
     s = cfg.get("services")
     s = s if isinstance(s, list) else list(SERVICES)
-    return [x for x in SERVICES if x in s]
+    out = [x for x in SERVICES if x in s]
+    from . import mcp_gui
+
+    if mcp_gui.FILES["private"].is_file():  # switched in the 設定 tab: only what is on there (gates are not loosened)
+        on = set(mcp_gui.enabled_ids("private"))
+        out = [x for x in out if x in on]
+    return out
 
 
 def _local_settings() -> dict[str, Any]:
@@ -198,6 +205,8 @@ def status(fetch=_fetch_count, force: bool = False) -> dict[str, Any]:
         if not force and _cache["data"] is not None and now - _cache["at"] < CACHE_SECONDS:
             return _cache["data"]
         services = _services(config())
+        if not services:
+            return {**out, "active": False, "reason": "gui_off", "message": REASONS["gui_off"]}
         local = _local_settings()
         if not any(isinstance(local.get(s), dict) for s in services):
             # gate is open (opt-in via env only) but no MCP server is described: a state of its own, no fetch

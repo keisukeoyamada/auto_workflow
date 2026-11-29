@@ -2783,6 +2783,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(data_sources)
         elif url.path == "/api/tasks":
             self._dispatch(lambda: my_tasks(q.get("done") == "1"))
+        elif url.path == "/api/mcp":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
+            from . import mcp_gui
+            self._dispatch(mcp_gui.overview)
         elif url.path == "/api/settings":
             self._dispatch(settings_files)
         elif url.path == "/api/settings/file":
@@ -3043,6 +3046,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: icon_save(body))
         elif url.path == "/api/icon/reset":
             self._dispatch(icon_reset)
+        elif url.path == "/api/mcp/toggle":  # owner only; ids outside the fixed catalog -> 400
+            from . import mcp_gui
+            self._dispatch(lambda: mcp_gui.set_enabled(body.get("env"), body.get("id"), body.get("enabled")))
         elif url.path == "/api/settings/save":
             self._dispatch(lambda: {"message": save_setting(str(body.get("path", "")), str(body.get("content", "")))})
         elif url.path == "/api/answer":  # owner only (not in GUEST_TAB_APIS)

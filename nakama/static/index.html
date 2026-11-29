@@ -3639,6 +3639,7 @@ async function renderSettings() {
         <div class="row"><input type="password" id="vp-cur" placeholder="今のパスワード（初回は空）"><input type="password" id="vp-new" placeholder="新しいパスワード（8 文字以上）">
           <button class="btn primary" id="vp-save">設定</button></div>
         <div class="cal-legend">パスワードは PBKDF2 でハッシュ化して config/vault.json に保存（本体は保存しません）。🔒 のフォルダは Claude には一切渡りません。</div></div></div>
+    <div class="card" style="margin-top:16px"><h2>MCP（外部連携）</h2><div id="mcp-box"><div class="empty">読み込み中…</div></div></div>
     <div class="split" style="margin-top:16px"><div class="list" id="list"><div class="empty">読み込み中…</div></div>
     <div class="viewer" id="viewer"><div class="empty">左から編集するファイルを選んでください</div></div></div>`;
   let files = [];
@@ -3653,11 +3654,32 @@ async function renderSettings() {
   if (short) short.innerHTML = settingShortcuts(files).map(f => `<button class="btn" data-setting="${esc(f.path)}" title="${esc(f.path)}">${esc(SHORT_NAMES.find(n => f.path.endsWith(n)))}</button>`).join("");
   if (state.selected.settings) openSetting(state.selected.settings);
   initIconSettings();
+  loadMcp();
   api("/api/projects").then(r => {
     const el = document.getElementById("proj-list"); if (!el) return;
     el.innerHTML = r.projects.map(p => `<div style="margin:4px 0"><strong>${esc(p.name)}</strong> <button class="btn" data-pjdel="${esc(p.name)}">削除</button>
       ${p.folders.map(f => `<div>・${esc(f)}</div>`).join("")}${p.note ? `<div>${esc(p.note)}</div>` : ""}</div>`).join("") || "まだ登録がありません";
   }).catch(() => {});
+}
+
+const MCP_STATE = { on: "有効", off: "無効", unset: "参照先が未設定" };
+function mcpHtml(r) {
+  return r.environments.map(e => `<div style="margin:6px 0"><strong>${esc(e.label)}</strong>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">${e.servers.map(s =>
+      `<button class="btn${s.state === "on" ? " primary" : ""}" style="min-width:96px;min-height:44px" data-mcp-env="${esc(e.id)}" data-mcp-id="${esc(s.id)}" data-mcp-on="${s.state === "off" ? 0 : 1}" title="${esc(MCP_STATE[s.state])}">${esc(s.icon)} ${esc(s.label)}<br><small>${esc(MCP_STATE[s.state])}</small></button>`).join("")}</div></div>`).join("")
+    + `<div class="cal-legend">${esc(r.notice)}。認証情報は環境変数の名前だけを扱い、値は表示しません。</div>`;
+}
+async function loadMcp() {
+  const box = document.getElementById("mcp-box"); if (!box) return;
+  try { box.innerHTML = mcpHtml(await api("/api/mcp")); }
+  catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  box.onclick = async ev => {
+    const b = ev.target.closest("[data-mcp-id]"); if (!b) return;
+    try {
+      const r = await api("/api/mcp/toggle", { env: b.dataset.mcpEnv, id: b.dataset.mcpId, enabled: b.dataset.mcpOn !== "1" });
+      box.innerHTML = mcpHtml(r); toast(r.message);
+    } catch (e) { toast(e.message); }
+  };
 }
 
 async function openSetting(path) {

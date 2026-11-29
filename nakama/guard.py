@@ -35,6 +35,16 @@ def _private(path: Path) -> bool:
         return True
 
 
+def _other_env(spec: AgentSpec, path: Path) -> bool:
+    """The other environment's MCP file (a work agent never touches the private one)."""
+    from .mcp_gui import protected_files
+
+    try:
+        return _within(path, protected_files(spec.environment if spec.environment in ("work", "private") else "work"))
+    except Exception:  # noqa: BLE001 - unsure means closed
+        return True
+
+
 def _deny(reason: str) -> dict[str, Any]:
     return {
         "hookSpecificOutput": {
@@ -56,7 +66,7 @@ def check_tool_call(spec: AgentSpec, tool: str, tool_input: dict[str, Any],
         if not raw:
             return "file_path がありません"
         target = _resolve(raw)
-        if _private(target):
+        if _private(target) or _other_env(spec, target):
             return "プライベート連携の設定・トークンは扱えません"
         write_roots = [_resolve(w) for w in spec.writes] + [p.resolve() for p in extra_write]
         if not _within(target, write_roots):
@@ -68,7 +78,9 @@ def check_tool_call(spec: AgentSpec, tool: str, tool_input: dict[str, Any],
         cmd = str(tool_input.get("command") or "")
         try:
             from .private_mcp import protected_paths
+            from .mcp_gui import protected_files
             names = {str(p) for p in protected_paths()} | {"private-mcp", "token.json"}
+            names |= {p.name for p in protected_files(spec.environment if spec.environment in ("work", "private") else "work")}
         except Exception:  # noqa: BLE001 - unsure means closed
             return "プライベート連携の設定・トークンは扱えません"
         if any(n in cmd for n in names):
@@ -80,7 +92,7 @@ def check_tool_call(spec: AgentSpec, tool: str, tool_input: dict[str, Any],
         if not raw:
             # Glob/Grep without path would search the repo root (incl. .env)
             return "path を agents/・knowledge/・workspace/ 配下で明示してください"
-        if _private(_resolve(raw)):
+        if _private(_resolve(raw)) or _other_env(spec, _resolve(raw)):
             return "プライベート連携の設定・トークンは読めません"
         if not _within(_resolve(raw), READ_ROOTS + tuple(p.resolve() for p in extra_read)):
             return f"{raw} は読み取り可能範囲外です（agents/, knowledge/, workspace/ と許可された外部フォルダのみ）"

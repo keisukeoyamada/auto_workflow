@@ -63,6 +63,8 @@ devbox/
 # Private Gmail/Calendar MCP: token folder and local settings (never commit; see docs/GUIDE.md)
 private-mcp/
 config/private-mcp.yaml
+config/mcp-work.json
+config/mcp-private.json
 token.json
 *.token.json
 secrets/*
