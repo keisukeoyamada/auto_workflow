@@ -5,7 +5,8 @@ else of the household: no workspace/ data, no config/, no .env (only the Claude 
 
     app (要望 tab)  --job-->  /queue/jobs/<id>.json  --devbox-->  /queue/results/<id>.json  --> app
 
-One job at a time:
+Up to DEVBOX_PARALLEL jobs (default 1, at most MAX_PARALLEL) run at once, each in its own clone
+(/work/repo, /work/repo-1, ...). Each job:
   1. fresh branch devreq/<id>-<time> from origin/main in /work/repo (public clone, no token needed)
   2. implementer agent (Claude, runs as the unprivileged user; Read/Edit/Write + pytest/git diff only)
   3. tests (pytest) and checks (protected files, forbidden words) by this worker, not by Claude
@@ -27,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import urllib.request
 from datetime import datetime
@@ -40,6 +42,7 @@ WORK = Path(os.environ.get("DEVBOX_WORK", "/work"))
 SECRETS = Path(os.environ.get("DEVBOX_SECRETS", "/run/devbox"))
 AGENT_USER = os.environ.get("DEVBOX_USER", "nakama")  # unprivileged user Claude, git and pytest run as
 POLL_SECONDS = 20
+MAX_PARALLEL = 4  # hard ceiling for DEVBOX_PARALLEL
 PROTECTED = (".github/", "scripts/nas-autodeploy.sh", "secrets/", ".env")  # never changed by the agent
 CAREFUL = ("Dockerfile", "compose.yaml", "compose.override", "pyproject.toml")  # allowed, flagged in the PR
 AUTHOR = ("devbox", "devbox@users.noreply.github.com")
@@ -98,8 +101,33 @@ def _write(path: Path, data: dict[str, Any]) -> None:
                 pass
 
 
+_beat_lock = threading.Lock()
+_active: dict[str, str] = {}  # job id -> phase, for the heartbeat while several jobs run
+
+
+def parallel_limit() -> int:
+    try:
+        return max(1, min(int(os.environ.get("DEVBOX_PARALLEL") or 1), MAX_PARALLEL))
+    except ValueError:
+        return 1
+
+
+def repo_dir(slot: int = 0) -> Path:
+    return WORK / ("repo" if slot == 0 else f"repo-{slot}")
+
+
 def heartbeat(**info: Any) -> None:
-    _write(QUEUE / "devbox.json", {"at": _now(), **info})
+    with _beat_lock:
+        rid = info.get("current")
+        if rid:
+            _active[rid] = str(info.get("phase", ""))
+        extra = {"active": dict(_active)} if len(_active) > 1 else {}
+        _write(QUEUE / "devbox.json", {"at": _now(), **info, **extra})
+
+
+def job_done(rid: str) -> None:
+    with _beat_lock:
+        _active.pop(rid, None)
 
 
 def run(cmd: list[str], cwd: Path | None = None, as_agent: bool = True, timeout: int = 900,
@@ -161,7 +189,7 @@ def parse_review(text: str) -> dict[str, Any]:
 # ---------- Claude ----------
 
 async def claude_agent(system_prompt: str, prompt: str, read_only: bool, *, model: str = "claude-sonnet-5-5",
-                       budget: float = 3.0, max_turns: int = 80) -> str:
+                       budget: float = 3.0, max_turns: int = 80, repo: Path | None = None) -> str:
     """One agent session in /work/repo, as the unprivileged user. read_only: no Edit/Write."""
     from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
 
@@ -170,7 +198,7 @@ async def claude_agent(system_prompt: str, prompt: str, read_only: bool, *, mode
                "Bash(python -m pytest:*)"] + ([] if read_only else ["Edit", "Write"])
     options = ClaudeAgentOptions(
         system_prompt=system_prompt, model=model, tools=tools, allowed_tools=allowed, permission_mode="dontAsk",
-        max_turns=max_turns, max_budget_usd=budget, cwd=str(WORK / "repo"), setting_sources=[],
+        max_turns=max_turns, max_budget_usd=budget, cwd=str(repo or WORK / "repo"), setting_sources=[],
         user=AGENT_USER if os.geteuid() == 0 else None, env={"HOME": f"/home/{AGENT_USER}"},
         extra_args={"no-session-persistence": None},
     )
@@ -194,9 +222,9 @@ def _auth_env(token: str) -> dict[str, str]:
             "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}", "GIT_TERMINAL_PROMPT": "0"}
 
 
-def push(branch: str, token: str) -> None:
+def push(branch: str, token: str, repo: Path | None = None) -> None:
     r = subprocess.run(["git", "-c", "safe.directory=*", "push", "-q", "origin", f"HEAD:refs/heads/{branch}"],
-                       cwd=WORK / "repo", capture_output=True, text=True, timeout=300,
+                       cwd=repo or WORK / "repo", capture_output=True, text=True, timeout=300,
                        env=os.environ | _auth_env(token))
     if r.returncode != 0:
         raise RuntimeError("push に失敗: " + (r.stderr or r.stdout).replace(token, "***").strip()[-300:])
@@ -215,8 +243,8 @@ def open_pr(slug: str, token: str, branch: str, title: str, body: str) -> dict[s
 
 # ---------- one job ----------
 
-def prepare(slug: str, branch: str) -> None:
-    repo = WORK / "repo"
+def prepare(slug: str, branch: str, repo: Path | None = None) -> None:
+    repo = repo or WORK / "repo"
     if not (repo / ".git").exists():
         if repo.exists():
             shutil.rmtree(repo)
@@ -227,24 +255,25 @@ def prepare(slug: str, branch: str) -> None:
             except LookupError:
                 pass
         git("clone", "-q", f"https://github.com/{slug}.git", str(repo), cwd=WORK)
-    git("fetch", "-q", "origin", "main")
+    git("fetch", "-q", "origin", "main", cwd=repo)
     # Start from a clean tree: a failed job leaves its unfinished edits behind, which would block the checkout.
-    git("reset", "-q", "--hard")
-    git("clean", "-q", "-fdx")
-    git("checkout", "-q", "-f", "-B", branch, "origin/main")
-    git("reset", "-q", "--hard", "origin/main")
-    git("clean", "-q", "-fdx")
+    git("reset", "-q", "--hard", cwd=repo)
+    git("clean", "-q", "-fdx", cwd=repo)
+    git("checkout", "-q", "-f", "-B", branch, "origin/main", cwd=repo)
+    git("reset", "-q", "--hard", "origin/main", cwd=repo)
+    git("clean", "-q", "-fdx", cwd=repo)
 
 
-def changed_files() -> list[str]:
-    out = git("status", "--porcelain", "--untracked-files=all")
+def changed_files(repo: Path | None = None) -> list[str]:
+    out = git("status", "--porcelain", "--untracked-files=all", cwd=repo)
     return [line[3:].split(" -> ")[-1] for line in out.splitlines() if line.strip()]
 
 
-def run_tests() -> tuple[bool, str]:
+def run_tests(repo: Path | None = None) -> tuple[bool, str]:
+    repo = repo or WORK / "repo"
     # NAKAMA_HOME points at the app baked into the image (/app); tests must see the clone being changed.
-    r = run(["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider"], cwd=WORK / "repo",
-            timeout=1800, env={"NAKAMA_HOME": str(WORK / "repo")})
+    r = run(["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider"], cwd=repo,
+            timeout=1800, env={"NAKAMA_HOME": str(repo)})
     out = (r.stdout + r.stderr).strip()
     return r.returncode == 0, out[-3000:]
 
@@ -260,8 +289,9 @@ def spec_text(job: dict[str, Any]) -> str:
 
 
 async def process(job: dict[str, Any], agent: Agent | None = None, token: str | None = None,
-                  publish: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Implement one request. Returns the result for the dashboard (never raises for expected failures)."""
+                  publish: Callable[..., dict[str, Any]] | None = None, slot: int = 0) -> dict[str, Any]:
+    """Implement one request in its own clone (slot). Returns the result for the dashboard (never raises for expected failures)."""
+    repo = repo_dir(slot)
     rid, slug = str(job["id"]), str(job.get("repo_slug") or "")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", slug):
         return {"id": rid, "ok": False, "error": "リポジトリが分かりません（自動デプロイで作り直した版で動かしてください）"}
@@ -269,19 +299,19 @@ async def process(job: dict[str, Any], agent: Agent | None = None, token: str | 
     if not token:
         return {"id": rid, "ok": False, "error": "GitHub トークンがありません（secrets/github-token）"}
     model, budget = str(job.get("model") or "claude-sonnet-5-5"), float(job.get("budget_usd") or 3.0)
-    agent = agent or (lambda sp, p, ro: claude_agent(sp, p, ro, model=model, budget=budget))
+    agent = agent or (lambda sp, p, ro: claude_agent(sp, p, ro, model=model, budget=budget, repo=repo))
     rounds = max(1, min(int(job.get("rounds") or 3), 5))
     branch = f"devreq/{rid}-{datetime.now():%Y%m%d%H%M}"
     words = forbidden_words()
     heartbeat(current=rid, phase="準備")
-    prepare(slug, branch)
+    prepare(slug, branch, repo)
 
     feedback, summary, review, careful = "", "", {}, []
     for n in range(1, rounds + 1):
         heartbeat(current=rid, phase=f"実装 {n}/{rounds}")
         prompt = spec_text(job) + (f"\n\n## 前回の指摘（直してください）\n{feedback}" if feedback else "")
         summary = await agent(IMPLEMENTER_PROMPT, prompt, False)
-        files = changed_files()
+        files = changed_files(repo)
         log.info("devbox: %s round %d: %d files changed; Claude: %s", rid, n, len(files),
                  (summary or "").strip().replace("\n", " ")[:300])
         if not files:
@@ -291,19 +321,19 @@ async def process(job: dict[str, Any], agent: Agent | None = None, token: str | 
         blocked, careful = check_paths(files)
         if blocked:
             for f in blocked:  # undo (changed or new), then ask again
-                run(["git", "-c", "safe.directory=*", "checkout", "-q", "--", f], cwd=WORK / "repo")
-                run(["git", "-c", "safe.directory=*", "clean", "-q", "-fd", "--", f], cwd=WORK / "repo")
+                run(["git", "-c", "safe.directory=*", "checkout", "-q", "--", f], cwd=repo)
+                run(["git", "-c", "safe.directory=*", "clean", "-q", "-fd", "--", f], cwd=repo)
             feedback = "次のファイルは変更できません。元に戻したので、別の方法で実装してください: " + ", ".join(blocked)
             continue
         heartbeat(current=rid, phase=f"テスト {n}/{rounds}")
-        ok, out = run_tests()
+        ok, out = run_tests(repo)
         if not ok:
             feedback = "テストが失敗しました:\n" + out
             log.info("devbox: %s round %d: tests failed: %s", rid, n, out.strip().splitlines()[-1:] or "")
             continue
-        diff = git("diff", "HEAD") + "".join(
-            (WORK / "repo" / f).read_text(encoding="utf-8", errors="replace") for f in files
-            if not git("ls-files", "--", f).strip() and (WORK / "repo" / f).is_file())
+        diff = git("diff", "HEAD", cwd=repo) + "".join(
+            (repo / f).read_text(encoding="utf-8", errors="replace") for f in files
+            if not git("ls-files", "--", f, cwd=repo).strip() and (repo / f).is_file())
         heartbeat(current=rid, phase=f"レビュー {n}/{rounds}")
         review = parse_review(await agent(REVIEWER_PROMPT, spec_text(job) + "\n\n" + REVIEW_FORMAT, True))
         hits = check_words([diff, review.get("pr_title", ""), review.get("change", ""), review.get("usage", "")], words)
@@ -330,9 +360,9 @@ async def process(job: dict[str, Any], agent: Agent | None = None, token: str | 
     if check_words([title, body], words):
         return {"id": rid, "ok": False, "error": "PR の文面に禁止語が入ったので出しませんでした", "at": _now()}
     heartbeat(current=rid, phase="PR 作成")
-    git("add", "-A")
-    git("-c", f"user.name={AUTHOR[0]}", "-c", f"user.email={AUTHOR[1]}", "commit", "-q", "-m", f"要望 {rid}: {title}\n\n{review.get('change', '')}")
-    pr = (publish or (lambda: (push(branch, token), open_pr(slug, token, branch, title, body))[1]))()
+    git("add", "-A", cwd=repo)
+    git("-c", f"user.name={AUTHOR[0]}", "-c", f"user.email={AUTHOR[1]}", "commit", "-q", "-m", f"要望 {rid}: {title}\n\n{review.get('change', '')}", cwd=repo)
+    pr = (publish or (lambda: (push(branch, token, repo), open_pr(slug, token, branch, title, body))[1]))()
     return {"id": rid, "ok": True, "branch": branch, "pr": pr, "title": title,
             "change": review.get("change", ""), "usage": review.get("usage", ""), "at": _now()}
 
@@ -356,21 +386,34 @@ def serve_forever() -> None:
                 pass
     for p in (QUEUE / "running").glob("*.json"):  # interrupted (restart / redeploy): try again
         p.replace(QUEUE / "jobs" / p.name)
-    log.info("devbox: waiting for jobs in %s", QUEUE / "jobs")
+    limit = parallel_limit()
+    log.info("devbox: waiting for jobs in %s (up to %d at once)", QUEUE / "jobs", limit)
+    busy: dict[int, threading.Thread] = {}  # slot -> worker thread
     while True:
-        heartbeat(current="", phase="待機")
-        job_path = _next_job()
+        for slot in [k for k, t in busy.items() if not t.is_alive()]:
+            del busy[slot]
+        if not busy:
+            heartbeat(current="", phase="待機")
+        free = [k for k in range(limit) if k not in busy]
+        job_path = _next_job() if free else None
         if job_path is None:
-            time.sleep(POLL_SECONDS)
+            time.sleep(2 if busy else POLL_SECONDS)
             continue
-        running = QUEUE / "running" / job_path.name
+        running = QUEUE / "running" / job_path.name  # claim it here so the next poll cannot pick it again
         job_path.replace(running)
-        try:
-            job = json.loads(running.read_text(encoding="utf-8"))
-            result = asyncio.run(process(job))
-        except Exception as exc:  # noqa: BLE001 - report and keep serving
-            log.exception("devbox job failed")
-            result = {"id": running.stem, "ok": False, "error": str(exc)[:500], "at": _now()}
-        _write(QUEUE / "results" / running.name, result)
-        running.unlink(missing_ok=True)
-        log.info("devbox: %s -> %s", running.stem, "PR " + str((result.get("pr") or {}).get("url")) if result.get("ok") else result.get("error"))
+        t = threading.Thread(target=_run_job, args=(running, free[0]), daemon=True)
+        busy[free[0]] = t
+        t.start()
+
+
+def _run_job(running: Path, slot: int) -> None:
+    try:
+        job = json.loads(running.read_text(encoding="utf-8"))
+        result = asyncio.run(process(job, slot=slot))
+    except Exception as exc:  # noqa: BLE001 - report and keep serving
+        log.exception("devbox job failed")
+        result = {"id": running.stem, "ok": False, "error": str(exc)[:500], "at": _now()}
+    _write(QUEUE / "results" / running.name, result)
+    running.unlink(missing_ok=True)
+    job_done(running.stem)
+    log.info("devbox: %s -> %s", running.stem, "PR " + str((result.get("pr") or {}).get("url")) if result.get("ok") else result.get("error"))

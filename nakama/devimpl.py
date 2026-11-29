@@ -82,6 +82,67 @@ def enqueue(ids: list[str] | None = None) -> dict[str, Any]:
     return {"queued": [r["id"] for r in rows]}
 
 
+BULK_SIZES = ("S", "M")  # bulk hand-over takes small/medium requests only
+DEFAULT_BULK_MAX = 5
+_bulk_lock = threading.Lock()
+
+
+def bulk_max() -> int:
+    try:
+        return max(1, int(config().get("bulk_max") or DEFAULT_BULK_MAX))
+    except (TypeError, ValueError):
+        return DEFAULT_BULK_MAX
+
+
+def bulk_candidates() -> list[dict[str, Any]]:
+    """Not started (オープン), spec written, no open questions, size S/M, not already queued. Decided here, not by the page."""
+    busy = _queued_ids()
+    out = []
+    for r in devreq.load():
+        t = r.get("triage") or {}
+        if (r.get("status") == "open" and str(t.get("spec") or "").strip() and not t.get("questions")
+                and t.get("size") in BULK_SIZES and r["id"] not in busy):
+            out.append(r)
+    return out
+
+
+def bulk_preview() -> dict[str, Any]:
+    rows = bulk_candidates()
+    return {"count": len(rows), "max": bulk_max(),
+            "items": [{"id": r["id"], "text": str(r.get("text", ""))[:80]} for r in rows[:bulk_max()]]}
+
+
+def enqueue_bulk() -> dict[str, Any]:
+    """着手OK + hand to the devbox for every candidate (up to bulk_max). One failure never stops the rest;
+    a failed request goes back to オープン so pressing again retries it. A second call while one runs is refused."""
+    if not enabled():
+        raise PermissionError("実装（devbox）は無効です（fleet.yaml の devreq.implement.enabled）")
+    if not _bulk_lock.acquire(blocking=False):
+        raise ValueError("一括実装がすでに実行中です")
+    try:
+        cands = bulk_candidates()
+        limit = bulk_max()
+        queued: list[str] = []
+        failed: list[dict[str, str]] = []
+        for r in cands[:limit]:
+            rid = r["id"]
+            try:
+                devreq.update(rid, status="ready")
+                if rid not in enqueue([rid])["queued"]:
+                    raise ValueError("渡せませんでした")
+                queued.append(rid)
+            except Exception as exc:  # noqa: BLE001 - keep going with the others
+                log.warning("bulk implement %s: %s", rid, exc)
+                try:
+                    devreq.update(rid, status="open")
+                except Exception:  # noqa: BLE001
+                    pass
+                failed.append({"id": rid, "error": str(exc)[:200]})
+        return {"queued": queued, "failed": failed, "deferred": [r["id"] for r in cands[limit:]]}
+    finally:
+        _bulk_lock.release()
+
+
 def ingest() -> list[str]:
     """Apply the devbox's finished results to the requests (PR number, release note, status)."""
     done = []
@@ -158,7 +219,7 @@ def status() -> dict[str, Any]:
         except ValueError:
             pass
     return {"enabled": enabled(), "schedule": schedule(), "devbox": beat, "alive": alive,
-            "queued": sorted(_queued_ids())}
+            "queued": sorted(_queued_ids()), "bulk": bulk_preview()}
 
 
 def run_scheduled() -> dict[str, Any]:

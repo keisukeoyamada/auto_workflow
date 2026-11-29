@@ -1443,6 +1443,14 @@ function dqImplLine(r) {
     : b.current ? `devbox: ${esc(b.current)} を${esc(b.phase || "作業")}中` : "devbox: 待機中";
   return `<div class="cal-legend" style="margin:-4px 0 8px">実装（devbox）: ${esc(g.schedule_ja || g.schedule)}に「着手OK」を実装して下書き PR を作ります（行の「実装する」ですぐにも）。${box}${(g.queued || []).length ? `・順番待ち ${g.queued.length} 件` : ""}</div>`;
 }
+function dqBulkLine(r) {
+  const g = r.implement || {};
+  if (r.guest || !g.enabled) return "";
+  const b = g.bulk || { count: 0, max: 5, items: [] };
+  const over = b.count > b.max ? `（1 回に ${b.max} 件まで。残り ${b.count - b.max} 件は次回）` : "";
+  return `<div class="cal-legend" style="margin:0 0 8px">設計済み（S/M・質問なし・未着手）: ${b.count} 件${over}
+    <button class="btn" id="dq-bulk" style="padding:2px 10px" ${b.count && !state.dqBulkBusy ? "" : "disabled"}>設計済みをまとめて実装</button></div>`;
+}
 function dqTriageLine(r) {
   const g = r.triage || {};
   if (!g.enabled) return r.guest ? "" : '<div class="cal-legend" style="margin:0 0 8px">要件定義（Claude）は無効です。fleet.yaml の <code>devreq.triage.enabled: true</code> で、要望を定期的に読んで要件を書きます。</div>';
@@ -1455,7 +1463,7 @@ async function renderDevreq() {
   const main = document.getElementById("main");
   let r;
   try { r = await api("/api/devreq"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  state.dq = r.requests;
+  state.dq = r.requests; state.dqImpl = r.implement;
   clearTimeout(state.dqPoll);  // while the triage runs, refresh now and then (not while a row is open for editing)
   if (((r.triage || {}).running || ((r.implement || {}).devbox || {}).current) && !state.dqOpen) state.dqPoll = setTimeout(() => { if (state.tab === "devreq") renderDevreq(); }, 6000);
   const order = { review: 0, consult: 1, open: 2, ready: 3, working: 4, partial: 5, hold: 6, done: 7, dropped: 8 };
@@ -1475,7 +1483,7 @@ async function renderDevreq() {
   const byWho = x => userChip(person(x.by === "guest" ? "guest" : "owner", x.by_name));
   main.innerHTML = tiles + `<div class="card"><h2>要望・対応状況 <span class="right" style="font-weight:400;font-size:12px">${viewBtn}
       <label style="cursor:pointer;margin-left:8px"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}> 完了・取り下げも表示</label></span></h2>
-      ${dqTriageLine(r)}${dqImplLine(r)}
+      ${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}
       ${r.guest ? '<div class="cal-legend" style="margin:0 0 8px">家族の要望だけが表示されます。行を押すと、メモへの返信や対応内容が見られます。やめたいときは状態を「取り下げ」に。</div>' : ""}
       <div class="row" style="margin-bottom:8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:200px"><button class="btn primary" id="dq-add">追加（オープン）</button></div>
       <div class="tablewrap"><table><tr><th>#</th><th>状態</th><th>だれ</th><th>要望（押すと変更内容・使い方）</th>${fam ? '<th title="チェックすると家族のログインにも表示">家族</th>' : ""}<th>${r.guest ? "指示・返信" : "あなたの指示"}</th><th>メモ（Claude）</th></tr>${rows.map(x => `<tr data-dqrow="${esc(x.id)}" style="cursor:pointer;background:${DQ_BG[x.status] || ""}">
@@ -3183,6 +3191,22 @@ document.addEventListener("click", async ev => {
     if (!confirm(`${t.dataset.dqimpl} を devbox に渡して実装します（下書き PR ができます）。よろしいですか？`)) return;
     try { const res = await api("/api/devreq/implement", { id: t.dataset.dqimpl }); toast(res.queued.length ? "devbox に渡しました" : "渡せるものがありませんでした"); renderDevreq(); }
     catch (e) { toast(e.message); }
+    return;
+  }
+  if (t.id === "dq-bulk") {
+    if (state.dqBulkBusy) return;
+    let b;
+    try { b = (((await api("/api/devreq")).implement || {}).bulk) || { count: 0, items: [] }; }  // latest targets from the server
+    catch (e) { toast(e.message); return; }
+    if (!b.items.length) { toast("対象の要望がありません"); renderDevreq(); return; }
+    if (!confirm(`次の ${b.items.length} 件を devbox に渡して実装します（要望ごとに下書き PR ができます）。\n\n${b.items.map(i => `${i.id} ${i.text}`).join("\n")}\n\nよろしいですか？`)) return;
+    state.dqBulkBusy = true; t.disabled = true;
+    try {
+      const res = await api("/api/devreq/implement_bulk", {});
+      const f = res.failed || [], d = res.deferred || [];
+      alert(`渡した: ${res.queued.length} 件\n失敗: ${f.length} 件${f.map(x => `\n ${x.id}: ${x.error}`).join("")}\n次回に回す: ${d.length} 件\n設計未了・質問あり・サイズ L などの要望は対象外のため変わりません`);
+    } catch (e) { toast(e.message); }
+    state.dqBulkBusy = false; renderDevreq();
     return;
   }
   if (t.id === "dq-triage") {

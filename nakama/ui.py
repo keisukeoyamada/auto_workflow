@@ -2644,6 +2644,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, {"error": "forbidden for this login"})
             else:
                 self._dispatch(lambda: devimpl.enqueue([str(body["id"])] if body.get("id") else None))
+        elif url.path == "/api/devreq/implement_bulk":
+            from . import devimpl
+            if self._role() == "guest":
+                self._send(403, {"error": "forbidden for this login"})
+            else:
+                self._dispatch(devimpl.enqueue_bulk)
         elif url.path == "/api/devreq/triage":
             from . import devtriage
             if self._role() == "guest":

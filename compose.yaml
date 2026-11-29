@@ -55,6 +55,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       DEVBOX_UID: ${UID:-1000}                               # queue files stay readable by the dashboard
       DEVBOX_GID: ${GID:-1000}
+      DEVBOX_PARALLEL: ${DEVBOX_PARALLEL:-2}                 # jobs at once, each in its own clone (1-4)
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
