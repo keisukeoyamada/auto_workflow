@@ -112,7 +112,7 @@ __NAKAMA_ICON_HEAD__
   .agent-row { display: flex; align-items: center; gap: 8px; padding: 7px 2px; border-bottom: 1px solid var(--line); }
   .agent-row .when { color: var(--muted); font-size: 12px; margin-left: auto; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); flex: none; }
-  .dot.run { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); } .dot.off { background: var(--muted); }
+  .dot.off { background: var(--muted); }
   .esc h3 { font-size: 13px; margin: 12px 0 4px; } .esc ul { margin: 0; padding-left: 18px; } .esc li { margin: 2px 0; }
   .esc .attn { background: var(--partial); border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
   .esc .muted { color: var(--muted); font-size: 12px; } .esc details { margin-top: 6px; } .esc summary { cursor: pointer; }
@@ -518,6 +518,64 @@ __NAKAMA_ICON_HEAD__
     body.mob .mt-credit { display: flex; align-items: center; gap: 8px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); padding: 6px 8px 6px 4px; }
     body.mob .mt-credit-go { flex: 1; display: flex; gap: 8px; align-items: center; min-height: 44px; border: 0; background: none; color: var(--text); font-weight: 600; font-size: 16px; text-align: left; }
   }
+  /* ===== quick bar (all tabs): top on PC, fixed bottom on phones. Owner only (guests keep their own tabs). ===== */
+  #qbar, #qsheet { display: none; }
+  body.hasq #qbar { display: flex; align-items: center; gap: 8px; position: sticky; top: 0; z-index: 10; background: var(--panel);
+    border-bottom: 1px solid var(--line); padding: 4px var(--qbar-pr, 250px) 4px 12px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  body.hasq:not(.mob) #nav { top: var(--qbar-h, 46px); }
+  .qshort { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; } .qshort:empty { display: none; }
+  #qbar .qrow { display: flex; gap: 4px; flex: 1; min-width: 0; align-items: center; overflow-x: auto; }
+  #qbar .qrow button { border: 1px solid transparent; background: none; color: var(--text); padding: 6px 12px; border-radius: 999px; cursor: pointer;
+    min-height: 34px; font-size: 14px; white-space: nowrap; }
+  #qbar .qrow button:hover { background: var(--code); }
+  #qbar .qrow button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  #qbar .qrow button:disabled { opacity: .4; cursor: default; }
+  #qbar .qstats { display: flex; gap: 6px; flex-wrap: wrap; order: 2; }
+  .qstat { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 700; cursor: pointer;
+    border: 1px solid rgba(0,0,0,.35); box-shadow: 0 2px 0 rgba(0,0,0,.28), 0 4px 10px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.35); }
+  .qstat.run { background: linear-gradient(#3f86ff, #1b4fc4); color: #fff; }
+  .qstat.wait { background: linear-gradient(#ffd166, #e09a00); color: #3a2500; border-style: dashed; }
+  .qstat .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(255,255,255,.45); border-top-color: #fff; animation: qspin .8s linear infinite; }
+  .qstat .hg { display: inline-block; animation: qflip 1.6s ease-in-out infinite; }
+  @keyframes qspin { to { transform: rotate(360deg); } }
+  @keyframes qflip { 0%, 40% { transform: rotate(0); } 60%, 100% { transform: rotate(180deg); } }
+  /* status pills elsewhere: raised, bordered, with a mark besides the colour */
+  .pill.running, .pill.waiting, .pill.done, .pill.ok, .pill.off { border: 1px solid currentColor; font-weight: 600; box-shadow: 0 1px 0 rgba(0,0,0,.2); }
+  .pill.running { background: linear-gradient(#3f86ff, #1b4fc4); color: #fff; border-color: rgba(0,0,0,.35); }
+  .pill.running::before { content: "⟳ "; display: inline-block; animation: qspin 1.2s linear infinite; }
+  .pill.waiting { background: linear-gradient(#ffd166, #e09a00); color: #3a2500; border-style: dashed; }
+  .pill.waiting::before { content: "⏳ "; }
+  .pill.done::before { content: "✓ "; } .pill.off::before { content: "⚠ "; }
+  #deploybar.show { background: linear-gradient(#ffd166, #e09a00); color: #3a2500; border: 1px dashed rgba(0,0,0,.5); font-weight: 600;
+    box-shadow: 0 2px 0 rgba(0,0,0,.25), 0 4px 12px rgba(0,0,0,.15); }
+  #qsheet.show { display: block; position: fixed; z-index: 70; left: 50%; top: 8px; transform: translateX(-50%); width: min(560px, calc(100vw - 16px));
+    max-height: 75vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+  #qsheet input[type=search] { width: 100%; min-height: 44px; font-size: 16px; margin-bottom: 6px; }
+  #qsheet .qg { font-size: 12px; color: var(--muted); margin: 8px 2px 2px; }
+  #qsheet .qi { display: flex; align-items: center; gap: 4px; margin-bottom: 3px; }
+  #qsheet .qi > button.go { flex: 1; text-align: left; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); padding: 0 12px; font-size: 15px; cursor: pointer; }
+  #qsheet .qi > button.go.active { border-color: var(--accent); background: var(--accent-soft); }
+  #qsheet .qi > button.pin { min-width: 44px; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: none; cursor: pointer; font-size: 16px; color: var(--text); }
+  #qsheet .qi > button.pin.on { background: var(--accent-soft); border-color: var(--accent); }
+  #qsheet .qi > button.pin:disabled { opacity: .35; }
+  #qsheet .qmsg { color: var(--muted); font-size: 13px; min-height: 18px; }
+  #qsheet .qmsg.err { color: var(--bad); font-weight: 600; }
+  @media (prefers-reduced-motion: reduce) {
+    .qstat .spin, .qstat .hg, .pill.running::before { animation: none; }
+  }
+  @media (max-width: 640px) {
+    body.hasq.mob #qbar { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 60; flex-direction: column; align-items: stretch; gap: 4px;
+      padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); border-bottom: 0; box-shadow: 0 -2px 8px rgba(0,0,0,.12); }
+    body.hasq.mob #qbar .qstats { order: 0; justify-content: center; }
+    body.hasq.mob #qbar .qrow { gap: 2px; }
+    body.hasq.mob #qbar .qrow button { flex: 1; min-width: 44px; min-height: 48px; padding: 0 2px; font-size: 12px; border-radius: 10px; overflow: hidden; text-overflow: ellipsis; }
+    body.hasq.mob #bnav, body.hasq.mob #moresheet { display: none !important; }
+    body.hasq.mob #main { padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); }
+    body.hasq.mob.kbd #qbar { display: none; }
+    body.hasq.mob #toast, body.hasq.mob #qmemo-btn { bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
+    body.hasq.mob #qmemo { bottom: calc(170px + env(safe-area-inset-bottom, 0px)); }
+  }
 </style>
 </head>
 <body>
@@ -526,6 +584,8 @@ __NAKAMA_ICON_HEAD__
   <button class="btn" id="reload-btn" title="最新の状態に読み込み直す">🔄</button>
   <button class="btn chatbtn" id="chat-toggle" title="Claude に相談（読み取り専用）">💬</button>
 </header>
+<div id="qbar"></div>
+<div id="qsheet"></div>
 <div id="nav" class="navwrap"></div>
 <div id="deploybar"></div>
 <div id="desc" class="tabdesc"></div>
@@ -838,6 +898,7 @@ function renderHeader() {
     return `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}">${t.label}${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   }).join("") : "") + "</nav>");
   renderBottomNav(byId, badge, active);
+  if (!ONLY) renderQuickBar(byId, badge);  // owner only: guests / ?only= never get the bar
 }
 
 // ---------- today's schedule ----------
@@ -3383,7 +3444,7 @@ async function renderSettings() {
   const o = state.overview || {};
   let help = "";
   try { help = (await api("/api/cron/help")).help; } catch { /* optional */ }
-  main.innerHTML = `<div class="split">
+  main.innerHTML = `<div id="set-short" class="qshort"></div><div class="split">
     <div class="card"><h2>プロフィール</h2>
       <div class="row"><input id="pf-name" placeholder="名前" value="${esc(o.owner || "")}">
         <input id="pf-sign" placeholder="署名（例: 名前 / 会社）" style="flex:1"><button class="btn primary" id="pf-save">保存</button></div>
@@ -3422,6 +3483,8 @@ async function renderSettings() {
     const head = f.group !== group ? `<div class="item" style="cursor:default;background:var(--code)"><div class="s">${esc(group = f.group)}</div></div>` : "";
     return head + `<div class="item" data-setting="${esc(f.path)}"><div class="t">${esc(f.label)}</div><div class="s">${esc(f.path)}</div></div>`;
   }).join("");
+  const short = document.getElementById("set-short");
+  if (short) short.innerHTML = settingShortcuts(files).map(f => `<button class="btn" data-setting="${esc(f.path)}" title="${esc(f.path)}">${esc(SHORT_NAMES.find(n => f.path.endsWith(n)))}</button>`).join("");
   if (state.selected.settings) openSetting(state.selected.settings);
   initIconSettings();
   api("/api/projects").then(r => {
@@ -3433,6 +3496,7 @@ async function renderSettings() {
 
 async function openSetting(path) {
   state.selected.settings = path;
+  if (state.tab === "settings" && navRecord()) renderHeader();  // the opened file is a history step too (戻る)
   document.querySelectorAll("[data-setting]").forEach(el => el.classList.toggle("active", el.dataset.setting === path));
   const viewer = document.getElementById("viewer");
   try {
@@ -3454,6 +3518,7 @@ async function render() {
   } else if (ONLY) { document.body.classList.add("only"); state.tab = ONLY; document.title = (TABS.find(t => t.id === ONLY) || {}).label || ONLY; }
   const tab = TABS.find(t => t.id === state.tab) || TABS[0];
   state.tab = tab.id;
+  navRecord();  // for the 戻る button
   document.getElementById("desc").textContent = tab.desc || "";
   renderHeader();
   if (tab.id === "home") renderHome();
@@ -3645,6 +3710,117 @@ async function refreshOverview(force = false) {
   renderHeader();                                   // only patches what differs (see setHTML)
   if (changed && state.tab === "home") renderHome();
 }
+
+// ---------- quick bar: pinned tabs + 「その他」(search all tabs) + back + what is running ----------
+// Navigation itself is the existing data-tab handler (location.hash -> hashchange -> render), so the
+// browser's back / forward / swipe-back work too and nothing is built twice. Pins live in this browser only.
+const PIN_KEY = "nakama.pins", PIN_MAX = 5, PIN_DEFAULT = ["settings", "devreq", "guide"];
+// 戻る history: "tab" or "settings|<file>" (a file opened in 設定). Pure helpers, so they can be tested without a browser.
+const SHORT_NAMES = ["fleet.yaml", "team.yaml", "LOCAL.md", "routines.json"];
+function settingShortcuts(files) { return (files || []).filter(f => SHORT_NAMES.some(n => String(f.path).endsWith(n))); }
+function navPush(stack, loc, max = 30) {
+  if (stack[stack.length - 1] === loc) return false;
+  stack.push(loc); while (stack.length > max) stack.shift();
+  return true;
+}
+function navBack(stack) { if (stack.length < 2) return null; stack.pop(); return stack[stack.length - 1]; }
+function navLoc() { return state.tab === "settings" && state.selected.settings ? "settings|" + state.selected.settings : state.tab; }
+function navRecord() { state.navStack = state.navStack || []; return navPush(state.navStack, navLoc()); }
+function goBack() {
+  const loc = navBack(state.navStack || []); if (!loc) return;
+  const [tab, path] = loc.split("|");
+  if (tab === "settings") state.selected.settings = path || "";
+  if (location.hash.slice(1) === tab) render(); else location.hash = tab;  // hashchange -> render
+}
+function loadPins() {
+  try {
+    const v = JSON.parse(localStorage.getItem(PIN_KEY));
+    const ok = Array.isArray(v) && v.length <= PIN_MAX && v.every(id => typeof id === "string" && TABS.some(t => t.id === id)) && new Set(v).size === v.length;
+    if (ok) return v;
+  } catch { /* broken value -> defaults */ }
+  return PIN_DEFAULT.slice();
+}
+function savePins(p) { try { localStorage.setItem(PIN_KEY, JSON.stringify(p)); } catch { /* storage unavailable */ } }
+function runningItems(o) {
+  const out = [];
+  (o.agents || []).filter(a => a.running).forEach(a => out.push({ kind: "run", text: "AI が対応中", name: a.name, tab: "home" }));
+  (o.jobs || []).filter(j => j.running).forEach(j => out.push({ kind: "run", text: "AI が対応中", name: j.label, tab: j.tab || "home" }));
+  if ((o.deploy || {}).deploying) out.push({ kind: "wait", text: "デプロイ待ち", name: "", tab: "devreq" });
+  return out;
+}
+function renderQuickBar(byId, badge) {
+  const el = document.getElementById("qbar"); if (!el) return;
+  document.body.classList.add("hasq");
+  const pins = loadPins().filter(id => byId[id]);
+  const items = runningItems(state.overview || {});
+  const stats = items.slice(0, 2).map(x => `<button class="qstat ${x.kind}" data-tab="${esc(x.tab)}" title="押すと詳細へ（処理は止まりません）">${
+    x.kind === "run" ? '<span class="spin"></span>' : '<span class="hg">⏳</span>'}${esc(x.text)}${x.name ? "：" + esc(x.name) : ""}</button>`)
+    .join("") + (items.length > 2 ? `<span class="qstat run">＋${items.length - 2}</span>` : "");
+  setHTMLCached("qbar", `<div class="qrow"><button data-qback="1" ${(state.navStack || []).length > 1 ? "" : "disabled"} title="前の画面に戻る" aria-label="戻る">← 戻る</button>`
+    + pins.map(id => { const n = badge(byId[id]); return `<button data-tab="${id}" class="${state.tab === id ? "active" : ""}">${esc(byId[id].label)}${n ? `<span class="badge">${n}</span>` : ""}</button>`; }).join("")
+    + `<button data-qmore="1" class="${state.qOpen ? "active" : ""}">☰ その他</button></div>` + (stats ? `<div class="qstats" role="status">${stats}</div>` : ""));
+  fitQuickBar();
+}
+// the bar sits left of the floating header and above the nav: measure instead of fixed numbers
+function fitQuickBar() {
+  const bar = document.getElementById("qbar"), hd = document.querySelector("header"), root = document.documentElement.style;
+  if (!bar) return;
+  root.setProperty("--qbar-pr", (hd ? Math.ceil(hd.getBoundingClientRect().width) + 24 : 250) + "px");
+  root.setProperty("--qbar-h", Math.ceil(bar.getBoundingClientRect().height) + "px");
+}
+window.addEventListener("resize", fitQuickBar);
+function renderQuickList(msg, isErr) {
+  const sheet = document.getElementById("qsheet"); if (!sheet) return;
+  const feat = t => !t.feature || Boolean(((state.overview || {}).features || {})[t.feature]);
+  const byId = Object.fromEntries(TABS.filter(feat).map(t => [t.id, t]));
+  const q = (state.qFilter || "").trim().toLowerCase(), pins = loadPins();
+  const row = id => { const t = byId[id], i = pins.indexOf(id), on = i >= 0;
+    return `<div class="qi"><button class="go ${state.tab === id ? "active" : ""}" data-tab="${id}">${esc(t.label)}</button>
+      ${on ? `<button class="pin" data-qmove="${id}:-1" title="前へ" ${i === 0 ? "disabled" : ""}>↑</button><button class="pin" data-qmove="${id}:1" title="後ろへ" ${i === pins.length - 1 ? "disabled" : ""}>↓</button>` : ""}
+      <button class="pin ${on ? "on" : ""}" data-qpin="${id}" title="${on ? "ピンを外す" : "ピン留め"}" aria-pressed="${on}">📌</button></div>`; };
+  const groups = GROUPS.map(g => ({ g, ids: g.tabs.filter(id => byId[id] && (!q || byId[id].label.toLowerCase().includes(q) || id.includes(q))) })).filter(x => x.ids.length);
+  sheet.innerHTML = `<input type="search" id="qsearch" placeholder="タブ名で絞り込み" value="${esc(state.qFilter || "")}" autocomplete="off">
+    <div class="qmsg ${isErr ? "err" : ""}" id="qmsg">${esc(msg || `📌 は最大 ${PIN_MAX} 個まで（この端末だけに保存）`)}</div>
+    ${groups.map(x => `<div class="qg">${esc(x.g.label)}</div>${x.ids.map(row).join("")}`).join("") || '<div class="empty">該当するタブがありません</div>'}`;
+  const inp = document.getElementById("qsearch");
+  if (inp && state.qFocus) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+}
+function openQuick() { state.qOpen = true; state.qFilter = ""; state.qFocus = false; renderQuickList(); document.getElementById("qsheet").classList.add("show"); renderHeader(); }
+function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.getElementById("qsheet").classList.remove("show"); renderHeader(); }
+(function quickEvents() {
+  document.addEventListener("click", ev => {
+    const el = ev.target;
+    if (el.closest("[data-qmore]")) { state.qOpen ? closeQuick() : openQuick(); return; }
+    if (el.closest("[data-qback]")) {
+      if (!(state.tab === "vault" && !vaultLeaveOk())) goBack();  // works while busy; running jobs are untouched
+      return;
+    }
+    const pin = el.closest("[data-qpin]"), mv = el.closest("[data-qmove]");
+    if (pin || mv) {
+      const pins = loadPins();
+      if (pin) {
+        const id = pin.dataset.qpin, i = pins.indexOf(id);
+        if (i >= 0) pins.splice(i, 1);
+        else if (pins.length >= PIN_MAX) { renderQuickList(`ピンは ${PIN_MAX} 個までです。先にどれかを外してください`, true); return; }
+        else pins.push(id);
+      } else {
+        const [id, d] = mv.dataset.qmove.split(":"), i = pins.indexOf(id), j = i + Number(d);
+        if (i < 0 || j < 0 || j >= pins.length) return;
+        [pins[i], pins[j]] = [pins[j], pins[i]];
+      }
+      savePins(pins); renderQuickList(); renderHeader(); return;
+    }
+    if (state.qOpen && (el.closest("#qsheet [data-tab]") || !el.closest("#qsheet"))) closeQuick();
+  });
+  document.addEventListener("input", ev => {
+    if (ev.target.id === "qsearch") { state.qFilter = ev.target.value; state.qFocus = true; renderQuickList(); }
+  });
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeQuick(); });
+  // phone: hide the fixed bar while the on-screen keyboard is up, so it never covers what is typed
+  const typing = el => !!(el && el.matches && el.matches("input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select") && !el.closest("#qsheet"));
+  document.addEventListener("focusin", e => { if (typing(e.target)) document.body.classList.add("kbd"); });
+  document.addEventListener("focusout", () => setTimeout(() => { if (!typing(document.activeElement)) document.body.classList.remove("kbd"); }, 100));
+})();
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
