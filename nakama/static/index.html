@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ダッシュボード</title>
+__NAKAMA_ICON_HEAD__
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f6fde'/%3E%3Crect x='10' y='10' width='13' height='12' rx='3' fill='%23fff'/%3E%3Crect x='26' y='10' width='13' height='12' rx='3' fill='%23fff' opacity='.75'/%3E%3Crect x='42' y='10' width='12' height='12' rx='3' fill='%23ffb020'/%3E%3Crect x='10' y='27' width='44' height='27' rx='4' fill='%23fff' opacity='.18'/%3E%3Crect x='15' y='40' width='6' height='10' rx='1.5' fill='%23fff'/%3E%3Crect x='25' y='33' width='6' height='17' rx='1.5' fill='%23fff'/%3E%3Crect x='35' y='37' width='6' height='13' rx='1.5' fill='%23fff'/%3E%3Crect x='45' y='31' width='6' height='19' rx='1.5' fill='%23ffb020'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -2837,6 +2838,60 @@ async function renderCosts() {
       <div class="card"><h2>ライセンスの前提</h2><div class="md">${renderMarkdown(c.plans_help)}</div></div></div>`;
 }
 
+// ---------- app icon (presets drawn on canvas -> PNG 180 / 32, sent to the server) ----------
+const ICON_PRESETS = [
+  { id: "blue", emoji: "🏠", bg: "#2f6fde" }, { id: "green", emoji: "🌿", bg: "#2e9e5b" },
+  { id: "orange", emoji: "⭐", bg: "#f08a24" }, { id: "pink", emoji: "🌸", bg: "#e8709a" },
+  { id: "purple", emoji: "🌙", bg: "#7a5bd0" }, { id: "gray", emoji: "📅", bg: "#5b6577" },
+];
+function drawIcon(size, paint) {
+  const c = document.createElement("canvas"); c.width = c.height = size;
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, size, size); paint(g, size);
+  return c.toDataURL("image/png").split(",")[1];
+}
+function presetPaint(p) {
+  return (g, s) => { g.fillStyle = p.bg; g.fillRect(0, 0, s, s); g.font = `${Math.round(s * 0.6)}px sans-serif`;
+    g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(p.emoji, s / 2, s / 2 + s * 0.04); };
+}
+function imagePaint(img) {  // centre square crop
+  return (g, s) => { const m = Math.min(img.width, img.height);
+    g.drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, s, s); };
+}
+async function saveIcon(kind, preset, paint) {
+  const r = await api("/api/icon", { kind, preset, png180: drawIcon(180, paint), png32: drawIcon(32, paint) });
+  toast("アイコンを保存しました。再読み込みで反映されます"); showIcon(r);
+}
+function showIcon(st) {
+  const el = document.getElementById("ic-preview"); if (!el) return;
+  el.src = st.custom ? `/apple-touch-icon.png?v=${st.version}` : "/icon-32.png?v=" + st.version;
+  document.getElementById("ic-title").value = st.title || "";
+  document.querySelectorAll("[data-icpreset]").forEach(b => { b.style.outline = st.preset === b.dataset.icpreset ? "2px solid var(--accent)" : ""; });
+}
+async function initIconSettings() {
+  const box = document.getElementById("ic-presets"); if (!box) return;
+  box.innerHTML = ICON_PRESETS.map(p => `<button class="btn" data-icpreset="${p.id}" style="background:${p.bg};font-size:20px">${p.emoji}</button>`).join("");
+  try { showIcon(await api("/api/icon")); } catch (e) { toast(e.message); }
+}
+async function iconClick(t) {
+  try {
+    if (t.dataset.icpreset) { const p = ICON_PRESETS.find(x => x.id === t.dataset.icpreset); await saveIcon("preset", p.id, presetPaint(p)); }
+    else if (t.id === "ic-reset") { showIcon(await api("/api/icon/reset", {})); toast("初期状態に戻しました"); }
+    else if (t.id === "ic-title-save") { showIcon(await api("/api/icon", { title: document.getElementById("ic-title").value })); toast("アプリ名を保存しました"); }
+  } catch (e) { toast(e.message); }
+}
+document.addEventListener("click", ev => { const t = ev.target.closest("[data-icpreset],#ic-reset,#ic-title-save"); if (t) iconClick(t); });
+document.addEventListener("change", async ev => {
+  if (ev.target.id !== "ic-file") return;
+  const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+  if (!/^image\/(png|jpeg)$/.test(f.type)) { toast("PNG か JPEG の画像を選んでください"); return; }
+  if (f.size > 2 * 1024 * 1024) { toast("画像が大きすぎます（2MB まで）"); return; }
+  const url = URL.createObjectURL(f);
+  try {
+    const img = await new Promise((ok, ng) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ng(new Error("画像を読み込めませんでした")); i.src = url; });
+    await saveIcon("custom", "", imagePaint(img));
+  } catch (e) { toast(e.message); } finally { URL.revokeObjectURL(url); }
+});
+
 async function renderSettings() {
   const main = document.getElementById("main");
   const o = state.overview || {};
@@ -2852,6 +2907,15 @@ async function renderSettings() {
       <div class="cal-legend">Teams: チャットの「ワークフロー」で「Webhook 要求を受信したらチャットに投稿する」を作り、URL を .env に（例: TEAMS_WEBHOOK_URL）、
         その変数名を fleet.yaml の notify.teams_webhook_env に書く。自分とのチャットに作ればテスト用になります。</div></div>
     <div class="card"><h2>cron（スケジュール）の読み方</h2><div class="md">${renderMarkdown(help)}</div></div></div>
+    <div class="card" style="margin-top:16px"><h2>アイコン（ファビコン・ホーム画面）</h2>
+      <div class="row"><img id="ic-preview" width="64" height="64" alt="現在のアイコン" style="border-radius:14px;border:1px solid var(--line)">
+        <div id="ic-presets" class="row"></div></div>
+      <div class="row" style="margin-top:8px"><input type="file" id="ic-file" accept="image/png,image/jpeg">
+        <button class="btn" id="ic-reset">初期状態に戻す</button></div>
+      <div class="row" style="margin-top:8px"><input id="ic-title" maxlength="20" placeholder="ホーム画面のアプリ名（空欄で既定）" style="flex:1">
+        <button class="btn primary" id="ic-title-save">名前を保存</button></div>
+      <div class="cal-legend">自分の画像は PNG / JPEG・2MB まで（正方形に切り抜いて 1 つだけ保存）。変更はオーナーのみ・全員の画面に反映されます。
+        ホーム画面に追加済みの場合、iPhone は追加時のアイコンを保持するため、一度削除して追加し直してください。</div></div>
     <div class="split" style="margin-top:16px">
       <div class="card"><h2>プロジェクトの参照フォルダ</h2><div id="proj-list" class="cal-legend">読み込み中…</div>
         <div class="row" style="margin-top:8px"><input id="pj-name" placeholder="プロジェクト名"><input id="pj-note" placeholder="メモ（何がどこにあるか）" style="flex:1"></div>
@@ -2873,6 +2937,7 @@ async function renderSettings() {
     return head + `<div class="item" data-setting="${esc(f.path)}"><div class="t">${esc(f.label)}</div><div class="s">${esc(f.path)}</div></div>`;
   }).join("");
   if (state.selected.settings) openSetting(state.selected.settings);
+  initIconSettings();
   api("/api/projects").then(r => {
     const el = document.getElementById("proj-list"); if (!el) return;
     el.innerHTML = r.projects.map(p => `<div style="margin:4px 0"><strong>${esc(p.name)}</strong> <button class="btn" data-pjdel="${esc(p.name)}">削除</button>
