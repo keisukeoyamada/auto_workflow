@@ -1,7 +1,9 @@
 #!/bin/sh
 # Pull-based deploy for a home NAS: run every few minutes (Synology: Task Scheduler, user root).
 # When origin/main has a new commit AND its GitHub checks (CI) all passed, fast-forward and rebuild.
-# Nothing on GitHub can reach the NAS; no secrets are needed (public repo, read-only API).
+# Nothing on GitHub can reach the NAS. A public repo needs no secrets; a private one needs a read-only token
+# in .env (GITHUB_READ_TOKEN: fine-grained, this repo only, Contents + Checks + Metadata read). It is given to
+# git by scripts/git-credential-env.sh and to curl on stdin, so it never shows on a command line.
 #
 #   sh /volume1/docker/auto_workflow/scripts/nas-autodeploy.sh            # this repo
 #   AUTODEPLOY_BRANCH=main sh scripts/nas-autodeploy.sh /path/to/repo
@@ -56,11 +58,14 @@ GIT=$(command -v git || true)
 OWNER=$(ls -ld "$REPO" | awk '{print $3}')
 OWNER_HOME=$(eval echo "~$OWNER")
 [ -d "$OWNER_HOME" ] || OWNER_HOME=/tmp
+# Credentials for a private repo come from .env through a helper (never a prompt: the task has no terminal).
+CRED="!sh '$REPO/scripts/git-credential-env.sh'"
 g() {
   if [ "$(id -u)" = 0 ] && [ "$OWNER" != root ]; then
     sudo -n -u "$OWNER" env HOME="$OWNER_HOME" PATH="$PATH" GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30 \
-      $TO ${TO:+180} "$GIT" -C "$REPO" "$@"
-  else GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30 $TO ${TO:+180} "$GIT" -C "$REPO" "$@"; fi
+      GIT_TERMINAL_PROMPT=0 $TO ${TO:+180} "$GIT" -C "$REPO" -c credential.helper= -c "credential.helper=$CRED" "$@"
+  else GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30 GIT_TERMINAL_PROMPT=0 \
+    $TO ${TO:+180} "$GIT" -C "$REPO" -c credential.helper= -c "credential.helper=$CRED" "$@"; fi
 }
 # The last lines of a failed command, on one log line (so the log says why).
 why() { printf '%s' "$1" | tail -n 3 | tr '\n' ' ' | cut -c1-300; }
@@ -109,7 +114,9 @@ RESULT="skipped (failed before)"
 
 # The commit must have finished, successful checks on GitHub.
 SLUG=$(g remote get-url origin | sed -E 's#^(git@github\.com:|https://([^@/]+@)?github\.com/)##; s#\.git$##')
-JSON=$(curl -fsS -m 20 -H "Accept: application/vnd.github+json" \
+# private repo: the token goes to curl as a config line on stdin (-K -), not as an argument
+TOKEN=$(sed -n 's/^GITHUB_READ_TOKEN=//p' "$REPO/.env" 2>/dev/null | tr -d '"\r' | head -n 1)
+JSON=$({ [ -z "$TOKEN" ] || printf 'header = "Authorization: Bearer %s"\n' "$TOKEN"; } | curl -K - -fsS -m 20 -H "Accept: application/vnd.github+json" \
   "https://api.github.com/repos/$SLUG/commits/$REMOTE/check-runs?per_page=100") || { RESULT="GitHub API not reachable"; log "$RESULT"; exit 1; }
 RESULT="waiting for CI"
 TOTAL=$(printf '%s' "$JSON" | grep -o '"total_count": *[0-9]*' | head -n1 | grep -o '[0-9]*$' || echo 0)
