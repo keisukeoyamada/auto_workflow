@@ -446,6 +446,18 @@ __NAKAMA_ICON_HEAD__
     #nav button { flex: none; white-space: nowrap; }
     main { padding-left: 12px; padding-right: 12px; }
     .card { padding: 14px; }
+    /* one vertical scroller (the page): no fixed-height inner boxes that trap a swipe; tables still scroll sideways inside their frame */
+    .tablewrap, .list, .dash .esc, .dash .tasksq, pre.log, .gantt-wrap.big { max-height: none; }
+    .tablewrap { overflow-y: visible; overflow-x: auto; }
+    textarea.editor, textarea.note-editor { min-height: 50vh; min-height: 50dvh; }
+    .btn, button.btn, .card button, td button { min-height: 40px; }
+    td input[type=checkbox], th input[type=checkbox] { width: 22px; height: 22px; }
+  }
+  /* chat panel is full screen on phones/tablets: dvh follows the iOS address bar, and the page behind must not scroll */
+  @media (max-width: 960px) {
+    #chatpanel { height: 100vh; height: 100dvh; overscroll-behavior: contain; }
+    #chatlog { overscroll-behavior: contain; }
+    body.chat-open { overflow: hidden; }
   }
   /* narrow portrait phones: header buttons get their own row above the tabs (no overlap); tabs scroll sideways */
   @media (max-width: 480px) {

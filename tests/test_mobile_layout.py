@@ -69,6 +69,15 @@ def test_no_global_wrap_changes_outside_media():
     assert "main, .card, .split > *, .dash > * { min-width: 0; max-width: 100%; }" not in outside
 
 
+def test_phone_single_scroller_and_dvh():
+    html = _html()
+    block, _, _ = _mobile_block(html)
+    assert ".tablewrap, .list, .dash .esc, .dash .tasksq, pre.log, .gantt-wrap.big { max-height: none; }" in block
+    assert "height: 100dvh" in html
+    i = html.index("body.chat-open { overflow: hidden; }")
+    assert "max-width: 960px" in html[html.rindex("@media", 0, i):i]  # scroll lock is phone/tablet only
+
+
 def test_mobile_table_rules():
     block, _, _ = _mobile_block(_html())
     assert ".card.small .tablewrap { overflow-x: auto; }" in block
