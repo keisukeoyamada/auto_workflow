@@ -22,7 +22,25 @@ def _mobile_block(html):
 
 
 def test_viewport_meta():
-    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in _html()
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' in _html()
+
+
+def test_narrow_portrait_header_does_not_overlap_tabs():
+    html = _html()
+    i = html.rindex("@media (max-width: 480px) {")
+    block = html[i : html.index("</style>")]
+    assert "header { position: static" in block
+    assert "min-height: 44px" in block and "env(safe-area-inset-top" in block
+    assert "mask-image" in block
+    assert 'inline: "center"' in html
+
+
+def test_nav_scroll_only_on_actual_rerender():
+    html = _html()
+    i = html.index("function setHTMLCached(id, html) {")
+    body = html[i : html.index("// ---------- people", i)]
+    assert body.index("el.dataset.last === html) return") < body.index("scrollIntoView")
+    assert 'querySelectorAll("nav button.active")' in body  # sub tabs too
 
 
 def test_mobile_rules_are_inside_media_and_last():
