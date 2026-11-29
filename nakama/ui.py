@@ -2105,6 +2105,30 @@ def set_status(rel: str, status: str) -> None:
     path.write_text(m.group(1) + head + m.group(3) + text[m.end():], encoding="utf-8")
 
 
+ANSWER_MAX = 1000
+
+
+def set_answer(rel: str, answer: str) -> dict[str, str]:
+    """Record the owner's answer (はい / いいえ / free text) on an action item. Does not change its status."""
+    path = _safe_path(rel)
+    if path.parent != (WORKSPACE_DIR / "action_items").resolve():
+        raise PermissionError(f"cannot answer {rel}")
+    answer = " ".join(str(answer).split())  # one line: the front matter is line based
+    if not answer:
+        raise ValueError("answer is empty")
+    if len(answer) > ANSWER_MAX:
+        raise ValueError(f"answer is too long (max {ANSWER_MAX})")
+    text = path.read_text(encoding="utf-8")
+    m = re.match(r"^(---\r?\n)(.*?)(\r?\n---)", text, re.S)
+    if not m:
+        raise ValueError("front matter not found")
+    when = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [ln for ln in m.group(2).splitlines() if not re.match(r"(answer|answered_at):", ln)]
+    lines += [f"answer: {answer}", f"answered_at: {when}"]
+    path.write_text(m.group(1) + "\n".join(lines) + m.group(3) + text[m.end():], encoding="utf-8")
+    return {"answer": answer, "answered_at": when}
+
+
 def tail_log(lines: int = 200) -> str:
     path = LOGS_DIR / "nakama.log"
     if not path.exists():
@@ -3018,6 +3042,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(icon_reset)
         elif url.path == "/api/settings/save":
             self._dispatch(lambda: {"message": save_setting(str(body.get("path", "")), str(body.get("content", "")))})
+        elif url.path == "/api/answer":  # owner only (not in GUEST_TAB_APIS)
+            self._dispatch(lambda: set_answer(str(body.get("path", "")), str(body.get("answer", ""))))
         elif url.path == "/api/status":
             def update():
                 set_status(str(body.get("path", "")), str(body.get("status", "")))
