@@ -63,6 +63,16 @@ __NAKAMA_ICON_HEAD__
   button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.btn:disabled { opacity: .5; cursor: default; }
   .split { display: grid; grid-template-columns: minmax(240px, 360px) 1fr; gap: 16px; }
+  .dqflow { display: flex; align-items: stretch; gap: 6px; margin: 0 0 12px; }
+  .dqflow .arrow { align-self: center; font-size: 20px; }
+  .dqflow .step { flex: 1; min-height: 64px; padding: 8px 10px; border: 2px solid var(--line); border-radius: 14px; background: var(--accent-soft); color: inherit; font: inherit; text-align: center; cursor: pointer; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+  .dqflow .step.go { border-color: var(--accent, #36c); }
+  .dqflow .step.bad { border-color: var(--bad); }
+  .dqflow .step:disabled { opacity: .7; cursor: default; }
+  .dqflow .step .nm { font-weight: 700; }
+  .dqflow .step .st { font-size: 12px; }
+  .dqflow .step .mk { font-size: 10px; opacity: .8; }
+  @media (max-width: 640px) { .dqflow { flex-direction: column; } .dqflow .arrow { transform: rotate(90deg); align-self: center; } .dqflow .step { min-height: 56px; } }
   @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
   .answerbox .row { display: flex; gap: 8px; margin: 8px 0; }
   .answerbox .row[hidden] { display: none; }
@@ -1713,14 +1723,27 @@ function dqTriageLine(r) {
   if (!g.enabled) return r.guest ? "" : '<div class="cal-legend" style="margin:0 0 8px">要件定義（Claude）は無効です。fleet.yaml の <code>devreq.triage.enabled: true</code> で、要望を定期的に読んで要件を書きます。</div>';
   const last = g.running ? "いま実行中…" : g.error ? `<span style="color:var(--bad)">前回失敗: ${esc(g.error)}</span>`
     : g.at ? `前回 ${esc(g.at.slice(5, 16).replace("T", " "))}（${(g.done || []).length} 件）` : "まだ実行していません";
-  return `<div class="cal-legend" style="margin:0 0 8px">要件定義（Claude）: ${esc(g.schedule_ja || g.schedule)}に、新しい・変わった要望を読んで要件を書きます。${last}・待ち ${g.pending} 件
-    ${r.guest || g.running ? "" : ' <button class="btn" id="dq-triage" style="padding:2px 10px" title="要件定義（設計）を今すぐ実行します">今すぐ設計</button>'}</div>`;
+  return `<div class="cal-legend" style="margin:0 0 8px">要件定義（Claude）: ${esc(g.schedule_ja || g.schedule)}に、新しい・変わった要望を読んで要件を書きます。${last}・待ち ${g.pending} 件</div>`;
+}
+// Flow figure: 設計 -> レビュー -> プルリクマージ -> デプロイ. The 設計 shape is the former 今すぐ設計 button (id dq-triage).
+function dqFlow(r) {
+  const g = r.triage || {}, rows = r.requests || [];
+  const n = st => rows.filter(x => (x.impl || {}).state === st).length;
+  const pr = n("pr"), merged = n("merged");
+  const design = !g.enabled ? ["無効", ""] : g.running ? ["⏳ 実行中", "go"] : g.error ? ["⚠ 要対応", "bad"] : g.pending ? [`待機 ${g.pending} 件`, ""] : ["✅ 完了", ""];
+  const step = (id, nm, st, mk, title, cls, dis) => `<button class="step ${cls || ""}" id="${id}" data-dqflow="${id}" title="${title}" ${dis ? "disabled" : ""}><span class="nm">${nm}</span><span class="st">${st}</span><span class="mk">${mk}</span></button>`;
+  return `<div class="dqflow" role="group" aria-label="要望が反映されるまでの流れ">
+    ${step("dq-triage", "① 設計", design[0], "自動・押すと今すぐ実行", "要件定義（設計）を今すぐ実行します", design[1], g.running || !g.enabled)}<span class="arrow" aria-hidden="true">➜</span>
+    ${step("dq-flow-review", "② レビュー", pr ? `⚠ 要対応 ${pr} 件` : "待機", "手動・押すと PR 一覧", "下書き PR を開いて確認します", pr ? "bad" : "")}<span class="arrow" aria-hidden="true">➜</span>
+    ${step("dq-flow-merge", "③ プルリクマージ", merged ? `✅ 完了 ${merged} 件` : "待機", "手動・押すと PR 一覧", "GitHub でマージします", "")}<span class="arrow" aria-hidden="true">➜</span>
+    ${step("dq-flow-deploy", "④ デプロイ", "自動で反映", "自動・押すと説明", "マージ後の反映について", "")}
+  </div>`;
 }
 async function renderDevreq() {
   const main = document.getElementById("main");
   let r;
   try { r = await api("/api/devreq"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  state.dq = r.requests; state.dqImpl = r.implement;
+  state.dq = r.requests; state.dqImpl = r.implement; state.dqRepo = r.repo || "";
   clearTimeout(state.dqPoll);  // while the triage runs, refresh now and then (not while a row is open for editing)
   if (((r.triage || {}).running || ((r.implement || {}).devbox || {}).current) && !state.dqOpen) state.dqPoll = setTimeout(() => { if (state.tab === "devreq") renderDevreq(); }, 6000);
   const order = { review: 0, consult: 1, open: 2, ready: 3, working: 4, partial: 5, hold: 6, done: 7, dropped: 8 };
@@ -1740,7 +1763,7 @@ async function renderDevreq() {
   const byWho = x => userChip(person(x.by === "guest" ? "guest" : "owner", x.by_name));
   main.innerHTML = tiles + `<div class="card"><h2>要望・対応状況 <span class="right" style="font-weight:400;font-size:12px">${viewBtn}
       <label style="cursor:pointer;margin-left:8px"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}> 完了・取り下げも表示</label></span></h2>
-      ${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}
+      ${r.guest ? "" : dqFlow(r)}${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}
       ${r.guest ? '<div class="cal-legend" style="margin:0 0 8px">家族の要望だけが表示されます。行を押すと、メモへの返信や対応内容が見られます。やめたいときは状態を「取り下げ」に。</div>' : ""}
       <div class="row" style="margin-bottom:8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:200px"><button class="btn primary" id="dq-add">追加（オープン）</button></div>
       <div class="tablewrap dqwrap"><table><tr><th>#</th><th>状態</th><th>だれ</th><th>要望（押すと変更内容・使い方）</th>${fam ? '<th title="チェックすると家族のログインにも表示">家族</th>' : ""}<th>${r.guest ? "指示・返信" : "あなたの指示"}</th><th>メモ（Claude）</th></tr>${rows.map(x => `<tr data-dqrow="${esc(x.id)}" style="cursor:pointer;background:${DQ_BG[x.status] || ""}">
@@ -4076,7 +4099,7 @@ function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-answer],[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save");
+  const t = ev.target.closest("[data-answer],[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -4302,6 +4325,12 @@ document.addEventListener("click", async ev => {
       alert(`渡した: ${res.queued.length} 件\n失敗: ${f.length} 件${f.map(x => `\n ${x.id}: ${x.error}`).join("")}\n次回に回す: ${d.length} 件\n設計未了・質問あり・サイズ L などの要望は対象外のため変わりません`);
     } catch (e) { toast(e.message); }
     state.dqBulkBusy = false; renderDevreq();
+    return;
+  }
+  if (t.dataset.dqflow && t.dataset.dqflow !== "dq-triage") {  // no execution here: open the PR list / explain
+    if (t.dataset.dqflow === "dq-flow-deploy") toast("マージされると自動で本番に反映されます（docs/GUIDE.md）");
+    else if (state.dqRepo) window.open(state.dqRepo + "/pulls", "_blank", "noopener");
+    else toast("PR 一覧のリンクがありません");
     return;
   }
   if (t.id === "dq-triage") {
