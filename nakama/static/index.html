@@ -32,7 +32,11 @@ __NAKAMA_ICON_HEAD__
   nav button { border: 0; background: none; color: var(--muted); padding: 8px 12px; cursor: pointer;
                border-radius: 8px 8px 0 0; font: inherit; }
   nav button.active { color: var(--accent); background: var(--panel); font-weight: 600; }
-  nav .badge { background: var(--bad); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; margin-left: 4px; }
+  #badgepop { position: fixed; z-index: 60; background: var(--panel); border: 1px solid var(--bad); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.25); padding: 6px; min-width: 220px; max-width: 80vw; max-height: 60vh; overflow: auto; font-size: 13px; }
+  #badgepop button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 6px 8px; cursor: pointer; color: inherit; font: inherit; }
+  #badgepop button:hover { background: rgba(128,128,128,.15); }
+  .flash-jump { outline: 2px solid var(--warn); }
+  nav .badge { cursor: pointer; background: var(--bad); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; margin-left: 4px; }
   main { padding: 12px 20px 40px; }
   .tabdesc { padding: 10px 20px 0; color: var(--muted); font-size: 13px; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
@@ -903,10 +907,10 @@ function renderHeader() {
   const active = groupOf(state.tab);
   setHTMLCached("nav", "<nav>" + GROUPS.filter(g => g.tabs.some(id => byId[id])).map(g => {
     const n = g.tabs.reduce((a, id) => a + (byId[id] ? badge(byId[id]) : 0), 0);
-    return `<button data-tab="${state.groupLast?.[g.id] || g.tabs[0]}" class="${g === active ? "active" : ""}">${g.label}${n ? `<span class="badge">${n}</span>` : ""}</button>`;
+    return `<button data-tab="${state.groupLast?.[g.id] || g.tabs[0]}" class="${g === active ? "active" : ""}">${g.label}${n ? `<span class="badge" data-badge="g:${g.id}">${n}</span>` : ""}</button>`;
   }).join("") + (active.tabs.length > 1 ? `</nav><nav class="sub">` + active.tabs.map(id => {
     const t = byId[id]; if (!t) return ""; const n = badge(t);
-    return `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}">${t.label}${n ? `<span class="badge">${n}</span>` : ""}</button>`;
+    return `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}">${t.label}${n ? `<span class="badge" data-badge="${t.id}">${n}</span>` : ""}</button>`;
   }).join("") : "") + "</nav>");
   renderBottomNav(byId, badge, active);
   if (!ONLY) renderQuickBar(byId, badge);  // owner only: guests / ?only= never get the bar
@@ -3710,6 +3714,54 @@ const BOTTOM_GROUPS = ["g-home", "g-work", "g-inbox", "g-team"];  // the rest li
 function syncMobileClass() { document.body.classList.toggle("mob", isMobile()); }
 syncMobileClass();
 MOBILE_MQ.addEventListener("change", () => { syncMobileClass(); closeMore(); render(); });
+
+// ---------- badge -> the items it counts (same conditions as the overview counts) ----------
+// Only drafts / action_items / requests have a list API; other tabs just open. Rows show title + status only.
+const BADGE_LISTS = { drafts: () => true, action_items: m => m.status === "open", requests: m => m.status === "open" };
+function closeBadgePop() { document.getElementById("badgepop")?.remove(); }
+async function jumpToItem(tabId, path) {
+  closeBadgePop();
+  state.tab = tabId; (state.groupLast ||= {})[groupOf(tabId).id] = tabId;
+  if (path) state.selected[tabId] = path;
+  location.hash = tabId; render();
+  if (!path) return;
+  for (let i = 0; i < 20; i++) {  // the list is drawn asynchronously
+    await new Promise(r => setTimeout(r, 150));
+    if (state.tab !== tabId) return;
+    const el = [...document.querySelectorAll("#list .item")].find(e => e.dataset.path === path);
+    if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash-jump"); setTimeout(() => el.classList.remove("flash-jump"), 2000); return; }
+  }
+  toast("見つかりません（タブだけ開きました）");
+}
+async function showBadgePop(badgeEl) {
+  closeBadgePop();
+  const key = badgeEl.dataset.badge;
+  const pop = document.createElement("div"); pop.id = "badgepop";
+  const r = badgeEl.getBoundingClientRect();
+  pop.style.top = Math.min(r.bottom + 4, innerHeight - 80) + "px"; pop.style.left = Math.max(4, Math.min(r.left, innerWidth - 240)) + "px";
+  document.body.appendChild(pop);
+  const open = (id, label, n) => `<button data-jump="${esc(id)}">${esc(label)}${n === undefined ? "" : ` <b>${n}</b>`}</button>`;
+  if (key.startsWith("g:")) {  // group: breakdown per tab (same sum as the badge)
+    const g = GROUPS.find(x => "g:" + x.id === key), c = (state.overview || {}).counts || {};
+    const rows = (g ? g.tabs : []).map(id => TABS.find(t => t.id === id)).filter(t => t && t.badge && t.badge(c)).map(t => open(t.id, t.label, t.badge(c)));
+    pop.innerHTML = rows.join("") || '<div class="empty">なし</div>'; return;
+  }
+  const tab = TABS.find(t => t.id === key), pred = BADGE_LISTS[key];
+  if (!tab || !pred) { pop.innerHTML = open(key, (tab || {}).label || key); return; }  // no list: just open the tab
+  pop.innerHTML = '<div class="empty">読み込み中…</div>';
+  try {
+    const items = (await api("/api/list?kind=" + tab.kind + "&" + sq())).filter(i => pred(i.meta));
+    pop.innerHTML = items.length ? items.map(i => `<button data-jump="${esc(key)}" data-jpath="${esc(i.path)}">${esc(i.title || i.name)} ${pill(i.meta.status)}</button>`).join("")
+      : '<div class="empty">なし</div>';
+  } catch (e) { pop.innerHTML = open(key, tab.label); }
+}
+document.addEventListener("click", ev => {
+  const j = ev.target.closest("#badgepop [data-jump]");
+  if (j) { ev.stopPropagation(); jumpToItem(j.dataset.jump, j.dataset.jpath || ""); return; }
+  const b = ev.target.closest("[data-badge]");
+  if (b) { ev.stopPropagation(); ev.preventDefault(); showBadgePop(b); return; }
+  if (!ev.target.closest("#badgepop")) closeBadgePop();
+}, true);
 
 function renderBottomNav(byId, badge, active) {
   const el = document.getElementById("bnav"), sheet = document.getElementById("moresheet");
