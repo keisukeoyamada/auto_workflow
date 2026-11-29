@@ -347,7 +347,8 @@ def overview(samples: bool = True) -> dict:
         "has_ticketing": bool((fleet.ticketing or {}).get("base")),
         "version": build_info() | {"check": deploy_check()},
         "features": {"credit": bool((fleet.credit or {}).get("enabled")),
-                     "rongo": bool((fleet.rongo or {}).get("enabled"))},
+                     "rongo": bool((fleet.rongo or {}).get("enabled")),
+                     "kaji": bool((getattr(fleet, "kaji", None) or {}).get("enabled"))},
         "queues": _queues(fleet, samples),
         "checks": _checks_nonblocking(datetime.now(tz).date()),
     }
@@ -2122,6 +2123,7 @@ GUEST_TAB_APIS: dict[str, tuple[str, ...]] = {
     "credit": ("/api/credit/",),
     "rongo": ("/api/rongo",),
     "devreq": ("/api/devreq",),  # family requests only (devreq.for_family / update(guest=True))
+    "kaji": ("/api/kaji",),  # chore whiteboard: the family uploads the photo and edits the board too
 }
 
 # ---------- app icon (favicon / apple-touch-icon): the owner picks a preset or uploads one image ----------
@@ -2505,13 +2507,34 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _json_body(self) -> dict:
+    def _json_body(self, limit: int = 1024 * 1024) -> dict:
         # 1 MB is plenty for a pasted month-long Teams thread while still bounding memory.
-        length = min(int(self.headers.get("Content-Length") or 0), 1024 * 1024)
+        length = min(int(self.headers.get("Content-Length") or 0), limit)
         try:
             return json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
             return {}
+
+    def _kaji_post(self, path: str, body: dict) -> None:
+        from . import kaji
+        ws, me = str(body.get("week", "")), self._me()
+        if path == "/api/kaji/new":
+            self._dispatch(lambda: kaji.new_week(ws, me))
+        elif path == "/api/kaji/save":
+            self._dispatch(lambda: kaji.save_week(ws, dict(body.get("board") or {}), str(body.get("base", "")), me))
+        elif path == "/api/kaji/photo":
+            self._dispatch(lambda: kaji.save_photo(ws, str(body.get("data", "")), me))
+        elif path == "/api/kaji/read":
+            self._dispatch(lambda: kaji.start_read(ws))
+        elif path == "/api/kaji/undo":
+            self._dispatch(lambda: kaji.undo_read(ws))
+        elif path == "/api/kaji/delete":
+            if self._role() == "guest":  # deleting a whole week (and its photo) is the owner's call
+                self._send(403, {"error": "forbidden: 週の削除はオーナーだけができます"})
+                return
+            self._dispatch(lambda: kaji.delete_week(ws))
+        else:
+            self._send(404, {"error": "not found"})
 
     def _dispatch(self, fn) -> None:
         try:
@@ -2660,6 +2683,20 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/credit/months":
             from . import credit
             self._dispatch(credit.months)
+        elif url.path == "/api/kaji":
+            from . import kaji
+            self._dispatch(kaji.overview)
+        elif url.path == "/api/kaji/week":
+            from . import kaji
+            self._dispatch(lambda: kaji.week_view(q.get("week", "")))
+        elif url.path == "/api/kaji/photo":
+            from . import kaji
+            try:
+                raw, mime = kaji.photo_bytes(q.get("week", ""))
+            except (ValueError, PermissionError, FileNotFoundError) as exc:
+                self._send(404, {"error": str(exc)})
+                return
+            self._send(200, raw, mime)
         elif url.path == "/api/credit/month":
             from . import credit
             self._dispatch(lambda: credit.month_view(q.get("month", ""), self._approvers()))
@@ -2735,7 +2772,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if not self._guard(api=True, path=url.path):
             return
-        body = self._json_body()
+        # a chore-board photo (already shrunk by the browser) is the one larger upload; base64 adds a third
+        body = self._json_body(12 * 1024 * 1024 if url.path == "/api/kaji/photo" else 1024 * 1024)
         if url.path == "/api/run":
             self._dispatch(lambda: {"message": start_run(str(body.get("agent", "")))})
         elif url.path == "/api/request":
@@ -2923,6 +2961,8 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/rongo/generate":
             from . import rongo
             self._dispatch(lambda: rongo.start_generation(str(body.get("id", ""))))
+        elif url.path.startswith("/api/kaji/"):
+            self._kaji_post(url.path, body)
         elif url.path == "/api/credit/import":
             from . import credit
             self._dispatch(lambda: credit.import_csv(str(body.get("filename", "")), str(body.get("data", "")),

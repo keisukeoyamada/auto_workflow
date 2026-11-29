@@ -234,3 +234,13 @@ agents:
 #     schedule: "20 1 * * *"
 #     budget_usd: 3            # 1 件あたりの上限（API 換算）
 #     rounds: 3                # テスト・レビューで差し戻す回数
+
+# 家事タブ（Personal）: 家事分担ホワイトボード。データと写真は workspace/kaji/（Git 対象外）
+# kaji:
+#   enabled: true
+#   members:                   # 2 人。ボードに書く K / Y の順
+#     - label: "kei"
+#       color: green           # green | pink | blue | orange | purple | gray
+#     - label: "yuka"
+#       color: pink
+#   model: claude-opus-5-5     # 写真の読み取りに使うモデル（手書きなので既定は Opus）
