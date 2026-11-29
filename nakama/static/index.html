@@ -387,6 +387,24 @@
   th { font-weight: 500; letter-spacing: .02em; } td, th { border-bottom-color: color-mix(in srgb, var(--line) 60%, transparent); }
   .pill { border-radius: 999px; padding: 1px 9px; }
   button.btn { border-radius: 999px; padding: 5px 12px; } input, select, textarea { border-radius: 10px; }
+  /* phone: never let the whole page slide sideways (wide tables scroll inside .tablewrap only).
+     Kept last so these rules win over the desktop padding above; PC layout is untouched. */
+  @media (max-width: 760px) {
+    html { max-width: 100%; overflow-x: hidden; }  /* html only: body stays non-scrolling so sticky #nav keeps working on old iOS */
+    @supports (overflow: clip) { html, body { overflow-x: clip; } }
+    main, .card, .split > *, .dash > * { min-width: 0; max-width: 100%; }
+    .card, .list, .viewer, .tile { overflow-wrap: anywhere; }
+    pre, textarea, input, select { max-width: 100%; }
+    pre { overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .tablewrap { max-width: 100%; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+    .card.small .tablewrap { overflow-x: auto; }
+    table td, table th { overflow-wrap: normal; }  /* keep table cells from breaking one character per line */
+    input, select, textarea { font-size: 16px; }  /* iPhone Safari zooms in on smaller fields */
+    #nav, .navwrap > nav { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+    #nav button { flex: none; white-space: nowrap; }
+    main { padding-left: 12px; padding-right: 12px; }
+    .card { padding: 14px; }
+  }
 </style>
 </head>
 <body>
@@ -2602,9 +2620,9 @@ async function openRoutine(id) {
   loadRoutineScript(r.id);
   api(`/api/routines/history?id=${encodeURIComponent(r.id)}&month=${state.rmonth}`).then(h => {
     const el = document.getElementById("rhist"); if (!el) return;
-    el.innerHTML = `<table><tr><th>月</th><th>状態</th><th>期日の変更</th><th>メモ</th></tr>${h.history.map(x => `<tr>
+    el.innerHTML = `<div class='tablewrap'><table><tr><th>月</th><th>状態</th><th>期日の変更</th><th>メモ</th></tr>${h.history.map(x => `<tr>
       <td><a href="#routine" data-rmonth="${esc(x.month)}">${esc(x.month)}</a></td><td>${x.status ? pill((R_STATUS[x.status] || [x.status])[0], (R_STATUS[x.status] || ["", ""])[1]) : "—"}</td>
-      <td>${esc(x.due || "")}</td><td>${x.notes ? `<a href="#" data-note="routine-${esc(r.id)}-${esc(x.month)}" data-notetitle="${esc(r.name)}（${esc(x.month)}）">📝 ${x.notes}</a>` : ""}</td></tr>`).join("")}</table>`;
+      <td>${esc(x.due || "")}</td><td>${x.notes ? `<a href="#" data-note="routine-${esc(r.id)}-${esc(x.month)}" data-notetitle="${esc(r.name)}（${esc(x.month)}）">📝 ${x.notes}</a>` : ""}</td></tr>`).join("")}</table></div>`;
   }).catch(() => {});
   openNotes(`routine-${r.id}-${state.rmonth}`, `${r.name}（${state.rmonth}）`);
 }
@@ -2815,7 +2833,7 @@ async function renderCosts() {
     </div>
     <div class="card"><h2>日別（今月・このアプリの実行分）</h2><div style="display:flex;gap:2px;height:140px;align-items:flex-end">${bars || '<div class="empty">記録なし</div>'}</div>
       <div class="cal-legend">API 換算 = 各実行で CLI が報告する推定額（従量課金 API だったらいくらか）。サブスク利用では実際には請求されません。入力が無くスキップした回は 0 円です。この会話など このアプリ以外の Claude 利用は含みません。</div></div>
-    <div class="split"><div class="card"><h2>エージェント別（今月）</h2><table><tr><th>エージェント</th><th>API 換算</th><th>回数</th></tr>${agents}</table></div>
+    <div class="split"><div class="card"><h2>エージェント別（今月）</h2><div class='tablewrap'><table><tr><th>エージェント</th><th>API 換算</th><th>回数</th></tr>${agents}</table></div></div>
       <div class="card"><h2>ライセンスの前提</h2><div class="md">${renderMarkdown(c.plans_help)}</div></div></div>`;
 }
 
