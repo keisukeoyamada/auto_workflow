@@ -1,0 +1,68 @@
+import re
+from pathlib import Path
+
+INDEX = Path(__file__).resolve().parents[1] / "nakama" / "static" / "index.html"
+
+
+def _html():
+    return INDEX.read_text(encoding="utf-8")
+
+
+def _mobile_block(html):
+    """Body of the last `@media (max-width: 760px) {` block (brace matched)."""
+    start = html.rindex("@media (max-width: 760px) {")
+    i = html.index("{", start)
+    depth = 0
+    for j in range(i, len(html)):
+        depth += html[j] == "{"
+        depth -= html[j] == "}"
+        if depth == 0:
+            return html[i + 1 : j], start, j
+    raise AssertionError("unbalanced")
+
+
+def test_viewport_meta():
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in _html()
+
+
+def test_mobile_rules_are_inside_media_and_last():
+    html = _html()
+    block, start, end = _mobile_block(html)
+    for rule in ("overflow-x: hidden", "font-size: 16px", "overflow-wrap: anywhere",
+                 "main { padding-left: 12px", ".card { padding: 14px; }", "white-space: pre-wrap"):
+        assert rule in block, rule
+    # html only (not body) gets overflow-x: hidden
+    assert re.search(r"(?m)^\s*html \{[^}]*overflow-x: hidden", block)
+    assert not re.search(r"html, body \{[^}]*overflow-x: hidden", html)
+    # nothing after the mobile block may override the phone padding
+    after = html[end : html.index("</style>")]
+    assert not re.search(r"(^|\s)(\.card|main)\s*\{[^}]*padding", after)
+    # desktop padding rules come before the mobile block
+    assert html.index(".card { padding: 18px 20px; }") < start
+    assert html.index("main { padding: 16px 24px 48px; }") < start
+
+
+def test_no_global_wrap_changes_outside_media():
+    html = _html()
+    block, start, end = _mobile_block(html)
+    outside = html[:start] + html[end:]
+    assert "pre { overflow-x: auto; white-space: pre-wrap" not in outside
+    assert ".card, .list, .viewer, .tile { overflow-wrap: anywhere; }" not in outside
+    assert "main, .card, .split > *, .dash > * { min-width: 0; max-width: 100%; }" not in outside
+
+
+def test_mobile_table_rules():
+    block, _, _ = _mobile_block(_html())
+    assert ".card.small .tablewrap { overflow-x: auto; }" in block
+    assert "table td, table th { overflow-wrap: normal; }" in block
+
+
+def test_history_and_agent_tables_are_wrapped():
+    html = _html()
+    opener = "<div class='tablewrap'><table><tr>"
+    for head in ("<th>月</th><th>状態</th><th>期日の変更</th><th>メモ</th>",
+                 "<th>エージェント</th><th>API 換算</th><th>回数</th>"):
+        i = html.index(head)
+        assert html[i - len(opener) + len("<tr>") - len("<tr>") : i].endswith(opener), head
+        j = html.index("</table>", i)
+        assert html[j : j + len("</table></div>")] == "</table></div>", head
