@@ -96,3 +96,11 @@ def test_page_refetches_targets_before_confirm():
     html = (Path(devimpl.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
     seg = html[html.index('t.id === "dq-bulk"'):][:900]
     assert seg.index('api("/api/devreq")') < seg.index("confirm(")
+
+
+def test_triage_button_label_is_design_now():
+    from pathlib import Path
+    html = (Path(devimpl.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'id="dq-triage"' in html
+    assert "今すぐ設計</button>" in html
+    assert ">今すぐ</button>" not in html
