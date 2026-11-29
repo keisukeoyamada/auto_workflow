@@ -54,6 +54,8 @@ class AgentSpec:
     skip_holidays: bool = False
     # Extra built-in helper tool bundles (e.g. ["ticketing"]; see nakama/helpers/).
     helpers: list[str] = field(default_factory=list)
+    # Which side this agent works for: "work" or "private". Decides which MCP file it may read (nakama/mcp_gui.py).
+    environment: str = "work"
     # Files appended to the system prompt on every run (e.g. an existing SKILL.md kept elsewhere).
     instructions_files: list[str] = field(default_factory=list)
 
@@ -187,10 +189,19 @@ def mcp_servers_for(spec: AgentSpec, fleet: Fleet) -> dict[str, dict[str, Any]]:
         for c in spec.connectors
         if fleet.connectors.get(c, "local").startswith("mcp:")
     }
+    gui = _gui_servers(spec)
     if not needed:
-        return {}
+        return gui
     available = load_mcp_servers()
     missing = needed - set(available)
     if missing:
         raise ConfigError(f"{spec.name}: MCP servers {sorted(missing)} not defined in config/mcp.json")
-    return {name: available[name] for name in needed}
+    return {**gui, **{name: available[name] for name in needed}}
+
+
+def _gui_servers(spec: AgentSpec) -> dict[str, dict[str, Any]]:
+    """MCP servers switched on in the dashboard for this agent's environment (only that environment's file)."""
+    from . import mcp_gui
+
+    env = spec.environment if spec.environment in mcp_gui.ENVIRONMENTS else "work"
+    return mcp_gui.servers_for_env(env)
