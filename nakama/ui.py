@@ -2543,20 +2543,20 @@ class _Handler(BaseHTTPRequestHandler):
         from . import kaji
         ws, me = str(body.get("week", "")), self._me()
         if path == "/api/kaji/new":
-            self._dispatch(lambda: kaji.new_week(ws, me))
+            self._dispatch(lambda: kaji.new_week(ws, me, str(body.get("carry") or "rest")))
         elif path == "/api/kaji/save":
             self._dispatch(lambda: kaji.save_week(ws, dict(body.get("board") or {}), str(body.get("base", "")), me))
         elif path == "/api/kaji/photo":
             self._dispatch(lambda: kaji.save_photo(ws, str(body.get("data", "")), me))
         elif path == "/api/kaji/read":
-            self._dispatch(lambda: kaji.start_read(ws))
+            self._dispatch(lambda: kaji.start_read(ws, me))
         elif path == "/api/kaji/undo":
-            self._dispatch(lambda: kaji.undo_read(ws))
+            self._dispatch(lambda: kaji.undo_read(ws, me))
         elif path == "/api/kaji/delete":
             if self._role() == "guest":  # deleting a whole week (and its photo) is the owner's call
                 self._send(403, {"error": "forbidden: 週の削除はオーナーだけができます"})
                 return
-            self._dispatch(lambda: kaji.delete_week(ws))
+            self._dispatch(lambda: kaji.delete_week(ws, me))
         else:
             self._send(404, {"error": "not found"})
 

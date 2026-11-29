@@ -296,6 +296,17 @@ __NAKAMA_ICON_HEAD__
   .kj-donecols { display: flex; gap: 2px; justify-content: center; }
   .kj-donecols > div { display: flex; flex-direction: column; align-items: center; }
   .kj-donesum { font: 600 11px system-ui, sans-serif; text-align: center; margin-top: 4px; }
+  .kj-mag.plan { touch-action: none; cursor: grab; width: 30px; height: 30px; font-size: 12px; }
+  .kj-mag.plan.carried { outline: 2px dashed rgba(0,0,0,.35); outline-offset: 1px; }  /* left over from last week */
+  .kj-mag.ghost { position: fixed; z-index: 1000; pointer-events: none; transform: translate(-50%, -50%) scale(1.25); opacity: .9; }
+  .kj-board .drop { background: rgba(47,111,222,.16) !important; }
+  .kj-board .kj-done.drop { box-shadow: inset 0 0 0 3px var(--accent); }
+  .kj-dlg { position: fixed; z-index: 999; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(420px, calc(100vw - 24px));
+            background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.35); padding: 14px; }
+  .kj-dlg .row { gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .kj-hist { max-height: 340px; overflow-y: auto; font-size: 13px; }
+  .kj-hist > div { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .kj-hist ul { margin: 2px 0 0; padding-left: 18px; color: var(--muted); }
   .kj-photo img { width: 100%; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; display: block; }
   .kj-bars { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; font-size: 13px; }
   .kj-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--code); }
@@ -658,7 +669,7 @@ const TABS = [
   { id: "overtime", label: "残業", desc: "残業の記録と申請文。" },
   { id: "personal", label: "概要", desc: "個人用の機能の置き場所。fleet.yaml で有効にした機能がここに並ぶ。" },
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
-  { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。週ごとに写真を上げて Claude に読み取らせるか、ボードを直接タップして記入。集計と推移も見られる（fleet.yaml の kaji で有効化）。" },
+  { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。磁石を置いて計画し、やったら Done 列へずらして K / Y を記入。誰がいつ更新したかは更新履歴に残る（fleet.yaml の kaji で有効化）。" },
   { id: "rongo", label: "論語", feature: "rongo", desc: "論語を 1 日 1 章。原文・書き下し文・現代語訳・教訓・今日の問いを読んで「読んだ」を押す。全体の進み具合と連続日数も記録（fleet.yaml の rongo で有効化）。" },
   { id: "routine", label: "ルーティン", desc: "定常作業を営業日ベースで管理。" },
   { id: "memos", label: "メモ", desc: "走り書きメモと Kikitori の振り分け案。" },
@@ -2374,19 +2385,29 @@ document.addEventListener("click", async ev => {
 });
 
 // ---------- kaji: chore whiteboard ----------
-// The week is edited in place (tap = write / magnet / erase) and saved a moment later; `base` (the
+// Same moves as the real board: 🧲 put a numbered magnet on a cell to plan; when done, drag it into the Done
+// column (or tap it) and the cell gets K / Y. The week is saved a moment after each change; `base` (the
 // `updated` we loaded) makes the server refuse a save that would overwrite someone else's newer one.
+// Who added what, and when, is stamped by the server and listed under 更新履歴.
 const KJ_COLORS = { green: "#5cc27f", pink: "#f07aa4", blue: "#6aa5ff", orange: "#f5a54a", purple: "#b18cf0", gray: "#b8bec8" };
 const KJ_INK = { green: "#1f8a4c", pink: "#d0306e", blue: "#2f6fde", orange: "#b26b00", purple: "#7a4fd0", gray: "#555" };
 const kjMem = k => (state.kj.ov.config.members.find(m => m.key === k) || { key: k, label: k, color: "gray" });
-const kjFill = k => KJ_COLORS[kjMem(k).color] || KJ_COLORS.gray;
+const kjFill = k => KJ_COLORS[kjMem(String(k).split(",")[0]).color] || KJ_COLORS.gray;
 const kjInk = k => KJ_INK[kjMem(k).color] || KJ_INK.gray;
+const kjWho = p => String(p).split(",").map(x => kjMem(x).label).join("・");
 const kjMonday = d => { const x = new Date(d); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x.toLocaleDateString("sv-SE"); };
 const kjShort = ws => { const [, m, d] = ws.split("-"); return `${+m}/${+d}`; };
+const kjId = () => "c" + Math.random().toString(36).slice(2, 10);
+const kjStampTxt = x => x.by ? `${x.by}・${String(x.at || "").slice(5, 16).replace("T", " ")}` : "移設データ";
+// The day column to write K / Y in: today while this week is on, else the day the magnet was planned for.
+function kjToday(d, fallback) {
+  const days = state.kj.ov.config.days, i = Math.round((new Date(new Date().toLocaleDateString("sv-SE")) - new Date(d.week_start)) / 864e5);
+  return i >= 0 && i < 7 ? days[i] : fallback;
+}
 
 async function renderKaji(week) {
   const main = document.getElementById("main");
-  state.kj = state.kj || { tool: "pen", who: "K", photos: {} };
+  state.kj = state.kj || { tool: "plan", who: "K", photos: {} };
   if (state.kj.saveTimer) { clearTimeout(state.kj.saveTimer); await kjSave(); }  // do not lose the last taps
   let ov;
   try { ov = await api("/api/kaji"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
@@ -2398,7 +2419,7 @@ async function renderKaji(week) {
   }
   const known = ov.weeks.map(w => w.week);
   state.kj.week = week && known.includes(week) ? week : (known.includes(state.kj.week) ? state.kj.week : (known[0] || ""));
-  state.kj.data = null;
+  state.kj.data = null; state.kj.dlg = null;
   if (state.kj.week) { try { state.kj.data = await api("/api/kaji/week?week=" + state.kj.week); } catch (e) { toast(e.message); } }
   kjPaint();
   kjLoadPhoto();
@@ -2407,39 +2428,43 @@ async function renderKaji(week) {
 
 function kjPaint() {
   const k = state.kj, ov = k.ov, d = k.data;
-  const opts = ov.weeks.map(w => `<option value="${w.week}" ${w.week === k.week ? "selected" : ""}>${kjShort(w.week)} の週${w.photo ? " 📷" : ""}・${
-    ov.config.members.map(m => `${m.key}${(w.counts || {})[m.key] || 0}`).join(" ")}</option>`).join("");
+  const thisMon = kjMonday(new Date());
+  const opts = ov.weeks.map(w => `<option value="${w.week}" ${w.week === k.week ? "selected" : ""}>${kjShort(w.week)} の週${w.week === thisMon ? "（今週）" : ""}${w.photo ? " 📷" : ""}・${
+    ov.config.members.map(m => `${m.key}${(w.counts || {})[m.key] || 0}`).join(" ")}${w.plans_open ? `・残${w.plans_open}` : ""}</option>`).join("");
   const reading = d && d.reading && d.reading.running;
   const head = `<div class="card"><h2>家事ボード</h2><div class="row" style="flex-wrap:wrap;gap:6px">
       ${ov.weeks.length ? `<select id="kj-week">${opts}</select>` : ""}
-      <input type="date" id="kj-newdate" value="${kjMonday(new Date())}" title="この日を含む週（月曜始まり）を追加">
+      <input type="date" id="kj-newdate" value="${thisMon}" title="この日を含む週（月曜始まり）を追加">
+      <select id="kj-carry" title="新しい週に置く計画（磁石）"><option value="rest">前週の残りを持ち越す</option>
+        <option value="all">前週の計画をすべてコピー</option><option value="none">空で始める</option></select>
       <button class="btn" id="kj-new">＋ 週を追加</button>
-      ${d ? `<label class="btn" style="cursor:pointer">📷 写真をアップ<input type="file" id="kj-file" accept="image/*" style="display:none"></label>
-        <button class="btn primary" id="kj-read" ${d.photo && !reading ? "" : "disabled"} title="${d.photo ? "写真を Claude が読んでボードに書き込みます（30〜60 秒）" : "先に写真をアップしてください"}">🤖 写真から読み取る</button>
+      ${d ? `<label class="btn" style="cursor:pointer">📷 写真<input type="file" id="kj-file" accept="image/*" style="display:none"></label>
+        <button class="btn" id="kj-read" ${d.photo && !reading ? "" : "disabled"} title="${d.photo ? "写真を Claude が読んでボードに書き込みます（30〜60 秒）" : "先に写真をアップしてください"}">🤖 写真から読み取る</button>
         ${d.previous ? '<button class="btn" id="kj-undo" title="写真から読み取る前のボードに戻す">↩ 読み取り前に戻す</button>' : ""}
         ${GUEST_TABS.length ? "" : '<button class="btn" id="kj-del" style="margin-left:auto">この週を削除</button>'}` : ""}</div>
-      ${d ? kjStatusLine(d) : '<div class="empty" style="text-align:left;margin-top:10px">まだ週がありません。日付を選んで「週を追加」するか、写真をアップしてください。</div>'}</div>`;
+      ${d ? kjStatusLine(d) : '<div class="empty" style="text-align:left;margin-top:10px">まだ週がありません。日付を選んで「週を追加」してください。</div>'}</div>`;
   if (!d) { document.getElementById("main").innerHTML = `<div id="kj">${head}</div>`; kjBind(); return; }
   const tool = (id, label, tip) => `<button class="btn ${k.tool === id ? "on" : ""}" data-kjtool="${id}" title="${tip}">${label}</button>`;
   const who = (id, label) => `<button class="btn ${k.who === id ? "on" : ""}" data-kjwho="${id}">${label}</button>`;
   const board = `<div class="card"><div class="kj-tools">
       ${ov.config.members.map(m => who(m.key, `<span class="kj-dot" style="--c:${kjFill(m.key)}"></span> ${esc(m.label)}`)).join("")}${who("K,Y", "ふたり")}
       <span class="sep"></span>
-      ${tool("pen", "✏️ 書く", "マスを押すと、選んだ人の印を書く。家事名を押すと名前を変える")}
-      ${tool("mag", "🧲 磁石", "マス＝時間つきの実績 / Done 列＝精算した磁石 / 家事名＝残った磁石（未実施）")}
+      ${tool("plan", "🧲 計画", "マスに磁石（分）を置いて予定する。やったら磁石を Done 列へ")}
+      ${tool("pen", "✏️ 書く", "予定外にやった分を K / Y で直接書く。家事名を押すと名前を変える")}
       ${tool("erase", "🧽 消す", "印や磁石を押すと消える。家事名を押すとその行を削除")}
       <button class="btn" id="kj-addtask" style="margin-left:auto">＋ 家事</button></div>
-    <div class="cal-legend" style="margin:0 0 6px">${{ pen: "✏️ マスを押すと印を書きます。家事名を押すと名前を変えられます。",
-      mag: "🧲 マス＝時間つきの実績、右の Done 列＝精算済みの磁石、家事名＝残った磁石（未実施）。",
-      erase: "🧽 消したい印・磁石を押します。家事名を押すとその行ごと削除します。" }[k.tool]}</div>
+    <div class="cal-legend" style="margin:0 0 6px">${{
+      plan: "🧲 マスを押すと、選んだ人の磁石（分）を置きます。<b>やったら磁石を右の Done 列へドラッグ</b>（タップでも完了できます）。別の日のマスへドラッグすると予定の変更。",
+      pen: "✏️ 予定していなかった家事をやったときは、マスを押して K / Y を直接書きます。家事名を押すと名前を変えられます。",
+      erase: "🧽 消したい印・磁石を押します。Done 列の磁石を押すと完了を取り消して計画に戻します。家事名を押すと行ごと削除。" }[k.tool]}</div>
     <div class="kj-board">${kjTable(d)}</div>
-    ${d.unfinished.length ? `<div class="md" style="margin-top:8px"><b>未実施（残った磁石）</b><ul style="margin:4px 0">${
+    ${d.unfinished.length ? `<div class="md" style="margin-top:8px"><b>未実施（残った磁石・移設データ）</b><ul style="margin:4px 0">${
       d.unfinished.map(u => `<li>${esc(u.task)}${u.note ? ` — <span class="cal-legend" style="margin:0">${esc(u.note)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
-    <div style="margin-top:8px"><div class="cal-legend" style="margin:0 0 2px">メモ（精算で話したこと・読み取りの注意など）</div>
+    <div style="margin-top:8px"><div class="cal-legend" style="margin:0 0 2px">メモ（精算で話したこと・来週の相談など）</div>
       <textarea id="kj-notes" style="min-height:60px;width:100%">${esc(d.notes || "")}</textarea></div></div>`;
   const photo = `<div class="card kj-photo"><h2>写真</h2><div id="kj-photo">${d.photo ? '<div class="empty">読み込み中…</div>'
-    : '<div class="empty" style="text-align:left">この週の写真はまだありません。「📷 写真をアップ」から（スマホならその場で撮影も可）。</div>'}</div></div>`;
-  document.getElementById("main").innerHTML = `<div id="kj">${head}<div class="kj-top"><div>${board}</div><div>${photo}</div></div>${kjStats(d)}</div>`;
+    : '<div class="empty" style="text-align:left">この週の写真はありません（任意）。実物のボードを撮ったときは「📷 写真」から。</div>'}</div></div>`;
+  document.getElementById("main").innerHTML = `<div id="kj">${head}<div class="kj-top"><div>${board}</div><div>${photo}${kjHistory(d)}</div></div>${kjStats(d)}${kjDialog(d)}</div>`;
   if (k.photos[k.week]) document.getElementById("kj-photo").innerHTML = `<img src="${k.photos[k.week]}" alt="ボードの写真" data-kjzoom="1">`;
   kjBind();
 }
@@ -2456,30 +2481,62 @@ function kjStatusLine(d) {
 
 function kjTable(d) {
   const { days, day_label } = state.kj.ov.config;
-  const cells = {};
-  d.entries.forEach((e, i) => (cells[e.task + "\u0000" + e.day] ||= []).push(i));
+  const cells = {}, plans = {};
+  const key = (t, day) => t + "\u0000" + day;
+  d.entries.forEach((e, i) => (cells[key(e.task, e.day)] ||= []).push(i));
+  d.plans.forEach((p, i) => (plans[key(p.task, p.day)] ||= []).push(i));
   const left = new Set(d.unfinished.map(u => u.task));
-  const mark = i => {
+  const mark = i => {  // a letter; an old timed cell also shows its magnet (from a plan, the magnet is in Done)
     const e = d.entries[i];
     const letters = e.person.split(",").map(p => `<span class="kj-l" style="color:${kjInk(p)}">${esc(p)}</span>`).join("");
-    const mag = e.minutes ? `<span class="kj-mag" style="--c:${kjFill(e.person.split(",")[0])}">${e.minutes}</span>` : "";
-    return `<span data-kjmark="${i}" title="${esc(kjMem(e.person.split(",")[0]).label)}${e.minutes ? `・${e.minutes}分` : ""}">${letters}${mag}</span>`;
+    const mag = e.minutes && !e.plan ? `<span class="kj-mag" style="--c:${kjFill(e.person)}">${e.minutes}</span>` : "";
+    return `<span data-kjmark="${i}" title="${esc(kjWho(e.person))}${e.minutes ? `・${e.minutes}分` : ""}${e.plan ? "（計画から完了）" : ""}\n${esc(kjStampTxt(e))}">${letters}${mag}</span>`;
   };
-  const dm = d.done_magnets || {};
-  const hasMags = Object.values(dm).some(v => v && v.length);
-  const total = d.minutes_total || {};
+  const plan = i => {
+    const p = d.plans[i];
+    return `<span class="kj-mag plan ${p.carried ? "carried" : ""}" style="--c:${kjFill(p.person)}" data-kjplan="${i}"
+      title="計画: ${esc(kjWho(p.person))}${p.minutes ? `・${p.minutes}分` : ""}${p.carried ? `（${esc(kjShort(p.carried))} の週から持ち越し）` : ""}\n${esc(kjStampTxt(p))}\nドラッグで Done へ＝完了／別のマスへ＝予定変更">${p.minutes || "・"}</span>`;
+  };
+  // Done column: magnets of plans done (with their chore) + loose magnets (photo reads / old weeks)
+  const dm = d.done_magnets || {}, total = d.minutes_total || {};
+  const loose = Object.values(dm).some(v => v && v.length);
   const doneCol = state.kj.ov.config.members.map(m => {
-    const list = dm[m.key] || [];
-    const mags = hasMags ? list.map((v, j) => `<span class="kj-mag" style="--c:${kjFill(m.key)}" data-kjdm="${m.key}|${j}">${v}</span>`).join("")
-      : total[m.key] ? `<span class="kj-mag big" style="--c:${kjFill(m.key)}" title="合計だけ記録されている週">${total[m.key]}</span>` : "";
-    const sum = hasMags ? list.reduce((a, b) => a + b, 0) : (total[m.key] || 0);
-    return `<div>${mags}<div class="kj-donesum" style="color:${kjInk(m.key)}">${sum ? sum + "分" : ""}</div></div>`;
+    const fromPlans = d.entries.map((e, i) => [e, i]).filter(([e]) => e.plan && e.minutes && e.person.split(",")[0] === m.key)
+      .map(([e, i]) => `<span class="kj-mag" style="--c:${kjFill(m.key)}" data-kjdone-e="${i}" title="${esc(e.task)}（${day_label[e.day]}）${esc(kjWho(e.person))}\n${esc(kjStampTxt(e))}">${e.minutes}</span>`);
+    const looseMags = (dm[m.key] || []).map((v, j) => `<span class="kj-mag" style="--c:${kjFill(m.key)}" data-kjdm="${m.key}|${j}" title="家事の対応なしの磁石">${v}</span>`);
+    const old = !loose && total[m.key] ? [`<span class="kj-mag big" style="--c:${kjFill(m.key)}" title="合計だけ記録されている週">${total[m.key]}</span>`] : [];
+    const sum = (d.agg.minutes || {})[m.key] || 0;
+    return `<div>${fromPlans.concat(looseMags, old).join("")}<div class="kj-donesum" style="color:${kjInk(m.key)}">${sum ? sum + "分" : ""}</div></div>`;
   }).join("");
   const rows = d.tasks.map((t, ri) => `<tr><th class="kj-task" data-kjtask="${ri}">${esc(t)}${left.has(t) ? '<span class="kj-mag left">残</span>' : ""}</th>${
-    days.map(day => `<td class="kj-cell" data-kjcell="${ri}|${day}">${(cells[t + "\u0000" + day] || []).map(mark).join("")}</td>`).join("")}${
+    days.map(day => `<td class="kj-cell" data-kjcell="${ri}|${day}">${(cells[key(t, day)] || []).map(mark).join("")}${(plans[key(t, day)] || []).map(plan).join("")}</td>`).join("")}${
     ri === 0 ? `<td class="kj-done" rowspan="${d.tasks.length}" data-kjdone="1"><div class="kj-donecols">${doneCol}</div></td>` : ""}</tr>`).join("");
-  return `<table data-filtered="1"><thead><tr><th class="kj-corner">${kjShort(d.week_start)}w</th>${days.map(x => `<th title="${day_label[x]}">${day_label[x]}</th>`).join("")}<th>Done</th></tr></thead>
+  return `<table data-filtered="1"><thead><tr><th class="kj-corner">${kjShort(d.week_start)}w</th>${days.map(x => `<th>${day_label[x]}</th>`).join("")}<th>Done</th></tr></thead>
     <tbody>${rows || `<tr><td colspan="${days.length + 2}" class="empty">「＋ 家事」で行を追加</td></tr>`}</tbody></table>`;
+}
+
+// Tapping a planned magnet: who did it, on which day, how long. Done / remove / close.
+function kjDialog(d) {
+  const k = state.kj;
+  if (k.dlg === null || k.dlg === undefined || !d.plans[k.dlg]) return "";
+  const p = d.plans[k.dlg], { days, day_label } = k.ov.config;
+  const f = k.dlgForm || (k.dlgForm = { person: p.person, day: kjToday(d, p.day), minutes: p.minutes || "" });
+  const pb = (id, label) => `<button class="btn ${f.person === id ? "on" : ""}" data-kjdlgwho="${id}">${label}</button>`;
+  return `<div class="kj-dlg"><b>${esc(p.task)}</b>（計画: ${day_label[p.day]}・${esc(kjWho(p.person))}${p.minutes ? `・${p.minutes}分` : ""}）
+    <div class="cal-legend" style="margin:2px 0 0">${esc(kjStampTxt(p))}${p.carried ? `・${esc(kjShort(p.carried))} の週から持ち越し` : ""}</div>
+    <div class="row kj-tools" style="margin:8px 0 0">やった人 ${k.ov.config.members.map(m => pb(m.key, esc(m.label))).join("")}${pb("K,Y", "ふたり")}</div>
+    <div class="row"><label>日 <select id="kj-dlg-day">${days.map(x => `<option value="${x}" ${x === f.day ? "selected" : ""}>${day_label[x]}</option>`).join("")}</select></label>
+      <label>時間 <input id="kj-dlg-min" type="number" min="1" max="600" value="${esc(f.minutes)}" style="width:70px"> 分</label></div>
+    <div class="row"><button class="btn primary" id="kj-dlg-done">✅ 完了（Done へ）</button>
+      <button class="btn" id="kj-dlg-del">🧽 計画を外す</button><button class="btn" id="kj-dlg-close" style="margin-left:auto">閉じる</button></div></div>`;
+}
+
+function kjHistory(d) {
+  const rows = d.history || [];
+  return `<div class="card" style="margin-top:14px"><h2>更新履歴 <span class="cal-legend" style="font-weight:400;margin:0">（誰が・いつ・何を）</span></h2>
+    <div class="kj-hist">${rows.length ? rows.map(h => `<div><span class="cal-legend" style="margin:0">${esc(String(h.at).slice(5, 16).replace("T", " "))}</span>
+      <b>${esc(h.by)}</b> ${esc(h.action)}${h.changes && h.changes.length ? `<ul>${h.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}</div>`).join("")
+      : '<div class="empty" style="text-align:left">まだ履歴はありません（この機能より前の変更は残っていません）。</div>'}</div></div>`;
 }
 
 // Totals for this week and since the first week, as plain CSS bars (one colour per person).
@@ -2494,15 +2551,17 @@ function kjStats(d) {
   const tasks = Object.entries(a.by_task).sort((x, y) => Object.values(y[1]).reduce((s, v) => s + v, 0) - Object.values(x[1]).reduce((s, v) => s + v, 0));
   const weeks = ov.weeks.slice(0, 12);
   const share = v => { const s = ms.reduce((t, m) => t + (v[m.key] || 0), 0); return s ? Math.round((v[ms[0].key] || 0) / s * 100) : null; };
+  const planned = a.plans_done + a.plans_open;
   return `<div class="kj-top" style="margin-top:14px"><div class="card"><h2>${kjShort(d.week_start)} の週</h2>
+      ${planned ? `<div style="margin-bottom:6px">計画の達成: <b>${a.plans_done}</b> / ${planned}（${Math.round(a.plans_done / planned * 100)}%）${a.plans_open ? `・残り ${a.plans_open} 個の磁石` : ""}</div>` : ""}
       <div style="margin-bottom:6px">回数: ${stat(a.counts, "回")}</div>
-      <div style="margin-bottom:10px">時間: ${stat(a.minutes, "分")} <span class="cal-legend" style="margin:0">${a.minutes_source === "done" ? "（Done 列の磁石の合計）" : "（マスの磁石の合計）"}</span></div>
+      <div style="margin-bottom:10px">時間: ${stat(a.minutes, "分")} <span class="cal-legend" style="margin:0">（Done 列の磁石の合計）</span></div>
       <div class="kj-bars">${tasks.map(([t, v]) => `<span>${esc(t)}</span>${split(v)}`).join("") || '<span class="cal-legend">まだ記入がありません</span>'}</div></div>
     <div class="card"><h2>累計（${ov.weeks.length} 週）</h2>
       <div style="margin-bottom:6px">回数: ${stat(ov.total.counts, "回")}</div>
       <div style="margin-bottom:10px">時間: ${stat(ov.total.minutes, "分")}</div>
       <div class="cal-legend" style="margin:0 0 4px">週ごとの回数の割合（新しい順・直近 12 週）</div>
-      <div class="kj-bars">${weeks.map(w => `<a href="#kaji" data-kjgo="${w.week}">${kjShort(w.week)}</a>${split(w.counts, "回")}`).join("")}</div>
+      <div class="kj-bars">${weeks.map(w => `<a href="#kaji" data-kjgo="${w.week}" title="最終更新 ${esc(String(w.updated).slice(5, 16).replace("T", " "))}（${esc(w.updated_by)}）">${kjShort(w.week)}</a>${split(w.counts, "回")}`).join("")}</div>
       ${share(ov.total.counts) !== null ? `<div class="cal-legend" style="margin:8px 0 0">累計の回数で ${esc(ms[0].label)} ${share(ov.total.counts)}% : ${esc(ms[1].label)} ${100 - share(ov.total.counts)}%</div>` : ""}</div></div>`;
 }
 
@@ -2514,11 +2573,11 @@ function kjBind() {
   on("kj-week", "change", e => renderKaji(e.target.value));
   on("kj-new", "click", async () => {
     const ws = kjMonday(document.getElementById("kj-newdate").value || new Date());
-    try { await api("/api/kaji/new", { week: ws }); renderKaji(ws); } catch (e) { toast(e.message); }
+    try { await api("/api/kaji/new", { week: ws, carry: document.getElementById("kj-carry").value }); renderKaji(ws); } catch (e) { toast(e.message); }
   });
   on("kj-file", "change", e => kjUpload(e.target.files[0]));
   on("kj-read", "click", async () => {
-    if (k.data.entries.length && !confirm("いまのボードを、写真から読み取った内容で置き換えます（あとで「読み取り前に戻す」で戻せます）。よろしいですか？")) return;
+    if ((k.data.entries.length || k.data.plans.length) && !confirm("いまのボードを、写真から読み取った内容で置き換えます（あとで「読み取り前に戻す」で戻せます）。よろしいですか？")) return;
     try { await api("/api/kaji/read", { week: k.week }); toast("写真を読み取っています（30〜60 秒）"); setTimeout(() => renderKaji(k.week), 1500); }
     catch (e) { toast(e.message); }
   });
@@ -2527,7 +2586,7 @@ function kjBind() {
     try { k.data = await api("/api/kaji/undo", { week: k.week }); kjPaint(); toast("戻しました"); } catch (e) { toast(e.message); }
   });
   on("kj-del", "click", async () => {
-    if (!confirm(`${k.week} の週のボードと写真を削除します。元に戻せません。よろしいですか？`)) return;
+    if (!confirm(`${k.week} の週のボードと写真を削除します。元に戻せません（更新履歴は残ります）。よろしいですか？`)) return;
     try { await api("/api/kaji/delete", { week: k.week }); delete k.photos[k.week]; k.week = ""; renderKaji(); } catch (e) { toast(e.message); }
   });
   on("kj-addtask", "click", () => {
@@ -2537,49 +2596,132 @@ function kjBind() {
     k.data.tasks.push(name); kjChanged();
   });
   on("kj-notes", "change", e => { k.data.notes = e.target.value; kjChanged(false); });
+  on("kj-dlg-day", "change", e => { k.dlgForm.day = e.target.value; });
+  on("kj-dlg-min", "input", e => { k.dlgForm.minutes = e.target.value; });
+  on("kj-dlg-done", "click", () => { const f = k.dlgForm; kjComplete(k.dlg, f.person, f.day, f.minutes); });
+  on("kj-dlg-del", "click", () => { k.data.plans.splice(k.dlg, 1); kjCloseDlg(); kjChanged(); });
+  on("kj-dlg-close", "click", () => { kjCloseDlg(); kjPaint(); });
   root.addEventListener("click", kjClick);
+  root.addEventListener("pointerdown", kjDragStart);
+}
+
+function kjCloseDlg() { state.kj.dlg = null; state.kj.dlgForm = null; }
+
+// A planned magnet done: it leaves the cell for the Done column and the cell gets the letter(s).
+// The entry keeps the plan's id (the history links the two) and what was planned.
+function kjComplete(i, person, day, minutes) {
+  const k = state.kj, d = k.data, p = d.plans[i];
+  if (!p) return;
+  const m = parseInt(minutes, 10);
+  const entry = { id: p.id, day, task: p.task, person, plan: { day: p.day, person: p.person } };
+  if (p.minutes) entry.plan.minutes = p.minutes;
+  if (m > 0 && m <= 600) entry.minutes = m;
+  d.plans.splice(i, 1);
+  d.entries.push(entry);
+  kjCloseDlg();
+  toast(`✅ ${p.task}（${k.ov.config.day_label[day]}）${kjWho(person)} を完了にしました`);
+  kjChanged();
+}
+
+// Erasing a done magnet in the Done column: back to a plan on its cell (undo "done").
+function kjUncomplete(i) {
+  const d = state.kj.data, e = d.entries[i];
+  if (!e || !e.plan) return;
+  d.entries.splice(i, 1);
+  const p = { id: e.id, day: e.plan.day || e.day, task: e.task, person: e.plan.person || e.person };
+  if (e.plan.minutes || e.minutes) p.minutes = e.plan.minutes || e.minutes;
+  d.plans.push(p);
+  toast("完了を取り消して、計画に戻しました");
+  kjChanged();
 }
 
 function kjClick(ev) {
   const k = state.kj, d = k.data, t = ev.target;
+  if (t.closest(".kj-dlg")) {
+    const w = t.closest("[data-kjdlgwho]");
+    if (w) { k.dlgForm.person = w.dataset.kjdlgwho; kjPaint(); }
+    return;
+  }
   const tool = t.closest("[data-kjtool]"), who = t.closest("[data-kjwho]");
   if (tool) { k.tool = tool.dataset.kjtool; kjPaint(); return; }
   if (who) { k.who = who.dataset.kjwho; kjPaint(); return; }
   if (t.closest("[data-kjzoom]")) { window.open(k.photos[k.week], "_blank"); return; }
   const go = t.closest("[data-kjgo]");
   if (go) { ev.preventDefault(); renderKaji(go.dataset.kjgo); return; }
-  const markEl = t.closest("[data-kjmark]"), dmEl = t.closest("[data-kjdm]");
+  if (t.closest("[data-kjplan]")) return;  // handled on pointerup (tap or drag)
+  const markEl = t.closest("[data-kjmark]"), dmEl = t.closest("[data-kjdm]"), deEl = t.closest("[data-kjdone-e]");
   if (k.tool === "erase") {
-    if (markEl) { d.entries.splice(+markEl.dataset.kjmark, 1); kjChanged(); return; }
+    if (markEl) {
+      const e = d.entries[+markEl.dataset.kjmark];
+      if (e && e.plan) { kjUncomplete(+markEl.dataset.kjmark); return; }
+      d.entries.splice(+markEl.dataset.kjmark, 1); kjChanged(); return;
+    }
+    if (deEl) { kjUncomplete(+deEl.dataset.kjdoneE); return; }
     if (dmEl) { const [p, j] = dmEl.dataset.kjdm.split("|"); d.done_magnets[p].splice(+j, 1); kjChanged(); return; }
   }
   const taskEl = t.closest("[data-kjtask]");
   if (taskEl) { kjTaskClick(d.tasks[+taskEl.dataset.kjtask]); return; }
   if (t.closest("[data-kjdone]")) {
-    if (k.tool !== "mag") return;
-    if (k.who.includes(",")) { toast("Done 列の磁石は 1 人ずつ選んでください"); return; }
-    const m = kjAskMinutes();
-    if (!m) return;
-    d.done_magnets = d.done_magnets || {};
-    (d.done_magnets[k.who] ||= []).push(m);
-    kjChanged(); return;
+    if (k.tool !== "plan") return;
+    toast("Done 列には、マスの磁石をドラッグして入れます（予定していなかった分は ✏️ 書く で）");
+    return;
   }
   const cell = t.closest("[data-kjcell]");
   if (!cell) return;
   const [ri, day] = cell.dataset.kjcell.split("|"), task = d.tasks[+ri];
-  if (k.tool === "erase") {  // tapped the cell, not a mark: remove its last mark
-    const idx = d.entries.map((e, i) => e.task === task && e.day === day ? i : -1).filter(i => i >= 0).pop();
+  if (k.tool === "erase") {  // tapped the cell, not a mark: remove its last letter
+    const idx = d.entries.map((e, i) => e.task === task && e.day === day && !e.plan ? i : -1).filter(i => i >= 0).pop();
     if (idx !== undefined) { d.entries.splice(idx, 1); kjChanged(); }
     return;
   }
-  const entry = { day, task, person: k.who };
-  if (k.tool === "mag") { const m = kjAskMinutes(); if (!m) return; entry.minutes = m; }
-  d.entries.push(entry);
+  if (k.tool === "plan") {
+    if (k.who.includes(",")) { toast("磁石は 1 人ずつ置きます（どちらかを選んでください）"); return; }
+    const m = kjAskMinutes();
+    if (!m) return;
+    d.plans.push({ id: kjId(), day, task, person: k.who, minutes: m });
+    kjChanged(); return;
+  }
+  d.entries.push({ id: kjId(), day, task, person: k.who });
   kjChanged();
 }
 
+// Dragging a planned magnet (mouse or finger): onto the Done column = done, onto another cell = re-planned.
+// No movement = a tap: the erase tool removes it, otherwise the "done?" dialog opens.
+function kjDragStart(ev) {
+  const el = ev.target.closest("[data-kjplan]");
+  if (!el || ev.button > 0) return;
+  ev.preventDefault();
+  const k = state.kj, i = +el.dataset.kjplan, x0 = ev.clientX, y0 = ev.clientY;
+  let ghost = null, over = null;
+  const target = (x, y) => { const t = document.elementFromPoint(x, y); return t && (t.closest("[data-kjdone]") || t.closest("[data-kjcell]")); };
+  const move = e => {
+    if (!ghost && Math.hypot(e.clientX - x0, e.clientY - y0) < 8) return;
+    if (!ghost) { ghost = el.cloneNode(true); ghost.classList.add("ghost"); document.body.appendChild(ghost); el.style.opacity = ".3"; }
+    ghost.style.left = e.clientX + "px"; ghost.style.top = e.clientY + "px";
+    const t = target(e.clientX, e.clientY);
+    if (t !== over) { if (over) over.classList.remove("drop"); over = t; if (over) over.classList.add("drop"); }
+  };
+  const up = e => {
+    removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+    if (over) over.classList.remove("drop");
+    if (!ghost) {  // a tap
+      if (k.tool === "erase") { k.data.plans.splice(i, 1); kjChanged(); return; }
+      k.dlg = i; k.dlgForm = null; kjPaint(); return;
+    }
+    ghost.remove(); el.style.opacity = "";
+    if (e.type === "pointercancel" || !over) return;
+    const p = k.data.plans[i];
+    if (over.dataset.kjdone) { kjComplete(i, p.person, kjToday(k.data, p.day), p.minutes); return; }
+    const [ri, day] = over.dataset.kjcell.split("|"), task = k.data.tasks[+ri];
+    if (task === p.task && day === p.day) return;
+    p.task = task; p.day = day;
+    kjChanged();
+  };
+  addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+}
+
 function kjAskMinutes() {
-  const v = prompt("磁石の数字（分）", "15");
+  const v = prompt("磁石の数字（何分くらいかかる？）", "15");
   if (v === null) return 0;
   const n = parseInt(v, 10);
   if (!(n > 0 && n <= 600)) { toast("1〜600 の数字で入れてください"); return 0; }
@@ -2588,17 +2730,12 @@ function kjAskMinutes() {
 
 function kjTaskClick(task) {
   const k = state.kj, d = k.data;
-  if (k.tool === "mag") {  // a magnet left on the row = planned but not done
-    const i = d.unfinished.findIndex(u => u.task === task);
-    if (i >= 0) d.unfinished.splice(i, 1);
-    else d.unfinished.push({ task, note: (prompt(`「${task}」を未実施にします。メモ（任意）`) || "").trim() });
-    kjChanged(); return;
-  }
   if (k.tool === "erase") {
-    const n = d.entries.filter(e => e.task === task).length;
-    if (!confirm(`「${task}」の行を削除します${n ? `（記入 ${n} 件も消えます）` : ""}。よろしいですか？`)) return;
+    const n = d.entries.filter(e => e.task === task).length + d.plans.filter(p => p.task === task).length;
+    if (!confirm(`「${task}」の行を削除します${n ? `（記入・磁石 ${n} 件も消えます）` : ""}。よろしいですか？`)) return;
     d.tasks = d.tasks.filter(x => x !== task);
     d.entries = d.entries.filter(e => e.task !== task);
+    d.plans = d.plans.filter(p => p.task !== task);
     d.unfinished = d.unfinished.filter(u => u.task !== task);
     kjChanged(); return;
   }
@@ -2606,8 +2743,7 @@ function kjTaskClick(task) {
   if (!name || name === task) return;
   if (d.tasks.includes(name)) { toast("同じ名前の家事があります"); return; }
   d.tasks = d.tasks.map(x => x === task ? name : x);
-  d.entries.forEach(e => { if (e.task === task) e.task = name; });
-  d.unfinished.forEach(u => { if (u.task === task) u.task = name; });
+  [d.entries, d.plans, d.unfinished].forEach(list => list.forEach(x => { if (x.task === task) x.task = name; }));
   kjChanged();
 }
 
@@ -2630,15 +2766,17 @@ async function kjSave() {
   k.saving = true;
   const rev = k.rev;
   const hasMags = Object.values(d.done_magnets || {}).some(v => v && v.length);
-  const board = { tasks: d.tasks, entries: d.entries, done_magnets: d.done_magnets || {}, unfinished: d.unfinished, notes: d.notes || "" };
+  const board = { tasks: d.tasks, entries: d.entries, plans: d.plans, done_magnets: d.done_magnets || {}, unfinished: d.unfinished, notes: d.notes || "" };
   if (d.minutes_total && !hasMags) board.minutes_total = d.minutes_total;
   try {
     const fresh = await api("/api/kaji/save", { week: d.week_start, base: d.updated || "", board });
     if (k.data !== d) return;  // switched to another week meanwhile
     if (k.rev !== rev) { d.updated = fresh.updated; return; }  // more taps came in: keep them, save again soon
+    const dlgId = k.dlg !== null && k.dlg !== undefined && d.plans[k.dlg] ? d.plans[k.dlg].id : null;
     k.data = fresh;
+    if (dlgId) { const j = fresh.plans.findIndex(p => p.id === dlgId); k.dlg = j >= 0 ? j : null; }
     k.ov = await api("/api/kaji");  // keep the week picker and the totals in step
-    if (!(document.activeElement && document.activeElement.id === "kj-notes")) kjPaint();
+    if (!(document.activeElement && ["kj-notes", "kj-dlg-min"].includes(document.activeElement.id))) kjPaint();
     const s = document.getElementById("kj-saved"); if (s) s.textContent = "　/　保存しました";
   } catch (e) { toast(e.message); if (/ほかの人/.test(e.message)) { k.rev = 0; renderKaji(d.week_start); } }
   finally {
@@ -2674,7 +2812,7 @@ async function kjUpload(file) {
     const data = await kjShrink(file);
     k.data = await api("/api/kaji/photo", { week: k.week, data });
     delete k.photos[k.week];
-    toast(k.data.entries.length ? "写真を保存しました" : "写真を保存しました。「🤖 写真から読み取る」でボードに書き込めます");
+    toast("写真を保存しました");
     renderKaji(k.week);
   } catch (e) { toast(e.message); }
 }

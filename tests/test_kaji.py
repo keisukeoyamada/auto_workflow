@@ -37,23 +37,25 @@ def test_old_weeks_are_read_as_is_and_totals_add_up(cfg):
     _put(OLD_WEEK)
     v = kaji.week_view("2026-09-21")
     assert v["agg"]["counts"] == {"Y": 2, "K": 2}
-    assert v["agg"]["minutes"] == {"K": 280, "Y": 548} and v["agg"]["minutes_source"] == "done"
+    assert v["agg"]["minutes"] == {"K": 280, "Y": 548}
     ov = kaji.overview()
     assert [m["label"] for m in ov["config"]["members"]] == ["圭佑", "侑花"]
     assert ov["weeks"][0]["week"] == "2026-09-21" and ov["total"]["minutes"] == {"K": 280, "Y": 548}
 
 
-def test_done_magnets_win_over_cell_minutes(cfg):
-    w = {"entries": [{"day": "M", "task": "a", "person": "K", "minutes": 30}], "done_magnets": {"K": [5, 10], "Y": []}}
-    assert kaji.aggregate(w)["minutes"] == {"K": 15, "Y": 0}
-    w["done_magnets"] = {"K": [], "Y": []}
-    assert kaji.aggregate(w)["minutes"] == {"K": 30}
+def test_magnets_on_entries_and_in_done_add_up(cfg):
+    # a magnet is either on an entry (done from a plan) or loose in the Done column: both count, once
+    w = {"entries": [{"day": "M", "task": "a", "person": "K", "minutes": 30},
+                     {"day": "M", "task": "b", "person": "K,Y", "minutes": 20}], "done_magnets": {"K": [5, 10], "Y": []}}
+    assert kaji.aggregate(w)["minutes"] == {"K": 55, "Y": 10}
+    # an old week with only the per-person total: used only while the Done column has no magnets
+    assert kaji.aggregate({"entries": [], "done_magnets": {"K": []}, "minutes_total": {"K": 280}})["minutes"] == {"K": 280}
 
 
 def test_new_week_copies_latest_chores_and_must_be_a_monday(cfg):
     _put(OLD_WEEK)
     v = kaji.new_week("2026-09-28")
-    assert v["tasks"] == ["料理", "トイレそうじ"] and v["entries"] == [] and v["week_end"] == "2026-10-04"
+    assert v["tasks"] == ["料理", "トイレそうじ"] and v["entries"] == [] and v["plans"] == [] and v["week_end"] == "2026-10-04"
     with pytest.raises(ValueError, match="月曜"):
         kaji.new_week("2026-09-29")
     with pytest.raises(ValueError):
@@ -66,7 +68,9 @@ def test_save_validates_and_refuses_a_stale_base(cfg):
              "done_magnets": {"K": [10, 0, 999], "Y": ["15"]}, "unfinished": ["料理"], "notes": "x"}
     saved = kaji.save_week("2026-09-28", board, v["updated"], {"name": "圭佑"})
     assert saved["tasks"] == ["料理", "買い物"]  # a cell under an unknown chore adds the row
-    assert saved["entries"] == [{"day": "T2", "task": "買い物", "person": "K,Y", "minutes": 20}]
+    e = saved["entries"][0]
+    assert {k: e[k] for k in ("day", "task", "person", "minutes")} == {"day": "T2", "task": "買い物", "person": "K,Y", "minutes": 20}
+    assert e["by"] == "圭佑" and e["at"] and e["id"]
     assert saved["done_magnets"] == {"K": [10], "Y": [15]} and saved["unfinished"] == [{"task": "料理", "note": ""}]
     assert saved["updated_by"] == "圭佑"
     with pytest.raises(ValueError, match="ほかの人"):
@@ -95,21 +99,24 @@ def test_read_photo_fills_the_board_and_can_be_undone(cfg):
     _put(OLD_WEEK | {"updated": "u1"})
     kaji.save_photo("2026-09-21", base64.b64encode(JPEG).decode())
     reply = ('```json\n{"week_label": "9/21w", "tasks": ["料理", "買い物"], '
-             '"entries": [{"day": "W", "task": "料理", "person": "Y"}, {"day": "S", "task": "買い物", "person": "K", "minutes": 30}], '
-             '"done_magnets": {"K": [10, 20], "Y": [60]}, "unfinished": [], "notes": "18 か 20 か不明"}\n```')
+             '"entries": [{"day": "W", "task": "料理", "person": "Y"}, {"day": "S", "task": "買い物", "person": "K"}], '
+             '"plans": [{"day": "F", "task": "買い物", "person": "Y", "minutes": 30}], '
+             '"done_magnets": {"K": [10, 20], "Y": [60]}, "notes": "18 か 20 か不明"}\n```')
     seen = {}
 
     async def fake(image, media, prompt):
         seen.update(image=image, media=media, prompt=prompt)
         return reply, 0.05
 
-    assert kaji.run_read("2026-09-21", fake) == {"entries": 2, "cost_usd": 0.05}
+    assert kaji.run_read("2026-09-21", fake, {"name": "侑花", "role": "guest"}) == {"entries": 2, "plans": 1, "cost_usd": 0.05}
     assert seen["image"] == JPEG and seen["media"] == "image/jpeg" and "2026-09-21" in seen["prompt"]
     v = kaji.week_view("2026-09-21")
-    assert v["agg"]["minutes"] == {"K": 30, "Y": 60} and "minutes_total" not in v
+    assert v["agg"]["minutes"] == {"K": 30, "Y": 60} and "minutes_total" not in v and v["agg"]["plans_open"] == 1
+    assert v["entries"][0]["by"] == "Claude（写真から・侑花）"
+    assert v["history"][0]["action"] == "写真から読み取り（Claude）" and v["history"][0]["by"] == "侑花"
     assert v["previous"]["minutes_total"] == {"K": 280, "Y": 548} and v["reading"]["entries"] == 2
     back = kaji.undo_read("2026-09-21")
-    assert back["entries"] == OLD_WEEK["entries"] and back["minutes_total"] == {"K": 280, "Y": 548} and "previous" not in back
+    assert [{k: e[k] for k in ("day", "task", "person")} for e in back["entries"]] == OLD_WEEK["entries"] and back["minutes_total"] == {"K": 280, "Y": 548} and "previous" not in back
 
 
 def test_a_bad_reply_is_reported_and_the_board_kept(cfg):
@@ -121,7 +128,65 @@ def test_a_bad_reply_is_reported_and_the_board_kept(cfg):
 
     assert "JSON" in kaji.run_read("2026-09-21", fake)["error"]
     v = kaji.week_view("2026-09-21")
-    assert v["entries"] == OLD_WEEK["entries"] and "JSON" in v["reading"]["error"]
+    assert len(v["entries"]) == len(OLD_WEEK["entries"]) and "JSON" in v["reading"]["error"]
+
+
+KEI, YUKA = {"name": "圭佑", "role": "owner"}, {"name": "侑花", "role": "guest"}
+
+
+def test_plan_then_done_is_traced_to_who_and_when(cfg):
+    v = kaji.new_week("2026-11-30", KEI, carry="none")
+    board = {"tasks": v["tasks"], "entries": [], "done_magnets": {}, "unfinished": [], "notes": "",
+             "plans": [{"id": "p1", "day": "W", "task": "料理", "person": "Y", "minutes": 40, "by": "なりすまし"}]}
+    v = kaji.save_week("2026-11-30", board, v["updated"], KEI)
+    assert v["plans"][0]["by"] == "圭佑"  # stamped by the server from the login, not taken from the browser
+    assert v["updated_by"] == "圭佑" and v["agg"]["plans_open"] == 1
+    # done: the magnet leaves the plans and becomes an entry with the same id; the other person marks it
+    board |= {"plans": [], "entries": [{"id": "p1", "day": "T2", "task": "料理", "person": "Y", "minutes": 40,
+                                        "plan": {"day": "W", "person": "Y", "minutes": 40}}]}
+    v = kaji.save_week("2026-11-30", board, v["updated"], YUKA)
+    e = v["entries"][0]
+    assert e["by"] == "侑花" and e["plan"] == {"day": "W", "person": "Y", "minutes": 40}
+    assert v["agg"]["minutes"] == {"Y": 40} and (v["agg"]["plans_done"], v["agg"]["plans_open"]) == (1, 0)
+    assert v["updated_by"] == "侑花"
+    h = v["history"]
+    assert [x["by"] for x in h] == ["侑花", "圭佑", "圭佑"] and h[-1]["action"].startswith("週を作成")
+    assert h[1]["changes"] == ["🧲 計画 料理（水） 侑花 40分"]
+    assert h[0]["changes"] == ["✅ 完了 料理（木） 侑花 40分"]
+    # undo "done": the entry goes back to a plan
+    board |= {"entries": [], "plans": [{"id": "p1", "day": "W", "task": "料理", "person": "Y", "minutes": 40}]}
+    v = kaji.save_week("2026-11-30", board, v["updated"], KEI)
+    assert v["history"][0]["changes"] == ["↩ 完了を取り消し 料理（木） 侑花"]
+    assert v["plans"][0]["by"] == "圭佑"  # the plan is back; who put it back is the stamp
+
+
+def test_saving_old_data_keeps_it_unstamped_and_logs_nothing(cfg):
+    _put(OLD_WEEK | {"updated": "u1"})
+    v = kaji.week_view("2026-09-21")
+    assert [e["id"] for e in v["entries"]] == ["L0", "L1", "L2"]
+    board = {k: v[k] for k in ("tasks", "entries", "plans", "done_magnets", "unfinished", "notes", "minutes_total") if k in v}
+    v = kaji.save_week("2026-09-21", board, "u1", KEI)
+    assert all("by" not in e for e in v["entries"]) and v["history"] == []
+
+
+def test_new_week_carries_over_the_magnets_left_on_the_board(cfg):
+    _put({"week_start": "2026-11-23", "week_end": "2026-11-29", "tasks": ["料理", "玄関"], "updated": "u",
+          "plans": [{"id": "a", "day": "S", "task": "玄関", "person": "K", "minutes": 30}],
+          "entries": [{"id": "b", "day": "M", "task": "料理", "person": "Y", "minutes": 40,
+                       "plan": {"day": "M", "person": "Y", "minutes": 40}},
+                      {"id": "c", "day": "T", "task": "料理", "person": "K"}]})
+    rest = kaji.new_week("2026-11-30", YUKA)
+    assert [(p["task"], p["day"], p["person"], p["minutes"], p["carried"], p["by"]) for p in rest["plans"]] == \
+        [("玄関", "S", "K", 30, "2026-11-23", "侑花")]
+    assert "前週の残りを持ち越し" in rest["history"][0]["action"]
+    every = kaji.new_week("2026-12-07", YUKA, carry="all")  # the week before it is 11/30 (only the carried one)
+    assert len(every["plans"]) == 1
+    kaji.delete_week("2026-11-30", KEI)
+    every = kaji.new_week("2026-11-30", KEI, carry="all")
+    assert sorted((p["task"], p["day"]) for p in every["plans"]) == [("料理", "M"), ("玄関", "S")]
+    assert kaji.history("2026-11-30")[1]["action"] == "週を削除（ボードと写真）"  # deleting keeps the trail
+    with pytest.raises(ValueError):
+        kaji.new_week("2026-12-14", KEI, carry="x")
 
 
 def test_disabled_tab_refuses_writes(cfg):
