@@ -2124,6 +2124,126 @@ GUEST_TAB_APIS: dict[str, tuple[str, ...]] = {
     "devreq": ("/api/devreq",),  # family requests only (devreq.for_family / update(guest=True))
 }
 
+# ---------- app icon (favicon / apple-touch-icon): the owner picks a preset or uploads one image ----------
+# The browser draws the PNGs (canvas) and sends 180x180 + 32x32; the server only checks signature / size and
+# stores them under fixed names in workspace/ui/ (git-ignored). The two icon images are served without login so
+# that iOS "add to home screen" can fetch them; nothing else is reachable that way. Changing is owner-only
+# (/api/icon is not in GUEST_TAB_APIS).
+ICON_DIR = WORKSPACE_DIR / "ui"
+ICON_SIZES = {"180": 180, "32": 32}
+ICON_ROUTES = {"/favicon.ico": "32", "/icon-32.png": "32", "/apple-touch-icon.png": "180"}
+ICON_MAX_BYTES = 300 * 1024
+ICON_DEFAULT_TITLE = "ダッシュボード"
+_icon_lock = threading.Lock()
+
+
+def _icon_meta() -> dict:
+    try:
+        data = json.loads((ICON_DIR / "icon.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def icon_state() -> dict:
+    meta = _icon_meta()
+    custom = bool(meta.get("kind")) and all((ICON_DIR / f"icon-{n}.png").is_file() for n in ICON_SIZES)
+    return {"custom": custom, "kind": meta.get("kind", "") if custom else "",
+            "preset": str(meta.get("preset", "")) if custom else "", "title": str(meta.get("title", "")),
+            "version": str(meta.get("version", "0")), "default_title": ICON_DEFAULT_TITLE}
+
+
+def _png_ok(raw: bytes, size: int) -> bool:
+    return (len(raw) <= ICON_MAX_BYTES and raw[:8] == b"\x89PNG\r\n\x1a\n" and raw[12:16] == b"IHDR"
+            and int.from_bytes(raw[16:20], "big") == size and int.from_bytes(raw[20:24], "big") == size)
+
+
+def _clean_title(text) -> str:
+    return re.sub(r"[\x00-\x1f<>\"'&]", "", str(text or "")).strip()[:20]
+
+
+def icon_save(body: dict) -> dict:
+    """Store a chosen preset / uploaded image (as ready-made PNGs) and/or the home-screen app name."""
+    import binascii
+    with _icon_lock:
+        meta = _icon_meta()
+        has_image = bool(body.get("png180") or body.get("png32"))
+        if not has_image and "title" not in body:
+            raise ValueError("変更内容がありません")
+        if "title" in body:
+            meta["title"] = _clean_title(body.get("title"))
+        if has_image:
+            kind = str(body.get("kind", ""))
+            if kind not in ("preset", "custom"):
+                raise ValueError("kind は preset か custom を指定してください")
+            raws = {}
+            for n, size in ICON_SIZES.items():
+                try:
+                    raws[n] = base64.b64decode(str(body.get(f"png{n}", "")), validate=True)
+                except (binascii.Error, ValueError):
+                    raise ValueError("画像データが壊れています") from None
+                if not _png_ok(raws[n], size):
+                    raise ValueError(f"{size}x{size} の PNG 画像（{ICON_MAX_BYTES // 1024}KB 以下）ではありません")
+            ICON_DIR.mkdir(parents=True, exist_ok=True)
+            for n, raw in raws.items():
+                (ICON_DIR / f"icon-{n}.png").write_bytes(raw)
+            meta["kind"] = kind
+            meta["preset"] = re.sub(r"[^a-z0-9_-]", "", str(body.get("preset", "")).lower())[:20] if kind == "preset" else ""
+            meta["version"] = str(int(time.time()))
+        ICON_DIR.mkdir(parents=True, exist_ok=True)
+        (ICON_DIR / "icon.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return icon_state()
+
+
+def icon_reset() -> dict:
+    """Back to the built-in icon (the app name is kept)."""
+    with _icon_lock:
+        for n in ICON_SIZES:
+            (ICON_DIR / f"icon-{n}.png").unlink(missing_ok=True)
+        meta = _icon_meta()
+        meta.pop("kind", None)
+        meta.pop("preset", None)
+        meta["version"] = str(int(time.time()))
+        if ICON_DIR.is_dir():
+            (ICON_DIR / "icon.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return icon_state()
+
+
+def _plain_png(size: int, rgb=(47, 111, 222)) -> bytes:
+    """A solid-colour PNG (stdlib only), used while no icon has been chosen."""
+    import struct
+    import zlib
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    rows = (b"\x00" + bytes(rgb) * size) * size
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def icon_bytes(name: str) -> bytes:
+    """name is "32" or "180": the stored PNG, else a plain default."""
+    if icon_state()["custom"]:
+        try:
+            return (ICON_DIR / f"icon-{name}.png").read_bytes()
+        except OSError:
+            pass
+    return _plain_png(ICON_SIZES[name])
+
+
+def apply_icon_head(html: str) -> str:
+    """Fill the <head> placeholder; with a chosen icon the built-in SVG favicon is dropped in favour of the PNG."""
+    st = icon_state()
+    v = st["version"]
+    title = (st["title"] or ICON_DEFAULT_TITLE).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
+    links = [f'<link rel="apple-touch-icon" href="/apple-touch-icon.png?v={v}">',
+             f'<meta name="apple-mobile-web-app-title" content="{title}">',
+             f'<meta name="application-name" content="{title}">']
+    if st["custom"]:
+        html = re.sub(r'<link rel="icon" type="image/svg\+xml"[^>]*>\n?', "", html, count=1)
+        links.insert(0, f'<link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png?v={v}">')
+    return html.replace("__NAKAMA_ICON_HEAD__", "\n".join(links))
+
 
 UI_COLORS = ("blue", "pink", "green", "orange", "purple", "gray")
 
@@ -2425,12 +2545,29 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             guest = ",".join(self.guest_tabs) if self._role() == "guest" else ""
             html = self.index_html.replace("__NAKAMA_TOKEN__", self.token).replace("__NAKAMA_GUEST_TABS__", guest)
+            html = apply_icon_head(html)
             self._send(200, html.encode("utf-8"), "text/html")
+            return
+        if url.path in ICON_ROUTES:  # no login: iOS fetches home-screen icons without the session cookie
+            if not self._host_ok():
+                self._send(403, {"error": "host not allowed (set NAKAMA_UI_ALLOW_HOSTS)"})
+                return
+            raw = icon_bytes(ICON_ROUTES[url.path])
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(raw)
             return
         if not url.path.startswith("/api/"):
             self._send(404, {"error": "not found"})
             return
         if not self._guard(api=True, path=url.path):
+            return
+        if url.path == "/api/icon":  # owner only: a guest is refused by _guard (not in GUEST_TAB_APIS)
+            self._dispatch(icon_state)
             return
         if url.path == "/api/overview" and self._role() == "guest":
             self._dispatch(lambda: guest_overview(list(self.guest_tabs)) | {"me": self._me(), "people": self._approvers()})
@@ -2826,6 +2963,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: {"path": save_memo(str(body.get("text", "")))})
         elif url.path == "/api/notifications/ack":
             self._dispatch(lambda: {"acked": ack_notifications(list(body.get("ids") or []))})
+        elif url.path == "/api/icon":
+            self._dispatch(lambda: icon_save(body))
+        elif url.path == "/api/icon/reset":
+            self._dispatch(icon_reset)
         elif url.path == "/api/settings/save":
             self._dispatch(lambda: {"message": save_setting(str(body.get("path", "")), str(body.get("content", "")))})
         elif url.path == "/api/status":
