@@ -331,6 +331,10 @@ __NAKAMA_ICON_HEAD__
                  font-size: 12.5px; font-weight: 400; line-height: 1.6; text-align: left; box-shadow: 0 6px 20px rgba(0,0,0,.12); white-space: normal; }
   .crstep.rt .tip { left: auto; right: 0; }
   .crstep:hover .tip, .crstep.open .tip { display: block; }
+  @media (max-width: 640px) {  /* phone: detail popovers stay inside the viewport (JS sets top; see popFit) */
+    .crstep .tip, details.memenu .menu { position: fixed; left: 8px; right: 8px; width: auto; max-width: calc(100vw - 16px); box-sizing: border-box;
+                                  max-height: calc(100vh - 16px); overflow-y: auto; overflow-wrap: anywhere; }
+  }
   /* a memo on a label (e.g. the joint account): hover, or tap on a phone; editable in place */
   .nowbox { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
   .nowrow { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; flex-wrap: wrap; }
@@ -2916,6 +2920,18 @@ function crKeepScroll(draw) {
 function crPaint() { crKeepScroll(crPaintNow); }
 // The joint account's label with its memo (hover / tap to show, 編集 to change; saved on the server for both logins).
 // Desktop: open the memo towards the left when it would run off the right edge.
+function popFit() {  /* phone only: place the open popover under its anchor, flipped above / clamped so it never leaves the viewport */
+  if (!window.matchMedia("(max-width: 640px)").matches) return;
+  document.querySelectorAll(".crstep.open, .memenu[open]").forEach(a => {
+    const p = a.querySelector(".tip, .menu"); if (!p) return;
+    const vh = window.innerHeight, r = a.getBoundingClientRect(), h = p.offsetHeight;
+    let top = r.bottom + 6;
+    if (top + h > vh - 8) top = r.top - 6 - h >= 8 ? r.top - 6 - h : Math.max(8, vh - 8 - h);
+    p.style.top = top + "px";
+  });
+}
+window.addEventListener("resize", popFit); window.addEventListener("scroll", popFit, true);
+document.addEventListener("toggle", popFit, true);
 function crNoteFit(el) {
   const tile = el.closest(".tile") || el;
   el.classList.toggle("rt", tile.getBoundingClientRect().left + 320 > window.innerWidth);
@@ -3087,7 +3103,7 @@ document.addEventListener("click", async ev => {
   if (note) { if (!ev.target.closest(".tip")) note.classList.toggle("open"); return; }
   const step = ev.target.closest("[data-crstep]");
   document.querySelectorAll(".crstep.open").forEach(el => { if (el !== step) el.classList.remove("open"); });
-  if (step) { step.classList.toggle("open"); return; }
+  if (step) { step.classList.toggle("open"); popFit(); return; }
   const t = ev.target.closest("[data-crtr],[data-crsplit],[data-crbulk],[data-crexclude],#cr-import,#cr-close,#cr-reopen,#cr-export,#cr-delete,#cr-approve,#cr-unapprove");
   if (!t || t.disabled) return;
   const s = state.crData;
