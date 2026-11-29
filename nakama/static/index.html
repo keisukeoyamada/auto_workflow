@@ -359,8 +359,9 @@
   /* no top bar: the header is only the floating chat button (status line lives in the footer) */
   header { position: fixed; top: 8px; right: 16px; left: auto; padding: 0; z-index: 20; background: none;
            border: 0; backdrop-filter: none; width: auto; }
-  #nav { padding-right: 190px; }  /* room for the floating name badge + chat button */
+  #nav { padding-right: 250px; }  /* room for the floating name badge + chat button */
   header { display: flex; align-items: center; gap: 8px; }
+  #reload-btn { min-width: 44px; min-height: 44px; font-size: 18px; margin-right: 12px; }
   .memenu { position: relative; } .memenu summary { list-style: none; cursor: pointer; } .memenu summary::-webkit-details-marker { display: none; }
   .memenu .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 180px; background: var(--panel);
                   border: 1px solid var(--line); border-radius: 12px; padding: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
@@ -391,6 +392,7 @@
 <body>
 <header>
   <span id="me-badge"></span>
+  <button class="btn" id="reload-btn" title="最新の状態に読み込み直す">🔄</button>
   <button class="btn chatbtn" id="chat-toggle" title="Claude に相談（読み取り専用）">💬</button>
 </header>
 <div id="nav" class="navwrap"></div>
@@ -431,6 +433,15 @@ if (ONLY) { document.documentElement.classList.add("only"); addEventListener("DO
 // The header is now just a floating chat button, so the tabs pin to the very top.
 const pinNav = () => document.documentElement.style.setProperty("--hdr-h", "0px");
 addEventListener("resize", pinNav); addEventListener("load", pinNav);
+// Reload button: the tab lives in the URL hash, so a plain reload returns to the same tab.
+addEventListener("DOMContentLoaded", () => {
+  const b = document.getElementById("reload-btn");
+  if (b) b.addEventListener("click", () => {
+    if (!confirm("再読み込みします。保存していない入力は消えます")) return;
+    if (state && state.tab && !GUEST_TABS.length && !ONLY) location.hash = state.tab;
+    location.reload();
+  });
+});
 const TABS = [
   { id: "home", label: "ダッシュボード", desc: "状態・タスク・不在をひと目で。" },
   { id: "tasks", label: "タスク", badge: c => c.my_tasks_open, desc: "自分のタスク（🗂 Planner / 🔁 ルーティン / 📓 ノート / 🧩 WBS）。行を押すと作業メモ。" },

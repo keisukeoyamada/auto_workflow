@@ -9,6 +9,12 @@ from nakama import ui
 from nakama.config import WORKSPACE_DIR
 
 
+def test_index_has_reload_button():
+    html = ui.INDEX_HTML.read_text(encoding="utf-8")
+    assert 'id="reload-btn"' in html
+    assert "location.reload()" in html
+
+
 def test_safe_path_blocks_secrets_and_traversal():
     for bad in (".env", "config/fleet.yaml", "workspace/../.env", "agents/henji/AGENT.md"):
         with pytest.raises(PermissionError):
