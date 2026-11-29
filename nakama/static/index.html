@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ダッシュボード</title>
 __NAKAMA_ICON_HEAD__
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f6fde'/%3E%3Crect x='10' y='10' width='13' height='12' rx='3' fill='%23fff'/%3E%3Crect x='26' y='10' width='13' height='12' rx='3' fill='%23fff' opacity='.75'/%3E%3Crect x='42' y='10' width='12' height='12' rx='3' fill='%23ffb020'/%3E%3Crect x='10' y='27' width='44' height='27' rx='4' fill='%23fff' opacity='.18'/%3E%3Crect x='15' y='40' width='6' height='10' rx='1.5' fill='%23fff'/%3E%3Crect x='25' y='33' width='6' height='17' rx='1.5' fill='%23fff'/%3E%3Crect x='35' y='37' width='6' height='13' rx='1.5' fill='%23fff'/%3E%3Crect x='45' y='31' width='6' height='19' rx='1.5' fill='%23ffb020'/%3E%3C/svg%3E">
@@ -406,6 +406,16 @@ __NAKAMA_ICON_HEAD__
     main { padding-left: 12px; padding-right: 12px; }
     .card { padding: 14px; }
   }
+  /* narrow portrait phones: header buttons get their own row above the tabs (no overlap); tabs scroll sideways */
+  @media (max-width: 480px) {
+    header { position: static; width: auto; justify-content: flex-end; gap: 10px; box-sizing: border-box;
+             padding: calc(env(safe-area-inset-top, 0px) + 6px) calc(env(safe-area-inset-right, 0px) + 12px) 4px calc(env(safe-area-inset-left, 0px) + 12px); }
+    #reload-btn, #chat-toggle { min-width: 44px; min-height: 44px; margin-right: 0; }
+    .me { min-height: 44px; min-width: 44px; box-sizing: border-box; justify-content: center; }
+    #nav { top: 0; padding: 4px calc(env(safe-area-inset-right, 0px) + 24px) 4px calc(env(safe-area-inset-left, 0px) + 12px); scroll-padding: 0 24px;
+           -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+    #nav nav { padding-right: 12px; }
+  }
 </style>
 </head>
 <body>
@@ -651,7 +661,11 @@ async function fillCalendar(elId, draw, query = "") {
 // innerHTML normalises markup, so compare against what we wrote last time instead.
 function setHTMLCached(id, html) {
   const el = document.getElementById(id);
-  if (el && el.dataset.last !== html) { el.innerHTML = html; el.dataset.last = html; }
+  if (!el || el.dataset.last === html) return;  // unchanged: leave the user's manual tab scroll alone
+  el.innerHTML = html; el.dataset.last = html;
+  if (id === "nav") {  // keep the selected tab (and sub tab) visible when the tab rows scroll sideways (phones)
+    el.querySelectorAll("nav button.active").forEach(a => { if (a.scrollIntoView) { try { a.scrollIntoView({ block: "nearest", inline: "center" }); } catch {} } });
+  }
 }
 // ---------- people: initial + colour, one implementation for every tab ----------
 const USER_HEX = { blue: "#2f6fde", pink: "#d6408f", green: "#1f8a4c", orange: "#c27400", purple: "#7850dc", gray: "#667085" };
