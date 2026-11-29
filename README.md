@@ -283,6 +283,36 @@ python -m nakama run furiwake --dry-run   # 最後の行が auth=subscription �
 - Bash は与えていません。`permission_mode: dontAsk` で許可リスト外のツールは自動拒否。
 - 1 回あたり `max_budget_usd`、1 日あたり `daily_budget_usd` で上限を設定。
 
+### 家族に見せるとき：入口と権限の分担
+
+家族からのアクセスは、**入口（別リポジトリ home-gateway）が通すだけ**で、**見せる範囲は Nakama 側が決めます**。
+
+```
+家族のスマホ ──Tailscale──▶ home-gateway（Tailscale 端末 family）
+                              │ :443 → host.docker.internal:8766 をまるごと転送（パスやタブで分けない）
+                              ▼
+                         Nakama のダッシュボード（このリポジトリ）
+                              │ ① Host ヘッダー確認（NAKAMA_UI_ALLOW_HOSTS）
+                              │ ② ログイン：どのパスワードか → owner / guest
+                              │ ③ guest は NAKAMA_UI_GUEST_TABS のタブだけ表示し、
+                              │    それ以外の API はサーバーが 403（GUEST_TAB_APIS）
+                              ▼
+                         見せてよいタブだけ（例: credit, rongo, devreq, kaji）
+```
+
+| 役割 | どこで | 設定 |
+|---|---|---|
+| ネットワークの入口（誰がつながれるか） | home-gateway | Tailscale の共有・ACL、`serve.json` の転送先 |
+| 入口から来たホスト名を受け付ける | Nakama | `.env` の `NAKAMA_UI_ALLOW_HOSTS` |
+| 誰として入るか | Nakama | `.env` の `NAKAMA_UI_PASSWORD`（自分）／`NAKAMA_UI_GUEST_PASSWORD`（家族） |
+| 家族に見せるタブ | Nakama | `.env` の `NAKAMA_UI_GUEST_TABS`（使えるのは `nakama/ui.py` の `GUEST_TAB_APIS` にあるタブだけ） |
+| タブ内の細かい制限 | Nakama | 例: 家事の週削除・カード精算の振込チェックはオーナーのみ、要望は家族向けの行だけ |
+
+- 入口は「Nakama に届く／届かない」しか決めません。タブの絞り込みは全部 Nakama のログインとサーバー側チェックです。
+- なので、家族が自分のパスワード（owner）を知っていれば全部見えます。パスワードは分けて管理してください。
+- タブを家族に見せるには `NAKAMA_UI_GUEST_TABS` に足して `docker compose up -d --force-recreate`。新しいタブを家族向けにするときは、コード側で `GUEST_TAB_APIS` にも足す必要があります。
+- 詳しい手順は docs/GUIDE.md の「家族などに画面を見せる」。
+
 ## 配布するとき
 
 - `config/*.yaml`・`config/*.json`・`.env`・`knowledge/`・`workspace/`・`logs/`・`agents/*/LOCAL.md`・`agents/*/versions/` は `.gitignore` 済み。**共有されるのは仕組みと雛形だけ** です。
