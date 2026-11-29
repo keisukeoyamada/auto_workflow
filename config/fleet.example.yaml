@@ -50,6 +50,14 @@ cost_plans:
     included: null
     overage_rate: 0
 
+# Optional: private Gmail / Google Calendar cards via MCP (read-only, counts only). Off by default.
+# !! Do NOT enable this on a work machine / work account. It also needs, on the private machine only:
+#    env NAKAMA_PRIVATE_MCP=1 or config/private-mcp.yaml, and a read-only token file. See docs/GUIDE.md.
+private_mcp:
+  enabled: false
+  services: [gmail, calendar]
+  token_path: private-mcp/token.json
+
 # Optional: a hand-written ToDo note (e.g. Obsidian) shown in the task list and updated in its own notation
 # (□ = to do, ■ = done, ★ = highlight). Nakama only flips a box or inserts one "□..." line, with a backup.
 todo_note:

@@ -2704,6 +2704,9 @@ class _Handler(BaseHTTPRequestHandler):
             from . import rongo
             who = self._role() or "owner"
             self._dispatch(lambda: rongo.status(q.get("id", ""), user=who, people=self._readers()))
+        elif url.path == "/api/private-mcp":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
+            from . import private_mcp
+            self._dispatch(private_mcp.status)
         elif url.path == "/api/mobile":  # owner only (not in GUEST_TAB_APIS)
             from . import mobile
             self._dispatch(mobile.view)
