@@ -57,8 +57,6 @@ build-info.json
 # Synology metadata folders
 @eaDir/
 
-# Family space container: its own config / data / logs
-family/
 # devbox: its clone of the repository, and secrets (GitHub token, forbidden words)
 devbox/
 

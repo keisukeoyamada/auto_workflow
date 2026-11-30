@@ -203,33 +203,26 @@ status: new
 | スペース | 主な中身 | 動かす場所 |
 |---|---|---|
 | 💼 Work | タスク・WBS・定例・勤怠・営業・記録 | 会社 PC |
-| 🌱 Personal | 自分のタスク（Work と同じ仕組み・データは別）・論語・プライベートのメール/予定 | 自宅 NAS（`nakama` コンテナ） |
-| 🏡 Family | 家事ボード・クレジット精算 | 自宅 NAS（`family` コンテナ） |
+| 🌱 Personal | 自分のタスク（Work と同じ仕組み・データは別）・論語・プライベートのメール/予定 | 自宅 NAS |
+| 🏡 Family | 家事ボード・クレジット精算 | 自宅 NAS（Personal と同じコンテナ） |
 
 設定・要望・使い方はどのスペースにも出ます。
 
-- **どのスペースを動かすか**は `config/fleet.yaml` の `space: work`（または環境変数 `NAKAMA_SPACE`。こちらが優先）で決めます。**書かなければ全スペースを 1 つで表示**します（分ける前と同じ動き）。
-- 1 つのスペースだけを動かすと、ほかのスペースのタブ・通知（残業・定例・WBS など）・定期実行は出ません。
-- ほかのスペースの URL を `space_links` に書くと、上の切り替えからそちらを開けます。
+- **どのスペースを出すか**は `config/fleet.yaml` の `space:` で決めます（環境変数 `NAKAMA_SPACE=personal,family` でも可。こちらが優先）。**書かなければ全スペースを表示**します（分ける前と同じ動き）。
+- 出していないスペースのタブ・通知（残業・定例・WBS など）・定期実行は出ません。
+- 出しているスペースのあいだは、上の切り替えでその場で移れます。別のサーバーで動いているスペースは、URL を `space_links` に書くと切り替えから開けます。
 
   ```yaml
-  space: personal
+  # 会社 PC
+  space: work
+  # 自宅 NAS（1 つのコンテナで Personal と Family）
+  space: [personal, family]
   space_links:
-    family: http://nas.local:8767
+    work: https://work-pc.example:8765   # 届く場所にあるときだけ
   ```
 
+- 家族は今までどおり**ゲスト用パスワード**でログインします。見えるのは `NAKAMA_UI_GUEST_TABS` のタブ（例: `kaji,credit`）だけで、ほかの API はサーバーが断ります（下の「家族などに画面を見せる」）。
 - コードも同じ分け方です: `nakama/work/`・`nakama/personal/`・`nakama/family/` に各スペースだけの機能、`nakama/` 直下は共通部分（タスク・ノート・通知・チャット・画面など）。
-
-#### NAS で Personal と Family を分ける
-
-Family のコンテナには、仕事や個人のデータを置きません（`./family/` だけを見ます）。
-
-1. `mkdir -p family/config family/workspace family/logs`（root ではなく自分のユーザーで）
-2. `cp config/fleet.family.example.yaml family/config/fleet.yaml` して、家事の人の名前などを直す。今の `config/fleet.yaml` の `kaji:`・`credit:` をそのまま移すのが早いです。
-3. 今のデータを移す: `cp -a workspace/kaji workspace/credit family/workspace/`
-4. `.env` に `COMPOSE_PROFILES=family`（devbox も使うなら `devbox,family`）、`NAKAMA_SPACE=personal`、`FAMILY_UI_PASSWORD` と `FAMILY_UI_GUEST_PASSWORD` を書く。
-5. `docker compose up -d` → Family は `http://localhost:8767`（LAN や Tailscale に出すときは `compose.override.yaml` でポートを足す）。
-6. 動いたら、Personal 側の `config/fleet.yaml` の `kaji`・`credit` を `enabled: false` にし、`NAKAMA_UI_GUEST_TABS` からも外します。
 
 ### Personal タブ（個人用の機能・任意）
 

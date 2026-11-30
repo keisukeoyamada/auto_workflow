@@ -1,10 +1,6 @@
-# Spaces (docs/GUIDE.md「スペース」): one image, one container per space.
-#   nakama  = Personal on the home NAS (set NAKAMA_SPACE=personal in .env; unset = every space in one, as before)
-#   family  = Family, with its own data under ./family/ (COMPOSE_PROFILES=family)
-#   Work runs on the work PC (config/fleet.yaml `space: work`), not here.
 services:
   nakama:
-    build: &app-build              # family reuses this (same image, built once)
+    build:
       context: .
       target: app
       args:
@@ -37,36 +33,6 @@ services:
     ports:
       - "127.0.0.1:8765:8765"
       # NAS / LAN access: use "8765:8765" and set NAKAMA_UI_PASSWORD + NAKAMA_UI_ALLOW_HOSTS in .env
-
-  # Family space (chores, credit card split): starts only with COMPOSE_PROFILES=family in .env.
-  # Its data lives apart in ./family/ (first: mkdir -p family/config family/workspace family/logs, not as root;
-  # copy config/fleet.family.example.yaml to family/config/fleet.yaml). It gets no work or personal data and
-  # only the variables below, not the whole .env.
-  family:
-    profiles: ["family"]
-    build: *app-build
-    image: nakama:local            # same image as nakama
-    container_name: nakama-family
-    restart: unless-stopped
-    environment:
-      TZ: ${TZ:-Asia/Tokyo}
-      NAKAMA_SPACE: family
-      NAKAMA_UI_PASSWORD: ${FAMILY_UI_PASSWORD:-}
-      NAKAMA_UI_GUEST_PASSWORD: ${FAMILY_UI_GUEST_PASSWORD:-}
-      NAKAMA_UI_GUEST_TABS: ${FAMILY_UI_GUEST_TABS:-kaji,credit}
-      NAKAMA_UI_ALLOW_HOSTS: ${FAMILY_UI_ALLOW_HOSTS:-}
-      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}   # reading a photo of the chore board
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-    logging:
-      driver: json-file
-      options: { max-size: "10m", max-file: "3" }
-    volumes:
-      - ./family/config:/app/config
-      - ./family/workspace:/app/workspace
-      - ./family/logs:/app/logs
-    command: ["serve", "--ui", "--host", "0.0.0.0"]
-    ports:
-      - "127.0.0.1:8767:8765"
 
   # Optional: implements 要望 marked 着手OK and opens draft pull requests (docs/GUIDE.md「要望の実装」).
   # Starts only with COMPOSE_PROFILES=devbox in .env (first: mkdir -p workspace/devq devbox secrets, not as root).

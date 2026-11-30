@@ -782,16 +782,16 @@ const GROUPS = [
   { id: "g-family", label: "家族", tabs: ["kaji", "credit"] },
   { id: "g-sys", label: "設定", tabs: ["settings", "devreq", "guide"] },
 ];
-// Three spaces on top, their groups below. The server says which space this instance serves
-// (overview.space: work / personal / family, or "all" = every space in this one instance).
+// Three spaces on top, their groups below. The server says which spaces this instance serves
+// (overview.spaces, e.g. ["personal", "family"] on the home NAS); the rest can be links (space_links).
 const SPACES = [
   { id: "work", label: "Work", icon: "💼", home: "home", groups: ["g-home", "g-work", "g-inbox", "g-team", "g-meet", "g-sales", "g-rec"] },
   { id: "personal", label: "Personal", icon: "🌱", home: "personal", groups: ["g-personal", "g-ptask"] },
   { id: "family", label: "Family", icon: "🏡", home: "kaji", groups: ["g-family"] },
 ];
 const COMMON_GROUPS = ["g-sys"];  // settings / requests / guide: in every space
-const instSpace = () => (state.overview || {}).space || "all";
-const curSpace = () => instSpace() !== "all" ? instSpace() : SPACES.some(s => s.id === state.space) ? state.space : "work";
+const served = () => { const s = (state.overview || {}).spaces; return Array.isArray(s) && s.length ? s : SPACES.map(x => x.id); };
+const curSpace = () => served().includes(state.space) ? state.space : served()[0];
 const spaceOfGroup = id => (SPACES.find(s => s.groups.includes(id)) || {}).id || "";
 const spaceGroups = (sp = curSpace()) => GROUPS.filter(g => COMMON_GROUPS.includes(g.id) || spaceOfGroup(g.id) === sp);
 const featOn = (t, o) => !t.feature || Boolean(((o || state.overview || {}).features || {})[t.feature]);  // optional tabs, off unless enabled
@@ -1023,33 +1023,28 @@ function renderHeader() {
 }
 
 // ---------- spaces ----------
-// "all": a tab of another space (link, badge, URL) switches to that space. One space: other tabs go to its home.
+// A tab of another served space (link, badge, URL) switches to that space; a tab served nowhere here goes home.
 function syncSpace(o) {
-  const has = g => g.tabs.includes(state.tab);
-  if (instSpace() === "all") {
-    if (!spaceGroups().some(has)) {
-      const g = GROUPS.find(has), sp = g && spaceOfGroup(g.id);
-      if (sp) { state.space = sp; store.set("space", sp); }
-    }
-    return false;
-  }
   if (tabsById(o)[state.tab]) return false;
-  location.hash = spaceHome(o);
+  const sp = served().find(s => tabsById(o, s)[state.tab]);
+  if (sp) { state.space = sp; store.set("space", sp); return false; }
+  state.tab = spaceHome(o);  // set now: a render already queued (start-up) must not draw the old tab first
+  location.hash = state.tab;
   return true;
 }
-// Work / Personal / Family switcher. "all": switch in place. One space: the others are links (fleet.yaml space_links).
+// Work / Personal / Family switcher: served spaces switch in place, the others are links (fleet.yaml space_links).
 function renderSpaceBar(o) {
-  const inst = instSpace(), links = o.space_links || {};
+  const here = served(), links = o.space_links || {};
   const own = s => spaceGroups(s.id).some(g => !COMMON_GROUPS.includes(g.id) && g.tabs.some(id => tabsById(o, s.id)[id]));
-  const shown = SPACES.filter(s => inst === "all" ? own(s) : s.id === inst || links[s.id]);
+  const shown = SPACES.filter(s => here.includes(s.id) ? own(s) : links[s.id]);
   setHTMLCached("spacebar", shown.length < 2 ? "" : `<nav class="spaces" aria-label="スペース">${shown.map(s =>
-    inst !== "all" && s.id !== inst
+    !here.includes(s.id)
       ? `<a href="${esc(links[s.id])}" title="${esc(s.label)} を開く（別のサーバー）">${s.icon} ${esc(s.label)} ↗</a>`
       : `<button data-space="${s.id}" class="${s.id === curSpace() ? "active" : ""}">${s.icon} ${esc(s.label)}</button>`).join("")}</nav>`);
 }
 document.addEventListener("click", ev => {
   const b = ev.target.closest("[data-space]");
-  if (!b || instSpace() !== "all") return;
+  if (!b || !served().includes(b.dataset.space)) return;
   state.space = b.dataset.space; store.set("space", state.space);
   const o = state.overview || {}, last = (state.spaceLast || {})[state.space];
   location.hash = last && tabsById(o)[last] ? last : spaceHome(o);
@@ -4459,15 +4454,15 @@ function fitQuickBar() {
 window.addEventListener("resize", fitQuickBar);
 function renderQuickList(msg, isErr) {
   const sheet = document.getElementById("qsheet"); if (!sheet) return;
-  const o = state.overview || {}, all = instSpace() === "all";
-  const byId = all ? Object.assign({}, ...SPACES.map(s => tabsById(o, s.id))) : tabsById(o);
+  const o = state.overview || {};
+  const byId = Object.assign({}, ...served().map(s => tabsById(o, s)));  // every space served here
   const q = (state.qFilter || "").trim().toLowerCase(), pins = loadPins();
   const row = id => { const t = byId[id], i = pins.indexOf(id), on = i >= 0;
     return `<div class="qi"><button class="go ${state.tab === id ? "active" : ""}" data-tab="${id}">${esc(t.label)}</button>
       ${on ? `<button class="pin" data-qmove="${id}:-1" title="前へ" ${i === 0 ? "disabled" : ""}>↑</button><button class="pin" data-qmove="${id}:1" title="後ろへ" ${i === pins.length - 1 ? "disabled" : ""}>↓</button>` : ""}
       <button class="pin ${on ? "on" : ""}" data-qpin="${id}" title="${on ? "ピンを外す" : "ピン留め"}" aria-pressed="${on}">📌</button></div>`; };
   const seen = new Set();  // task tabs sit in both Work and Personal: list them once
-  const groups = (all ? GROUPS : spaceGroups()).map(g => ({ g, ids: g.tabs.filter(id => byId[id] && !seen.has(id) && seen.add(id) && (!q || byId[id].label.toLowerCase().includes(q) || id.includes(q))) })).filter(x => x.ids.length);
+  const groups = GROUPS.filter(g => COMMON_GROUPS.includes(g.id) || served().includes(spaceOfGroup(g.id))).map(g => ({ g, ids: g.tabs.filter(id => byId[id] && !seen.has(id) && seen.add(id) && (!q || byId[id].label.toLowerCase().includes(q) || id.includes(q))) })).filter(x => x.ids.length);
   sheet.innerHTML = `<input type="search" id="qsearch" placeholder="タブ名で絞り込み" value="${esc(state.qFilter || "")}" autocomplete="off">
     <div class="qmsg ${isErr ? "err" : ""}" id="qmsg">${esc(msg || `📌 は最大 ${PIN_MAX} 個まで（この端末だけに保存）`)}</div>
     ${groups.map(x => `<div class="qg">${esc(x.g.label)}</div>${x.ids.map(row).join("")}`).join("") || '<div class="empty">該当するタブがありません</div>'}`;

@@ -2,10 +2,11 @@
 # Copy to config/fleet.yaml (`python -m nakama init` does this) and edit.
 # config/fleet.yaml is gitignored, so personal values never get committed.
 
-# スペース: work | personal | family（書かなければ全スペースを 1 つで表示。docs/GUIDE.md「スペース」）
-# space: work
-# space_links:               # ほかのスペースの URL（上の切り替えから開ける）
-#   family: http://nas.local:8767
+# スペース: work | personal | family、または一覧（書かなければ全スペースを表示。docs/GUIDE.md「スペース」）
+# space: work                # 会社 PC
+# space: [personal, family]  # 自宅 NAS（1 つのコンテナで両方）
+# space_links:               # 別のサーバーで動いているスペースの URL（上の切り替えから開ける）
+#   work: https://work-pc.example:8765
 timezone: Asia/Tokyo
 
 # Which credential the agents use:
