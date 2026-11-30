@@ -1875,15 +1875,24 @@ function dqPrLinks(pr, repo) {
   }).join(" ");
 }
 // Requirements written by Claude (devtriage.py): questions to answer in 指示, then the spec.
+const DQ_SPEC_OPEN = new Set();  // ids of cards the user opened; kept in memory so re-renders don't fold them
 function dqSpec(x) {
   const t = x.triage;
   if (!t) return "";
   const qs = t.questions || [];
-  return `<div style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px">
+  const title = (t.summary || "").trim() || "要件定義（Claude）";
+  return `<details class="dq-spec" data-dqspec="${esc(x.id)}"${DQ_SPEC_OPEN.has(x.id) ? " open" : ""} style="margin:0 0 10px;border:1px solid var(--line);border-radius:10px">
+    <summary style="cursor:pointer;padding:10px 12px;min-height:44px;box-sizing:border-box;font-weight:600">${esc(title)}</summary>
+    <div style="padding:0 12px 10px">
     <div class="cal-legend" style="margin:0 0 4px;font-weight:600">要件定義（Claude・${esc((t.at || "").replace("T", " "))}）${t.size ? ` 規模 ${esc(t.size)}` : ""}</div>
     ${qs.length ? `<div style="margin:0 0 6px"><b>決めてほしいこと</b>（下の「指示」に答えると、次の回で要件を更新します）<ul>${qs.map(q => `<li>${esc(q)}</li>`).join("")}</ul></div>` : ""}
-    <div class="md">${renderMarkdown(t.spec || "")}</div></div>`;
+    <div class="md">${renderMarkdown(t.spec || "")}</div></div></details>`;
 }
+document.addEventListener("toggle", ev => {
+  const d = ev.target;
+  if (!d || !d.matches || !d.matches("details[data-dqspec]")) return;
+  if (d.open) DQ_SPEC_OPEN.add(d.dataset.dqspec); else DQ_SPEC_OPEN.delete(d.dataset.dqspec);
+}, true);
 // Question turns (one Claude question + the owner's answer = 1 turn): the latest is open with an answer box per
 // question, older ones are folded into one-line <details>. Owner only; no turns -> nothing shown.
 function dqTurns(x, r) {
