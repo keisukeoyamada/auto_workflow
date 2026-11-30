@@ -63,6 +63,8 @@ __NAKAMA_ICON_HEAD__
   button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.btn:disabled { opacity: .5; cursor: default; }
   .split { display: grid; grid-template-columns: minmax(240px, 360px) 1fr; gap: 16px; }
+  .dq-mob { display: none; }
+  .dq-filter { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
   .dqflow { display: flex; align-items: stretch; gap: 6px; margin: 0 0 12px; }
   .dqflow .arrow { align-self: center; font-size: 20px; }
   .dqflow .step { flex: 1; min-height: 64px; padding: 8px 10px; border: 2px solid var(--line); border-radius: 14px; background: var(--accent-soft); color: inherit; font: inherit; text-align: center; cursor: pointer; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
@@ -73,6 +75,18 @@ __NAKAMA_ICON_HEAD__
   .dqflow .step .st { font-size: 12px; }
   .dqflow .step .mk { font-size: 10px; opacity: .8; }
   @media (max-width: 640px) { .dqflow { flex-direction: column; } .dqflow .arrow { transform: rotate(90deg); align-self: center; } .dqflow .step { min-height: 56px; } }
+  @media (max-width: 640px) {  /* requests tab only: card list instead of the table */
+    .dq-desk { display: none; } .dq-mob { display: block; }
+    .dq-filter { flex-wrap: nowrap; overflow-x: auto; } .dq-filter .btn { flex: none; min-height: 44px; }
+    .dq-card { border: 1px solid var(--line); border-radius: 12px; margin: 0 0 8px; overflow-wrap: anywhere; }
+    .dq-head { min-height: 44px; padding: 10px 12px; cursor: pointer; }
+    .dq-title { font-size: 15px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .dq-card.open .dq-title { display: block; }
+    .dq-meta { font-size: 12px; margin-top: 4px; }
+    .dq-body { padding: 0 12px 12px; font-size: 14px; line-height: 1.6; display: flex; flex-direction: column; gap: 8px; }
+    .dq-body select, .dq-body .btn, .dq-body textarea, .dq-body input:not([type=checkbox]) { min-height: 44px; max-width: 100%; box-sizing: border-box; }
+    .dq-sel { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  }
   @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
   .answerbox .row { display: flex; gap: 8px; margin: 8px 0; }
   .answerbox .row[hidden] { display: none; }
@@ -1769,21 +1783,46 @@ async function renderDevreq() {
         <div class="md" style="margin-top:4px">${x.instruction ? `<p><strong>あなたの指示:</strong> ${esc(x.instruction)}</p>` : ""}${x.pr ? `<p><strong>対応した PR:</strong> ${dqPrLinks(x.pr, r.repo)}</p>` : ""}<p><strong>変更内容:</strong> ${esc(x.change || "—")}</p><p><strong>使い方:</strong> ${esc(x.usage || "—")}</p></div></div>`).join("")}</div>`;
     return;
   }
-  const rows = r.requests.filter(x => state.showDone || (x.status !== "done" && x.status !== "dropped")).sort((a, b) => order[a.status] - order[b.status] || a.id.localeCompare(b.id));
+  const mob = MOBILE_MQ.matches;
+  const fl = state.dqFilter || (state.dqFilter = localStorage.getItem("nakama.dqfilter") || "active");
+  const isEnd = x => x.status === "done" || x.status === "dropped";
+  const inF = { active: x => !isEnd(x) || state.showDone, open: x => ["open", "consult", "ready", "hold"].includes(x.status),
+                working: x => ["working", "review", "partial"].includes(x.status), done: isEnd, all: () => true }[fl] || (x => !isEnd(x));
+  const sorted = r.requests.filter(inF).sort((a, b) => order[a.status] - order[b.status] || (isEnd(a) ? (b.updated || "").localeCompare(a.updated || "") : 0) || a.id.localeCompare(b.id));
+  const ends = sorted.filter(isEnd), lim = state.dqLimit || 20;  // finished ones: newest first, 20 at a time
+  const shown = new Set(ends.slice(0, lim));
+  const rows = sorted.filter(x => !isEnd(x) || shown.has(x));
+  const moreBtn = ends.length > lim ? `<button class="btn" id="dq-more" style="width:100%;margin-top:8px">もっと見る（残り ${ends.length - lim} 件）</button>` : "";
+  const filterBar = `<div class="dq-filter" role="group" aria-label="状態">${[["active", "未対応＋対応中"], ["open", "未対応"], ["working", "対応中"], ["done", "完了"], ["all", "すべて"]].map(([k, l]) => `<button class="btn${fl === k ? " primary" : ""}" data-dqfilter="${k}">${l}</button>`).join("")}</div>`;
   const byWho = x => userChip(person(x.by === "guest" ? "guest" : "owner", x.by_name));
+  const cards = rows.map(x => `<div class="dq-card${state.dqOpen === x.id ? " open" : ""}" style="background:${DQ_BG[x.status] || ""}">
+      <div class="dq-head" data-dqrow="${esc(x.id)}" role="button" tabindex="0"><div class="dq-title">${esc(x.text)}</div>
+        <div class="dq-meta">${pill(DQ[x.status][0], DQ[x.status][1])} <span class="muted">${esc(x.id)} ・ ${esc((x.updated || "").slice(0, 10))}</span></div></div>
+      ${mob && state.dqOpen === x.id ? `<div class="dq-body">
+        <div class="dq-sel"><select data-dq="${esc(x.id)}" ${r.guest && ["ready", "working", "review"].includes(x.status) ? "disabled" : ""}>${r.statuses.filter(s => !r.guest || !["ready", "working", "review"].includes(s) || x.status === s).map(s => `<option value="${s}" ${s === x.status ? "selected" : ""}>${DQ[s][0]}</option>`).join("")}</select>
+          ${!r.guest && x.status === "ready" && (r.implement || {}).enabled ? `<button class="btn" data-dqimpl="${esc(x.id)}">実装する</button>` : ""}
+          ${fam ? `<label><input type="checkbox" data-dqfam="${esc(x.id)}" ${x.family ? "checked" : ""}> 家族にも表示</label>` : ""}</div>
+        <div>${byWho(x)}${dqImplBadge(x, r)}${x.pr && !(x.impl || {}).url ? ` <span class="cal-legend" style="margin:0">PR ${dqPrLinks(x.pr, r.repo)}</span>` : ""}</div>
+        ${x.instruction ? `<div style="font-weight:600">${esc(x.instruction)}</div>` : ""}
+        ${x.triage ? `<div class="muted">${esc(x.triage.summary || "")}</div>` : x.note ? `<div class="muted">${esc(x.note)}</div>` : ""}
+        ${dqEditor(x, r)}</div>` : ""}</div>`).join("") || '<div class="empty">該当する要望はありません 🎉</div>';
   main.innerHTML = tiles + `<div class="card"><h2>要望・対応状況 <span class="right" style="font-weight:400;font-size:12px">${viewBtn}
       <label style="cursor:pointer;margin-left:8px"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}> 完了・取り下げも表示</label></span></h2>
       ${r.guest ? "" : dqFlow(r)}${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}
       ${r.guest ? '<div class="cal-legend" style="margin:0 0 8px">家族の要望だけが表示されます。行を押すと、メモへの返信や対応内容が見られます。やめたいときは状態を「取り下げ」に。</div>' : ""}
       <div class="row" style="margin-bottom:8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:200px"><button class="btn primary" id="dq-add">追加（オープン）</button></div>
-      <div class="tablewrap dqwrap"><table><tr><th>#</th><th>状態</th><th>だれ</th><th>要望（押すと変更内容・使い方）</th>${fam ? '<th title="チェックすると家族のログインにも表示">家族</th>' : ""}<th>${r.guest ? "指示・返信" : "あなたの指示"}</th><th>メモ（Claude）</th></tr>${rows.map(x => `<tr data-dqrow="${esc(x.id)}" style="cursor:pointer;background:${DQ_BG[x.status] || ""}">
+      ${filterBar}<div class="dq-mob">${cards}${moreBtn}</div>
+      <div class="dq-desk"><div class="tablewrap dqwrap"><table><tr><th>#</th><th>状態</th><th>だれ</th><th>要望（押すと変更内容・使い方）</th>${fam ? '<th title="チェックすると家族のログインにも表示">家族</th>' : ""}<th>${r.guest ? "指示・返信" : "あなたの指示"}</th><th>メモ（Claude）</th></tr>${rows.map(x => `<tr data-dqrow="${esc(x.id)}" style="cursor:pointer;background:${DQ_BG[x.status] || ""}">
         <td class="muted">${esc(x.id)}</td>
         <td><select data-dq="${esc(x.id)}" ${r.guest && ["ready", "working", "review"].includes(x.status) ? "disabled" : ""}>${r.statuses.filter(s => !r.guest || !["ready", "working", "review"].includes(s) || x.status === s).map(s => `<option value="${s}" ${s === x.status ? "selected" : ""}>${DQ[s][0]}</option>`).join("")}</select>
           ${!r.guest && x.status === "ready" && (r.implement || {}).enabled ? `<button class="btn" data-dqimpl="${esc(x.id)}" style="margin-top:4px;padding:2px 8px">実装する</button>` : ""}</td>
         <td>${byWho(x)}</td><td>${esc(x.text)}${dqImplBadge(x, r)}${x.pr && !(x.impl || {}).url ? ` <span class="cal-legend" style="margin:0">PR ${dqPrLinks(x.pr, r.repo)}</span>` : ""}</td>${fam ? `<td><input type="checkbox" data-dqfam="${esc(x.id)}" ${x.family ? "checked" : ""} title="家族のログインにも表示"></td>` : ""}
         <td style="font-weight:600">${esc(x.instruction || "")}</td><td class="muted">${x.triage ? `${x.triage.size ? `<b>[${esc(x.triage.size)}]</b> ` : ""}${esc(x.triage.summary)}${(x.triage.questions || []).length ? ' <span class="pill off">質問あり</span>' : ""}` : esc(x.note)}</td></tr>
-        ${state.dqOpen === x.id ? `<tr data-attach><td></td><td colspan="${fam ? 6 : 5}"><div class="card" style="margin:4px 0">
-          ${(x.impl || {}).state === "failed" && x.impl.detail ? `<div style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--bad);border-radius:10px"><div class="cal-legend" style="margin:0 0 4px;font-weight:600;color:var(--bad)">devbox の最後の指摘（${esc(x.impl.error || "")}）</div><pre style="white-space:pre-wrap;margin:0;font-size:12px">${esc(x.impl.detail)}</pre></div>` : ""}
+        ${!mob && state.dqOpen === x.id ? `<tr data-attach><td></td><td colspan="${fam ? 6 : 5}"><div class="card" style="margin:4px 0">${dqEditor(x, r)}</div></td></tr>` : ""}`).join("")
+        || `<tr><td colspan="${fam ? 7 : 6}">該当する要望はありません 🎉</td></tr>`}</table></div>${moreBtn}</div></div>`;
+}
+function dqEditor(x, r) {  // the open-row detail form (instruction / change / PR / usage / note); one is on screen at a time
+  return `${(x.impl || {}).state === "failed" && x.impl.detail ? `<div style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--bad);border-radius:10px"><div class="cal-legend" style="margin:0 0 4px;font-weight:600;color:var(--bad)">devbox の最後の指摘（${esc(x.impl.error || "")}）</div><pre style="white-space:pre-wrap;margin:0;font-size:12px">${esc(x.impl.detail)}</pre></div>` : ""}
           ${dqSpec(x)}
           <div class="cal-legend" style="margin:0 0 2px;font-weight:600">${r.guest ? "指示・メモへの返信" : "あなたの指示"}（Claude はここを最優先で読む）</div><textarea id="dq-instr" style="min-height:50px">${esc(x.instruction || "")}</textarea>
           <div class="cal-legend" style="margin:6px 0 2px">変更内容（どう修正したか）</div><textarea id="dq-change" style="min-height:70px">${esc(x.change || "")}</textarea>
@@ -1791,8 +1830,7 @@ async function renderDevreq() {
           <div class="cal-legend" style="margin:6px 0 2px">使い方</div><textarea id="dq-usage" style="min-height:50px">${esc(x.usage || "")}</textarea>
           <div class="cal-legend" style="margin:6px 0 2px">メモ</div><input id="dq-note" value="${esc(x.note || "")}" style="width:100%">
           <div style="margin-top:6px"><button class="btn primary" id="dq-save" data-id="${esc(x.id)}">保存</button>
-            <span class="cal-legend">更新 ${esc((x.updated || "").replace("T", " "))}</span></div></div></td></tr>` : ""}`).join("")
-        || `<tr><td colspan="${fam ? 7 : 6}">未対応の要望はありません 🎉</td></tr>`}</table></div></div>`;
+            <span class="cal-legend">更新 ${esc((x.updated || "").replace("T", " "))}</span></div>`;
 }
 document.addEventListener("change", async ev => {
   if (ev.target.dataset && ev.target.dataset.dqfam) {
@@ -3784,6 +3822,7 @@ async function render() {
 
 // ---------- phone UI (width <= 640px only; tablets and PCs keep the normal layout) ----------
 const MOBILE_MQ = window.matchMedia("(max-width: 640px)");
+MOBILE_MQ.addEventListener("change", () => { if (state.tab === "devreq") renderDevreq(); });
 const isMobile = () => MOBILE_MQ.matches && !GUEST_TABS.length;
 const BOTTOM_GROUPS = ["g-home", "g-work", "g-inbox", "g-team"];  // the rest live under 「その他」
 function syncMobileClass() { document.body.classList.toggle("mob", isMobile()); }
@@ -4115,7 +4154,7 @@ function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-answer],[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save");
+  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -4361,6 +4400,8 @@ document.addEventListener("click", async ev => {
     return;
   }
   if (t.dataset.dqrow && !ev.target.closest("select,input,a")) { state.dqOpen = state.dqOpen === t.dataset.dqrow ? "" : t.dataset.dqrow; renderDevreq(); return; }
+  if (t.dataset.dqfilter) { state.dqFilter = t.dataset.dqfilter; state.dqLimit = 20; localStorage.setItem("nakama.dqfilter", state.dqFilter); renderDevreq(); return; }
+  if (t.id === "dq-more") { state.dqLimit = (state.dqLimit || 20) + 20; renderDevreq(); return; }
   if (t.id === "dq-add") {
     try { await api("/api/devreq/add", { text: document.getElementById("dq-text").value }); toast("追加しました"); renderDevreq(); }
     catch (e) { toast(e.message); }
