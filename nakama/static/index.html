@@ -563,12 +563,17 @@ __NAKAMA_ICON_HEAD__
   #qbar .qrow button:hover { background: var(--code); }
   #qbar .qrow button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
   #qbar .qrow button:disabled { opacity: .4; cursor: default; }
-  #qbar .qstats { display: flex; gap: 6px; flex-wrap: wrap; order: 2; }
-  .qstat { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 700; cursor: pointer;
-    border: 1px solid rgba(0,0,0,.35); box-shadow: 0 2px 0 rgba(0,0,0,.28), 0 4px 10px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.35); }
+  /* status strip: what is running now, one thin line pinned to the very top (PC and phone); hidden when nothing runs */
+  #sbar { display: none; }
+  #sbar.show { display: flex; gap: 6px; align-items: center; position: sticky; top: 0; z-index: 11; background: var(--panel); border-bottom: 1px solid var(--line);
+    padding: 3px var(--qbar-pr, 250px) 3px 12px; overflow-x: auto; flex-wrap: nowrap; white-space: nowrap; -webkit-overflow-scrolling: touch; }
+  body.hasq:not(.mob) #qbar { top: var(--sbar-h, 0px); }
+  body.hasq:not(.mob) #nav { top: calc(var(--qbar-h, 46px) + var(--sbar-h, 0px)); }
+  .qstat { display: inline-flex; flex: none; align-items: center; gap: 5px; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 700; cursor: pointer;
+    border: 1px solid rgba(0,0,0,.35); box-shadow: 0 1px 0 rgba(0,0,0,.2); }
   .qstat.run { background: linear-gradient(#3f86ff, #1b4fc4); color: #fff; }
   .qstat.wait { background: linear-gradient(#ffd166, #e09a00); color: #3a2500; border-style: dashed; }
-  .qstat .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(255,255,255,.45); border-top-color: #fff; animation: qspin .8s linear infinite; }
+  .qstat .spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid rgba(255,255,255,.45); border-top-color: #fff; animation: qspin .8s linear infinite; }
   .qstat .hg { display: inline-block; animation: qflip 1.6s ease-in-out infinite; }
   @keyframes qspin { to { transform: rotate(360deg); } }
   @keyframes qflip { 0%, 40% { transform: rotate(0); } 60%, 100% { transform: rotate(180deg); } }
@@ -600,7 +605,8 @@ __NAKAMA_ICON_HEAD__
   @media (max-width: 640px) {
     body.hasq.mob #qbar { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 60; flex-direction: column; align-items: stretch; gap: 4px;
       padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); border-bottom: 0; box-shadow: 0 -2px 8px rgba(0,0,0,.12); }
-    body.hasq.mob #qbar .qstats { order: 0; justify-content: center; }
+    #sbar.show { padding: 3px 12px; }
+    body.mob #nav { top: var(--sbar-h, 0px); }
     body.hasq.mob #qbar .qrow { gap: 2px; }
     body.hasq.mob #qbar .qrow button { flex: 1; min-width: 44px; min-height: 48px; padding: 0 2px; font-size: 12px; border-radius: 10px; overflow: hidden; text-overflow: ellipsis; }
     body.hasq.mob #bnav, body.hasq.mob #moresheet { display: none !important; }
@@ -612,6 +618,7 @@ __NAKAMA_ICON_HEAD__
 </style>
 </head>
 <body>
+<div id="sbar" role="status" aria-live="polite"></div>
 <header>
   <span id="me-badge"></span>
   <button class="btn" id="reload-btn" title="最新の状態に読み込み直す">🔄</button>
@@ -931,6 +938,7 @@ function renderHeader() {
     return `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}">${t.label}${n ? `<span class="badge" data-badge="${t.id}">${n}</span>` : ""}</button>`;
   }).join("") : "") + "</nav>");
   renderBottomNav(byId, badge, active);
+  if (!ONLY) renderStatusBar();
   if (!ONLY) renderQuickBar(byId, badge);  // owner only: guests / ?only= never get the bar
 }
 
@@ -4020,9 +4028,9 @@ function loadPins() {
 function savePins(p) { try { localStorage.setItem(PIN_KEY, JSON.stringify(p)); } catch { /* storage unavailable */ } }
 function runningItems(o) {
   const out = [];
-  (o.agents || []).filter(a => a.running).forEach(a => out.push({ kind: "run", text: "AI が対応中", name: a.name, tab: "home" }));
-  (o.jobs || []).filter(j => j.running).forEach(j => out.push({ kind: "run", text: "AI が対応中", name: j.label, tab: j.tab || "home" }));
-  if ((o.deploy || {}).deploying) out.push({ kind: "wait", text: "デプロイ待ち", name: "", tab: "devreq" });
+  (o.agents || []).filter(a => a.running).forEach(a => out.push({ kind: "run", text: "実行中", name: a.name, tab: "home" }));
+  (o.jobs || []).filter(j => j.running).forEach(j => out.push({ kind: "run", text: "実行中", name: j.label, tab: j.tab || "home" }));
+  if ((o.deploy || {}).deploying) out.push({ kind: "wait", text: "デプロイ中", name: "", tab: "devreq" });
   return out;
 }
 function renderQuickBar(byId, badge) {
@@ -4030,13 +4038,19 @@ function renderQuickBar(byId, badge) {
   document.body.classList.add("hasq");
   const pins = loadPins().filter(id => byId[id]);
   const items = runningItems(state.overview || {});
-  const stats = items.slice(0, 2).map(x => `<button class="qstat ${x.kind}" data-tab="${esc(x.tab)}" title="押すと詳細へ（処理は止まりません）">${
-    x.kind === "run" ? '<span class="spin"></span>' : '<span class="hg">⏳</span>'}${esc(x.text)}${x.name ? "：" + esc(x.name) : ""}</button>`)
-    .join("") + (items.length > 2 ? `<span class="qstat run">＋${items.length - 2}</span>` : "");
   setHTMLCached("qbar", `<div class="qrow"><button data-qback="1" ${(state.navStack || []).length > 1 ? "" : "disabled"} title="前の画面に戻る" aria-label="戻る">← 戻る</button>`
     + pins.map(id => { const n = badge(byId[id]); return `<button data-tab="${id}" class="${state.tab === id ? "active" : ""}">${esc(byId[id].label)}${n ? `<span class="badge">${n}</span>` : ""}</button>`; }).join("")
-    + `<button data-qmore="1" class="${state.qOpen ? "active" : ""}">☰ その他</button></div>` + (stats ? `<div class="qstats" role="status">${stats}</div>` : ""));
+    + `<button data-qmore="1" class="${state.qOpen ? "active" : ""}">☰ その他</button></div>`);
   fitQuickBar();
+}
+// status strip: one chip per thing running now ("name + ○○中"), one line, scrolls sideways; hidden when idle.
+function renderStatusBar() {
+  const el = document.getElementById("sbar"); if (!el) return;
+  const items = state.overview && !state.overview.guest ? runningItems(state.overview) : [];
+  el.classList.toggle("show", items.length > 0);
+  el.innerHTML = items.map(x => `<button class="qstat ${x.kind}" data-tab="${esc(x.tab)}" title="押すと詳細へ（処理は止まりません）">${
+    x.kind === "run" ? '<span class="spin"></span>' : '<span class="hg">⏳</span>'}${x.name ? esc(x.name) + " " : ""}${esc(x.text)}</button>`).join("");
+  document.documentElement.style.setProperty("--sbar-h", items.length ? Math.ceil(el.getBoundingClientRect().height) + "px" : "0px");
 }
 // the bar sits left of the floating header and above the nav: measure instead of fixed numbers
 function fitQuickBar() {
