@@ -486,6 +486,11 @@ __NAKAMA_ICON_HEAD__
                                  box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 6px 20px rgba(0, 0, 0, .04); }
   .card { padding: 18px 20px; } .card h2 { font-size: 15px; font-weight: 600; letter-spacing: -.005em; margin-bottom: 12px; }
   .tile { padding: 14px 16px; } .tile .value { font-weight: 600; letter-spacing: -.02em; }
+  /* home status tiles: square, 3 columns, capped width (PC + phone). Scoped to .home-tiles so other tabs keep their tiles. */
+  .tiles.home-tiles { grid-template-columns: repeat(3, minmax(0, 150px)); justify-content: start; gap: 10px; }
+  .tiles.home-tiles .tile { aspect-ratio: 1 / 1; min-width: 0; overflow: hidden; padding: 8px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+  .tiles.home-tiles .tile .label { font-size: 12px; line-height: 1.25; max-width: 100%; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .tiles.home-tiles .tile .value { font-size: 26px; line-height: 1.2; max-width: 100%; overflow: hidden; }
   main { padding: 16px 24px 48px; } .dash { gap: 20px; }
   nav button { border-radius: 999px; padding: 6px 14px; } nav button.active { background: var(--accent-soft); }
   nav.sub button { border-radius: 999px; }
@@ -585,6 +590,12 @@ __NAKAMA_ICON_HEAD__
     body.mob .mt-body .tiles { grid-template-columns: 1fr; gap: 6px; margin: 0; }
     body.mob .mt-body .tile { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; }
     body.mob .mt-body .tile .value { font-size: 18px; }
+    body.mob .mt-body .tiles.home-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
+    body.mob .mt-body .tiles.home-tiles .tile { aspect-ratio: 1 / 1; min-height: 0; flex-direction: column; justify-content: center; padding: 4px; }
+    body.mob .mt-body .tiles.home-tiles .tile .label { font-size: 11px; }
+    body.mob .mt-body .tiles.home-tiles .tile .value { font-size: 20px; }
+    body.mob .mt-body { padding: 0 8px 6px; }
+    body.mob #mhome { gap: 6px; }
     body.mob .mt-credit { display: flex; align-items: center; gap: 8px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); padding: 6px 8px 6px 4px; }
     body.mob .mt-credit-go { flex: 1; display: flex; gap: 8px; align-items: center; min-height: 44px; border: 0; background: none; color: var(--text); font-weight: 600; font-size: 16px; text-align: left; }
   }
@@ -1304,7 +1315,7 @@ function renderHome() {
       <td><button class="btn" data-run="${esc(a.name)}" ${a.running ? "disabled" : ""}>今すぐ実行</button></td>
     </tr>`).join("");
   document.getElementById("main").innerHTML = `
-    <div class="tiles">
+    <div class="tiles home-tiles">
       ${tile("レビュー待ちの下書き", o.counts.drafts, "drafts")}
       ${tile("要対応（open）", o.counts.action_items_open, "action_items")}
       ${tile("新着メール", o.counts.inbox_new, "inbox")}
