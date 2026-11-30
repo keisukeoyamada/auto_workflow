@@ -1739,6 +1739,34 @@ function dqFlow(r) {
     ${step("dq-flow-deploy", "④ デプロイ", "自動で反映", "自動・押すと説明", "マージ後の反映について", "")}
   </div>`;
 }
+// Screenshots (owner only): thumbnails are fetched with the token and shown through blob URLs; click = full size.
+const DQ_IMG_MAX = 5, DQ_IMG_BYTES = 5 * 1024 * 1024;
+function dqThumbs(x) {
+  const a = x.attachments || [];
+  return a.length ? `<div class="row" style="margin-top:4px">${a.map(n => `<img data-dqimg="${esc(n)}" alt="スクリーンショット" style="height:56px;max-width:120px;object-fit:cover;border:1px solid var(--line);border-radius:6px;cursor:zoom-in">`).join("")}</div>` : "";
+}
+async function dqImgUrl(name) {
+  const res = await fetch("/api/devreq/image?name=" + encodeURIComponent(name), { headers: { "X-Nakama-Token": TOKEN } });
+  if (!res.ok) throw new Error("画像を読み込めませんでした");
+  return URL.createObjectURL(await res.blob());
+}
+function dqHydrateImages() {
+  document.querySelectorAll("img[data-dqimg]:not([src])").forEach(async im => {
+    try { im.src = await dqImgUrl(im.dataset.dqimg); } catch (e) { im.alt = "読み込めません"; }
+  });
+}
+function dqShowPreviews() {
+  const box = document.getElementById("dq-previews");
+  if (!box) return;
+  box.innerHTML = (state.dqFiles || []).map((f, i) => `<span style="position:relative"><img src="${f.data}" alt="" style="height:56px;border:1px solid var(--line);border-radius:6px"><button class="btn" data-dqdel="${i}" title="外す" style="position:absolute;top:-6px;right:-6px;padding:0 6px">×</button></span>`).join("");
+}
+function dqOpenImage(src) {
+  const o = document.createElement("div");
+  o.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.8);display:flex;align-items:center;justify-content:center;z-index:9999;cursor:zoom-out";
+  o.innerHTML = `<img src="${src}" alt="" style="max-width:95vw;max-height:95vh">`;
+  o.onclick = () => o.remove();
+  document.body.appendChild(o);
+}
 async function renderDevreq() {
   const main = document.getElementById("main");
   let r;
@@ -1766,11 +1794,12 @@ async function renderDevreq() {
       ${r.guest ? "" : dqFlow(r)}${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}
       ${r.guest ? '<div class="cal-legend" style="margin:0 0 8px">家族の要望だけが表示されます。行を押すと、メモへの返信や対応内容が見られます。やめたいときは状態を「取り下げ」に。</div>' : ""}
       <div class="row" style="margin-bottom:8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:200px"><button class="btn primary" id="dq-add">追加（オープン）</button></div>
+      ${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><input type="file" id="dq-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple><span id="dq-previews" class="row"></span></div>'}
       <div class="tablewrap dqwrap"><table><tr><th>#</th><th>状態</th><th>だれ</th><th>要望（押すと変更内容・使い方）</th>${fam ? '<th title="チェックすると家族のログインにも表示">家族</th>' : ""}<th>${r.guest ? "指示・返信" : "あなたの指示"}</th><th>メモ（Claude）</th></tr>${rows.map(x => `<tr data-dqrow="${esc(x.id)}" style="cursor:pointer;background:${DQ_BG[x.status] || ""}">
         <td class="muted">${esc(x.id)}</td>
         <td><select data-dq="${esc(x.id)}" ${r.guest && ["ready", "working", "review"].includes(x.status) ? "disabled" : ""}>${r.statuses.filter(s => !r.guest || !["ready", "working", "review"].includes(s) || x.status === s).map(s => `<option value="${s}" ${s === x.status ? "selected" : ""}>${DQ[s][0]}</option>`).join("")}</select>
           ${!r.guest && x.status === "ready" && (r.implement || {}).enabled ? `<button class="btn" data-dqimpl="${esc(x.id)}" style="margin-top:4px;padding:2px 8px">実装する</button>` : ""}</td>
-        <td>${byWho(x)}</td><td>${esc(x.text)}${dqImplBadge(x, r)}${x.pr && !(x.impl || {}).url ? ` <span class="cal-legend" style="margin:0">PR ${dqPrLinks(x.pr, r.repo)}</span>` : ""}</td>${fam ? `<td><input type="checkbox" data-dqfam="${esc(x.id)}" ${x.family ? "checked" : ""} title="家族のログインにも表示"></td>` : ""}
+        <td>${byWho(x)}</td><td>${esc(x.text)}${dqThumbs(x)}${dqImplBadge(x, r)}${x.pr && !(x.impl || {}).url ? ` <span class="cal-legend" style="margin:0">PR ${dqPrLinks(x.pr, r.repo)}</span>` : ""}</td>${fam ? `<td><input type="checkbox" data-dqfam="${esc(x.id)}" ${x.family ? "checked" : ""} title="家族のログインにも表示"></td>` : ""}
         <td style="font-weight:600">${esc(x.instruction || "")}</td><td class="muted">${x.triage ? `${x.triage.size ? `<b>[${esc(x.triage.size)}]</b> ` : ""}${esc(x.triage.summary)}${(x.triage.questions || []).length ? ' <span class="pill off">質問あり</span>' : ""}` : esc(x.note)}</td></tr>
         ${state.dqOpen === x.id ? `<tr data-attach><td></td><td colspan="${fam ? 6 : 5}"><div class="card" style="margin:4px 0">
           ${(x.impl || {}).state === "failed" && x.impl.detail ? `<div style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--bad);border-radius:10px"><div class="cal-legend" style="margin:0 0 4px;font-weight:600;color:var(--bad)">devbox の最後の指摘（${esc(x.impl.error || "")}）</div><pre style="white-space:pre-wrap;margin:0;font-size:12px">${esc(x.impl.detail)}</pre></div>` : ""}
@@ -1783,8 +1812,20 @@ async function renderDevreq() {
           <div style="margin-top:6px"><button class="btn primary" id="dq-save" data-id="${esc(x.id)}">保存</button>
             <span class="cal-legend">更新 ${esc((x.updated || "").replace("T", " "))}</span></div></div></td></tr>` : ""}`).join("")
         || `<tr><td colspan="${fam ? 7 : 6}">未対応の要望はありません 🎉</td></tr>`}</table></div></div>`;
+  dqShowPreviews(); dqHydrateImages();
 }
 document.addEventListener("change", async ev => {
+  if (ev.target.id === "dq-file") {
+    state.dqFiles = state.dqFiles || [];
+    for (const f of ev.target.files) {
+      if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast("画像は PNG / JPEG / WebP / GIF だけです"); continue; }
+      if (f.size > DQ_IMG_BYTES) { toast("画像が大きすぎます（1 枚 5 MB まで）"); continue; }
+      if (state.dqFiles.length >= DQ_IMG_MAX) { toast(`画像は ${DQ_IMG_MAX} 枚までです`); break; }
+      state.dqFiles.push({ data: await new Promise(ok => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.readAsDataURL(f); }) });
+    }
+    ev.target.value = ""; dqShowPreviews();
+    return;
+  }
   if (ev.target.dataset && ev.target.dataset.dqfam) {
     try { await api("/api/devreq/update", { id: ev.target.dataset.dqfam, family: ev.target.checked });
           toast(ev.target.checked ? "家族にも表示します" : "家族には表示しません"); renderDevreq(); }
@@ -4099,7 +4140,7 @@ function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-answer],[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save");
+  const t = ev.target.closest("[data-answer],[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,[data-dqdel],[data-dqimg],#dq-view,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -4345,8 +4386,18 @@ document.addEventListener("click", async ev => {
     return;
   }
   if (t.dataset.dqrow && !ev.target.closest("select,input,a")) { state.dqOpen = state.dqOpen === t.dataset.dqrow ? "" : t.dataset.dqrow; renderDevreq(); return; }
+  if (t.dataset.dqdel !== undefined) { state.dqFiles.splice(Number(t.dataset.dqdel), 1); dqShowPreviews(); return; }
+  if (t.dataset.dqimg && t.src) {
+    try { dqOpenImage(await dqImgUrl(t.dataset.dqimg)); } catch (e) { toast(e.message); }
+    return;
+  }
   if (t.id === "dq-add") {
-    try { await api("/api/devreq/add", { text: document.getElementById("dq-text").value }); toast("追加しました"); renderDevreq(); }
+    try {
+      const names = [];
+      for (const f of state.dqFiles || []) names.push((await api("/api/devreq/attach", { data: f.data })).name);
+      await api("/api/devreq/add", { text: document.getElementById("dq-text").value, attachments: names });
+      state.dqFiles = []; toast("追加しました"); renderDevreq();
+    }
     catch (e) { toast(e.message); }
     return;
   }

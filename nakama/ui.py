@@ -2494,6 +2494,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _guest_allowed(self, path: str) -> bool:
         if path == "/api/overview":
             return True
+        if path in ("/api/devreq/attach", "/api/devreq/image"):
+            return False  # screenshots are the owner's only
         return any(path.startswith(prefix) for t in self.guest_tabs for prefix in GUEST_TAB_APIS.get(t, ()))
 
     def _guard(self, api: bool, path: str = "") -> bool:
@@ -2693,6 +2695,14 @@ class _Handler(BaseHTTPRequestHandler):
                                     | {"schedule_ja": cronja.describe(devimpl.schedule())},
                                     "statuses": devreq.STATUSES, "guest": guest, "repo": build_info()["repo"],
                                     "triage": devtriage.state() | {"schedule_ja": cronja.describe(devtriage.schedule())}})
+        elif url.path == "/api/devreq/image":  # owner only (_guard); fetched with the token, shown via a blob URL
+            from . import devreq
+            try:
+                path = devreq.attachment_path(q.get("name", ""))
+            except FileNotFoundError:
+                self._send(404, {"error": "not found"})
+                return
+            self._send(200, path.read_bytes(), devreq.ATTACH_MIME[path.suffix[1:]])
         elif url.path == "/api/cron/help":
             self._dispatch(lambda: {"help": cronja.HELP})
         elif url.path == "/api/overtime":
@@ -2806,7 +2816,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._guard(api=True, path=url.path):
             return
         # a chore-board photo (already shrunk by the browser) is the one larger upload; base64 adds a third
-        body = self._json_body(12 * 1024 * 1024 if url.path == "/api/kaji/photo" else 1024 * 1024)
+        body = self._json_body(12 * 1024 * 1024 if url.path in ("/api/kaji/photo", "/api/devreq/attach") else 1024 * 1024)
         if url.path == "/api/run":
             self._dispatch(lambda: {"message": start_run(str(body.get("agent", "")))})
         elif url.path == "/api/request":
@@ -2844,8 +2854,13 @@ class _Handler(BaseHTTPRequestHandler):
             from . import devreq
             me = self._me()
             guest = me["role"] == "guest"
+            files = [] if guest or not isinstance(body.get("attachments"), list) else body["attachments"]
             self._dispatch(lambda: devreq.add(str(body.get("text", "")), note="" if guest else str(body.get("note", "")),
-                                              by=me["role"], by_name=me["name"], family=bool(body.get("family"))))
+                                              by=me["role"], by_name=me["name"], family=bool(body.get("family")),
+                                              attachments=files))
+        elif url.path == "/api/devreq/attach":  # owner only (_guard): one base64 image -> its stored name
+            from . import devreq
+            self._dispatch(lambda: {"name": devreq.save_attachment(str(body.get("data", "")))})
         elif url.path == "/api/devreq/implement":
             from . import devimpl
             if self._role() == "guest":
