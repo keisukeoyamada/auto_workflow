@@ -677,6 +677,15 @@ __NAKAMA_ICON_HEAD__
     body.hasq.mob #toast, body.hasq.mob #qmemo-btn { bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
     body.hasq.mob #qmemo { bottom: calc(170px + env(safe-area-inset-bottom, 0px)); }
   }
+  /* 共通ヒント: data-tip="説明" を付けた要素にホバー / タップ / フォーカスで浮かぶ補足カード */
+  [data-tip] { cursor: help; }
+  .tipi { display: inline-block; min-width: 18px; text-align: center; color: var(--muted); font-size: 13px; border-radius: 50%; }
+  .tipi:hover, .tipi:focus-visible { color: var(--text, inherit); outline: 1px solid var(--muted); }
+  #tip { position: fixed; z-index: 10000; max-width: min(320px, calc(100vw - 16px)); padding: 8px 10px; border-radius: 8px;
+    background: #222; color: #fff; font-size: 12px; line-height: 1.5; box-shadow: 0 4px 14px rgba(0,0,0,.25); pointer-events: none;
+    opacity: 0; transform: translateY(4px); transition: opacity .15s ease, transform .15s ease; white-space: pre-wrap; visibility: hidden; }
+  #tip.on { opacity: 1; transform: none; visibility: visible; }
+  @media (prefers-reduced-motion: reduce) { #tip { transition: none; transform: none; } }
 </style>
 </head>
 <body>
@@ -695,6 +704,7 @@ __NAKAMA_ICON_HEAD__
 <main id="main"></main>
 <footer id="sysinfo"></footer>
 <div id="toast"></div>
+<div id="tip" role="tooltip"></div>
 <div id="moresheet"></div>
 <div id="bnav"></div>
 <div id="restarting"><div><b>🔄 新しい版に入れ替え中です</b><br>数十秒で戻ります。戻ったら自動で読み直します。<br><span class="cal-legend" id="restarting-n"></span></div></div>
@@ -721,6 +731,47 @@ __NAKAMA_ICON_HEAD__
 const TOKEN = "__NAKAMA_TOKEN__";
 // Guest login (NAKAMA_UI_GUEST_PASSWORD): the server fills in the tabs this login may use and refuses every other API.
 const GUEST_TABS = "__NAKAMA_GUEST_TABS__".split(",").filter(t => t && !t.startsWith("__"));
+// 共通ヒント部品: data-tip を持つ要素にホバー(PC)・タップ(タッチ)・フォーカスで説明を表示。同時に 1 つだけ。
+const tipi = text => `<span class="tipi" tabindex="0" role="img" aria-label="説明" data-tip="${String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}">ⓘ</span>`;
+(function () {
+  let cur = null;
+  const box = () => document.getElementById("tip");
+  const hide = () => {
+    const b = box(); if (b) b.classList.remove("on");
+    if (cur) cur.removeAttribute("aria-describedby");
+    cur = null;
+  };
+  const show = el => {
+    const b = box(), text = el.getAttribute("data-tip");
+    if (!b || !text) return;
+    if (cur && cur !== el) cur.removeAttribute("aria-describedby");
+    cur = el; b.textContent = text; el.setAttribute("aria-describedby", "tip");
+    const r = el.getBoundingClientRect(), w = b.offsetWidth, h = b.offsetHeight, m = 8;
+    let top = r.bottom + 6;
+    if (top + h > innerHeight - m) top = Math.max(m, r.top - h - 6);   // 下に入らなければ上へ反転
+    let left = Math.min(Math.max(m, r.left + r.width / 2 - w / 2), innerWidth - w - m);   // 左右の端で補正
+    b.style.top = top + "px"; b.style.left = Math.max(m, left) + "px";
+    b.classList.add("on");
+  };
+  const touch = () => matchMedia("(hover: none)").matches;
+  const find = e => e.target.closest ? e.target.closest("[data-tip]") : null;
+  document.addEventListener("mouseover", e => { if (touch()) return; const el = find(e); if (el) show(el); });
+  document.addEventListener("mouseout", e => { if (touch()) return; const el = find(e); if (el && !el.contains(e.relatedTarget)) hide(); });
+  // キーボード(:focus-visible)のときだけ。タップの focus で出すと直後の click の toggle で閉じてしまう
+  document.addEventListener("focusin", e => {
+    const el = find(e); let kb = false;
+    try { kb = !!el && el.matches(":focus-visible"); } catch (_) { /* old browser */ }
+    if (kb) show(el);
+  });
+  document.addEventListener("focusout", e => { if (find(e)) hide(); });
+  document.addEventListener("click", e => {
+    const el = find(e);
+    if (touch() && el) { cur === el ? hide() : show(el); } else if (!el) hide();
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") hide(); });
+  addEventListener("scroll", hide, true);
+  addEventListener("resize", hide);
+})();
 const ONLY_PARAM = new URLSearchParams(location.search).get("only") || "";  // q125: ?only=wbs shows that tab alone (for sharing)
 const ONLY = GUEST_TABS.length ? (GUEST_TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : GUEST_TABS[0]) : ONLY_PARAM;
 if (GUEST_TABS.length) { document.documentElement.classList.add("guest"); addEventListener("DOMContentLoaded", () => document.body.classList.add("guest")); }
@@ -772,6 +823,15 @@ const TABS = [
   { id: "log", label: "ログ", desc: "常駐プロセスのログ（原因調査用）。" },
   { id: "guide", label: "使い方", desc: "使い方と、データの保存先・送り先の説明。" },
 ];
+// 見出し下の短いラベル(short)とヒント文(tip)。tip を持たないタブは desc がヒントになる。
+// short を持たないタブ（使い方・家族も使う家事/論語/クレジット精算・概要）は従来どおり desc を常時表示する。
+const TAB_SHORT = { home: "状態をひと目で", tasks: "自分のタスク", drafts: "返信の下書き", action_items: "判断待ちの案件", reports: "作業報告",
+  inbox: "返信案つきの受信", leads: "見込み客", opportunities: "商談の記録", assignments: "毎朝の割り当て", requests: "指示の変更依頼",
+  attendance: "不在と勤怠", knowledge: "ルール・文体", devreq: "改善要望", decks: "定例資料", prompts: "議事メモ用", agenda: "持ち越し課題",
+  completed: "完了済み", wbs: "WBS の進捗", vault: "Vault 閲覧", note: "手書き ToDo", overtime: "残業の記録", routine: "定常作業",
+  memos: "走り書き", kihyo: "議事メモ→起票", costs: "利用量と月額", settings: "設定の編集", log: "ログ" };
+const TAB_TIP = { note: "手書き ToDo ノート。Tab で入れ子、Ctrl+S で保存。" };
+TABS.forEach(t => { if (TAB_SHORT[t.id] && !t.feature) { t.short = TAB_SHORT[t.id]; t.tip = TAB_TIP[t.id] || t.desc; } });
 const store = {  // per-browser UI preferences; storage may be unavailable (private mode etc.)
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
@@ -1423,7 +1483,7 @@ function renderHome() {
           <span class="cal-legend" style="margin:0" title="${esc(MEMO_LEGEND_TITLE)}">${MEMO_LEGEND}</span></div>
         <div class="memo-list" id="memo-list">${state.cache.memos || ""}</div></div>
       </div>
-      <div class="card" style="grid-area:cal"><h2>今後 2 週間の不在 <button class="btn right" data-tab="attendance">勤怠タブで詳しく</button></h2>
+      <div class="card" style="grid-area:cal"><h2>2 週間の不在 ${tipi("今後 2 週間の不在。詳しくは勤怠タブへ")} <button class="btn right" data-tab="attendance">詳しく</button></h2>
         <div id="calstrip">${state.cache.calstrip || '<div class="empty">読み込み中…</div>'}</div></div>
       <div class="card small" style="grid-area:sched"><h2>今日のスケジュール <a href="#settings" data-tab="settings" class="cal-legend" style="font-weight:400">cron の読み方</a></h2><div id="sched">${state.cache.sched || '<div class="empty">読み込み中…</div>'}</div></div>
       <div class="card" style="grid-area:recent"><h2>最新レポート</h2><div id="recent" class="md">${state.cache.recent || '<div class="empty">読み込み中…</div>'}</div></div>
@@ -1486,10 +1546,10 @@ async function renderKind(tab) {
     ${isRequests ? `<div class="card"><h2>Coordinator に変更を依頼</h2>
       <textarea id="reqtext" placeholder="例: Henji: 英語メールの結びは Thanks, にして"></textarea>
       <div style="margin-top:8px"><button class="btn primary" id="reqsend">依頼する</button>
-      <span style="color:var(--muted);font-size:12px;margin-left:8px">次回の Coordinator 実行（最大15分後）で反映されます</span></div></div>` : ""}
-    ${tab.id === "attendance" ? `<div class="card"><h2>不在カレンダー（記録のある過去すべて〜 2 か月先・横スクロール）
-        <a class="btn right" href="?only=attendance#attendance" target="_blank" rel="noopener" title="チーム表示用: 不在カレンダーだけを別タブで開く（入力欄なし）">↗ カレンダーだけ別タブで開く</a></h2><div id="calgrid"><div class="empty">読み込み中…</div></div></div>
-      <div class="card"><h2>自分の予定を追加（mine.md がマスター）</h2>
+      ${tipi("次回の Coordinator 実行（最大15分後）で反映されます")}</div></div>` : ""}
+    ${tab.id === "attendance" ? `<div class="card"><h2>不在カレンダー ${tipi("記録のある過去すべて〜 2 か月先。横にスクロールできます")}
+        <a class="btn right" href="?only=attendance#attendance" target="_blank" rel="noopener" title="不在カレンダーだけを開く（入力欄なし）">↗ 別タブで開く</a></h2><div id="calgrid"><div class="empty">読み込み中…</div></div></div>
+      <div class="card"><h2>予定を追加 ${tipi("自分の予定を追加します（mine.md がマスター）")}</h2>
       <div class="row">
         <input type="date" id="att-date">
         <select id="att-kind"><option>有休</option><option>午前休</option><option>午後休</option>
@@ -1502,7 +1562,7 @@ async function renderKind(tab) {
         <div class="row" style="margin-top:8px">
           <select id="att-source"><option value="teams">Teams スレッド</option><option value="loop">Loop の表</option></select>
           <button class="btn primary" id="att-paste">保存</button>
-          <span style="color:var(--muted);font-size:12px">保存すると次の Kintai 実行（最大1時間後）でチェック。急ぐならダッシュボードの「今すぐ実行」</span></div></div>` : ""}
+          ${tipi("保存すると次の Kintai 実行（最大1時間後）でチェック。急ぐならダッシュボードの「今すぐ実行」")}</div></div>` : ""}
     <div class="split"><div class="list" id="list"><div class="empty">読み込み中…</div></div>
     <div class="viewer" id="viewer"><div class="empty">左の一覧から選んでください</div></div></div>`;
   if (tab.id === "attendance") fillCalendar("calgrid", calendarGrid, "?past=all&ahead=61");
@@ -4232,7 +4292,8 @@ async function render() {
   const tab = TABS.find(t => t.id === state.tab) || TABS[0];
   state.tab = tab.id;
   navRecord();  // for the 戻る button
-  document.getElementById("desc").textContent = tab.desc || "";
+  // short があるタブだけ短いラベル＋ⓘ。家族も使う feature 系・概要・使い方・ゲスト画面は従来どおり常時表示
+  document.getElementById("desc").innerHTML = tab.short && !GUEST_TABS.length ? `${esc(tab.short)} ${tipi(tab.tip)}` : esc(tab.desc || "");
   renderHeader();
   if (tab.id === "home") renderHome();
   else if (tab.id === "log") renderLog();
