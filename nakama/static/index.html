@@ -311,6 +311,13 @@ __NAKAMA_ICON_HEAD__
   .kj-donecols > div { display: flex; flex-direction: column; align-items: center; }
   .kj-donesum { font: 600 11px system-ui, sans-serif; text-align: center; margin-top: 4px; }
   .kj-mag.plan { touch-action: none; cursor: grab; width: 30px; height: 30px; font-size: 12px; }
+  /* phone: touch on a magnet scrolls the board; a long press (see kjDragStart) is what picks the magnet up.
+     Must stay after the base .kj-mag.plan / .kj-board / .kj-task rules so it wins. */
+  @media (max-width: 640px) {
+    .kj-mag.plan { touch-action: pan-x pan-y; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+    .kj-board { border-width: 4px; overscroll-behavior-x: contain; }
+    .kj-board .kj-task { min-width: 84px; }
+  }
   .kj-mag.plan.carried { outline: 2px dashed rgba(0,0,0,.35); outline-offset: 1px; }  /* left over from last week */
   .kj-mag.ghost { position: fixed; z-index: 1000; pointer-events: none; transform: translate(-50%, -50%) scale(1.25); opacity: .9; }
   .kj-board .drop { background: rgba(47,111,222,.16) !important; }
@@ -2550,8 +2557,12 @@ function kjPaint() {
       <textarea id="kj-notes" style="min-height:60px;width:100%">${esc(d.notes || "")}</textarea></div></div>`;
   const photo = `<div class="card kj-photo"><h2>写真</h2><div id="kj-photo">${d.photo ? '<div class="empty">読み込み中…</div>'
     : '<div class="empty" style="text-align:left">この週の写真はありません（任意）。実物のボードを撮ったときは「📷 写真」から。</div>'}</div></div>`;
+  const oldBoard = document.querySelector("#kj .kj-board"), sx = oldBoard ? oldBoard.scrollLeft : 0, sy = window.scrollY;
   document.getElementById("main").innerHTML = `<div id="kj">${head}<div class="kj-top"><div>${board}</div><div>${photo}${kjHistory(d)}</div></div>${kjStats(d)}${kjDialog(d)}</div>`;
   if (k.photos[k.week]) document.getElementById("kj-photo").innerHTML = `<img src="${k.photos[k.week]}" alt="ボードの写真" data-kjzoom="1">`;
+  const nb = document.querySelector("#kj .kj-board");  // a repaint must not throw the scroll position back
+  if (nb && sx) nb.scrollLeft = sx;
+  if (oldBoard && Math.abs(window.scrollY - sy) > 1) window.scrollTo(0, sy);
   kjBind();
 }
 
@@ -2776,11 +2787,18 @@ function kjClick(ev) {
 function kjDragStart(ev) {
   const el = ev.target.closest("[data-kjplan]");
   if (!el || ev.button > 0) return;
-  ev.preventDefault();
+  const touch = ev.pointerType === "touch";  // touch: a long press picks the magnet up; moving first means scrolling
+  if (!touch) ev.preventDefault();
   const k = state.kj, i = +el.dataset.kjplan, x0 = ev.clientX, y0 = ev.clientY;
-  let ghost = null, over = null;
+  let ghost = null, over = null, armed = !touch, timer = 0;
+  const hold = e => { if (armed && e.cancelable) e.preventDefault(); };  // no page scroll while dragging
+  if (touch) {
+    addEventListener("touchmove", hold, { passive: false });
+    timer = setTimeout(() => { armed = true; el.style.opacity = ".6"; }, 300);
+  }
   const target = (x, y) => { const t = document.elementFromPoint(x, y); return t && (t.closest("[data-kjdone]") || t.closest("[data-kjcell]")); };
   const move = e => {
+    if (!armed) { if (Math.hypot(e.clientX - x0, e.clientY - y0) >= 8) up({ type: "pointercancel" }); return; }  // scrolling
     if (!ghost && Math.hypot(e.clientX - x0, e.clientY - y0) < 8) return;
     if (!ghost) { ghost = el.cloneNode(true); ghost.classList.add("ghost"); document.body.appendChild(ghost); el.style.opacity = ".3"; }
     ghost.style.left = e.clientX + "px"; ghost.style.top = e.clientY + "px";
@@ -2788,8 +2806,10 @@ function kjDragStart(ev) {
     if (t !== over) { if (over) over.classList.remove("drop"); over = t; if (over) over.classList.add("drop"); }
   };
   const up = e => {
+    clearTimeout(timer); removeEventListener("touchmove", hold); el.style.opacity = "";
     removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
     if (over) over.classList.remove("drop");
+    if (!ghost && e.type === "pointercancel") return;  // the browser took the touch to scroll
     if (!ghost) {  // a tap
       if (k.tool === "erase") { k.data.plans.splice(i, 1); kjChanged(); return; }
       k.dlg = i; k.dlgForm = null; kjPaint(); return;
