@@ -124,11 +124,13 @@ def test_samples_are_recognised():
 
 
 def test_calendar_all_past_through_two_months(tmp_path, monkeypatch):
-    from datetime import date, timedelta
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
 
     cal = tmp_path / "calendar.json"
     monkeypatch.setattr(ui, "CALENDAR_JSON", cal)
-    old = (date.today() - timedelta(days=100)).isoformat()
+    today = datetime.now(ZoneInfo(ui.load_fleet().timezone)).date()  # same "today" as the calendar (CI runs in UTC)
+    old = (today - timedelta(days=100)).isoformat()
     cal.write_text(json.dumps({"members": [{"name": "A"}], "entries": [
         {"date": old, "member": "A", "kind": "有休", "level": "off"}, {"date": "garbage", "member": "A"}]}), encoding="utf-8")
     out = ui.attendance_calendar(past_all=True, ahead=61)

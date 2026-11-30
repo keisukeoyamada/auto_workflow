@@ -313,16 +313,19 @@ __NAKAMA_ICON_HEAD__
   .kj-tools .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
   .kj-board { background: #fdfdfb; border: 10px solid #d9dde2; border-radius: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.15);
               overflow-x: auto; color: #1b1b1b; -webkit-overflow-scrolling: touch; }
-  .kj-board table { border-collapse: collapse; width: 100%; min-width: 560px; font-family: "Klee", "Hannotate SC", "Yomogi", "Hiragino Maru Gothic ProN", cursive; }
-  .kj-board th, .kj-board td { border: 2px solid #222; padding: 2px 3px; height: 38px; }
+  .kj-board table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 560px; font-family: "Klee", "Hannotate SC", "Yomogi", "Hiragino Maru Gothic ProN", cursive; }
+  /* separate borders: each cell draws its right / bottom line (the first row / column also top / left), so a sticky
+     cell keeps its lines when the board scrolls sideways; collapsed borders stayed behind and the grid looked shifted */
+  .kj-board th, .kj-board td { border: 0; border-right: 2px solid #222; border-bottom: 2px solid #222; padding: 2px 3px; height: 38px; }
+  .kj-board thead th { border-top: 2px solid #222; } .kj-board tr > :first-child { border-left: 2px solid #222; }
   .kj-board th, .kj-board td { color: #1b1b1b; vertical-align: middle; letter-spacing: 0; }
   .kj-board table tr:first-child > th { position: static; background: transparent; box-shadow: none; }  /* not the sticky list header */
   /* ...but the first body row's chore name and the corner are still the sticky first column (the reset above matches them too) */
-  .kj-board table tr:first-child > th.kj-task, .kj-board table tr:first-child > th.kj-corner { position: sticky; left: 0; top: auto; z-index: 1; background: #fdfdfb; }
+  .kj-board table tr:first-child > th.kj-task, .kj-board table tr:first-child > th.kj-corner { position: sticky; left: 0; top: auto; z-index: 2; background: #fdfdfb; }
   .kj-board thead th { font-size: 17px; font-weight: 600; text-align: center; height: 30px; }
   .kj-bars a { color: var(--accent); }
   .kj-board .kj-corner { text-align: left; font-size: 15px; }
-  .kj-board .kj-task, .kj-board .kj-corner { position: sticky; left: 0; z-index: 1; background: #fdfdfb; }  /* chore names stay while scrolling sideways */
+  .kj-board .kj-task, .kj-board .kj-corner { position: sticky; left: 0; z-index: 2; background: #fdfdfb; background-clip: padding-box; }  /* chore names stay while scrolling sideways */
   .kj-board .kj-task { text-align: left; font-weight: 500; font-size: 14px; white-space: normal; overflow-wrap: anywhere; word-break: break-all; cursor: pointer; min-width: 110px; max-width: 180px; }
   .kj-board .kj-cell { text-align: center; cursor: pointer; min-width: 44px; }
   .kj-board .kj-cell:hover { background: rgba(47,111,222,.07); } .kj-board .kj-task:hover { background: #eef3fc; }
@@ -343,7 +346,13 @@ __NAKAMA_ICON_HEAD__
     .kj-mag.plan { touch-action: pan-x pan-y; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
     .kj-board { border-width: 4px; overscroll-behavior-x: contain; }
     .kj-board .kj-task { min-width: 84px; }
+    body.mob .kj-board th, body.mob .kj-board td { padding: 2px 3px; }  /* the phone's roomy table padding made the board twice as wide */
   }
+  /* a suggested magnet (not a plan yet): faded and dashed; tap to place it */
+  .kj-mag.sug { opacity: .45; outline: 2px dashed rgba(0,0,0,.45); outline-offset: 1px; box-shadow: none; width: 30px; height: 30px; font-size: 12px; }
+  .kj-mag.sug:hover { opacity: .8; }
+  .kj-assist { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 13px; margin: 0 0 6px; }
+  .kj-assist .kj-bar { width: 120px; }
   .kj-mag.plan.carried { outline: 2px dashed rgba(0,0,0,.35); outline-offset: 1px; }  /* left over from last week */
   .kj-mag.ghost { position: fixed; z-index: 1000; pointer-events: none; transform: translate(-50%, -50%) scale(1.25); opacity: .9; }
   .kj-board .drop { background: rgba(47,111,222,.16) !important; }
@@ -2761,6 +2770,7 @@ function kjPaint() {
       plan: "🧲 マスを押すと、選んだ人の磁石（分）を置きます。<b>やったら磁石を右の Done 列へドラッグ</b>（タップでも完了できます）。別の日のマスへドラッグすると予定の変更。",
       pen: "✏️ 予定していなかった家事をやったときは、マスを押して K / Y を直接書きます。家事名を押すと名前を変えられます。",
       erase: "🧽 消したい印・磁石を押します。Done 列の磁石を押すと完了を取り消して計画に戻します。家事名を押すと行ごと削除。" }[k.tool]}</div>
+    ${kjAssist(d)}
     <div class="kj-board">${kjTable(d)}</div>
     ${d.unfinished.length ? `<div class="md" style="margin-top:8px"><b>未実施（残った磁石・移設データ）</b><ul style="margin:4px 0">${
       d.unfinished.map(u => `<li>${esc(u.task)}${u.note ? ` — <span class="cal-legend" style="margin:0">${esc(u.note)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
@@ -2793,6 +2803,13 @@ function kjTable(d) {
   const key = (t, day) => t + "\u0000" + day;
   d.entries.forEach((e, i) => (cells[key(e.task, e.day)] ||= []).push(i));
   d.plans.forEach((p, i) => (plans[key(p.task, p.day)] ||= []).push(i));
+  const sugs = {};
+  if (!state.kj.hideSug) (d.suggest || []).forEach((g, i) => (sugs[key(g.task, g.day)] ||= []).push(i));
+  const sug = i => {
+    const g = d.suggest[i];
+    return `<span class="kj-mag sug" style="--c:${kjFill(g.person)}" data-kjsug="${i}"
+      title="おすすめ: ${esc(kjWho(g.person))}${g.minutes ? `・${g.minutes}分` : ""}（直近 ${g.of} 週のうち ${g.weeks} 週でやった）\nタップで計画に置く／🧽 で外す">${g.minutes || "・"}</span>`;
+  };
   const left = new Set(d.unfinished.map(u => u.task));
   const mark = i => {  // a letter; an old timed cell also shows its magnet (from a plan, the magnet is in Done)
     const e = d.entries[i];
@@ -2817,10 +2834,64 @@ function kjTable(d) {
     return `<div>${fromPlans.concat(looseMags, old).join("")}<div class="kj-donesum" style="color:${kjInk(m.key)}">${sum ? sum + "分" : ""}</div></div>`;
   }).join("");
   const rows = d.tasks.map((t, ri) => `<tr><th class="kj-task" data-kjtask="${ri}">${esc(t)}${left.has(t) ? '<span class="kj-mag left">残</span>' : ""}</th>${
-    days.map(day => `<td class="kj-cell" data-kjcell="${ri}|${day}">${(cells[key(t, day)] || []).map(mark).join("")}${(plans[key(t, day)] || []).map(plan).join("")}</td>`).join("")}${
+    days.map(day => `<td class="kj-cell" data-kjcell="${ri}|${day}">${(cells[key(t, day)] || []).map(mark).join("")}${(plans[key(t, day)] || []).map(plan).join("")}${(sugs[key(t, day)] || []).map(sug).join("")}</td>`).join("")}${
     ri === 0 ? `<td class="kj-done" rowspan="${d.tasks.length}" data-kjdone="1"><div class="kj-donecols">${doneCol}</div></td>` : ""}</tr>`).join("");
   return `<table data-filtered="1"><thead><tr><th class="kj-corner">${kjShort(d.week_start)}w</th>${days.map(x => `<th>${day_label[x]}</th>`).join("")}<th>Done</th></tr></thead>
     <tbody>${rows || `<tr><td colspan="${days.length + 2}" class="empty">「＋ 家事」で行を追加</td></tr>`}</tbody></table>`;
+}
+
+// Magnets and minutes per person as planned (open plans + plans already done, as they were planned), and with
+// the suggestions on top, so the split can be evened out while planning.
+function kjPlanned(d, withSug) {
+  const out = {};
+  const add = (person, minutes) => {
+    const ps = String(person).split(",").filter(Boolean), mins = minutes || 0;
+    const share = Math.floor(mins / ps.length), rest = mins % ps.length;  // shared: split like the server does
+    ps.forEach((p, j) => { const o = (out[p] ||= { n: 0, m: 0 }); o.n += 1; o.m += share + (j < rest ? 1 : 0); });
+  };
+  d.plans.forEach(p => add(p.person, p.minutes));
+  d.entries.filter(e => e.plan).forEach(e => add(e.plan.person || e.person, e.plan.minutes || e.minutes));
+  if (withSug) (d.suggest || []).forEach(g => add(g.person, g.minutes));
+  return out;
+}
+
+const KJ_SUGGEST_WEEKS = 4;  // same as kaji.SUGGEST_WEEKS
+function kjAssist(d) {
+  const ms = state.kj.ov.config.members, n = (d.suggest || []).length, hide = state.kj.hideSug;
+  const line = (vals, label) => {
+    if (!ms.some(m => vals[m.key])) return "";
+    const v = m => vals[m.key] || { n: 0, m: 0 }, a = v(ms[0]).m, b = v(ms[1]).m, tot = a + b;
+    return `<div class="kj-assist"><b>${label}</b>${ms.map(m => `<span style="color:${kjInk(m.key)}"><span class="kj-dot" style="--c:${kjFill(m.key)}"></span>
+      ${esc(m.label)} ${v(m).n}個・${v(m).m}分</span>`).join("")}
+      <div class="kj-bar">${ms.map(m => `<span style="width:${tot ? v(m).m / tot * 100 : 0}%;background:${kjFill(m.key)}"></span>`).join("")}</div>
+      <span class="cal-legend" style="margin:0">${tot ? `差 ${Math.abs(a - b)}分・${esc(ms[0].label)} ${Math.round(a / tot * 100)}%` : "時間なし"}</span></div>`;
+  };
+  const sugBar = n || hide ? `<div class="kj-assist">💡 おすすめ ${n} 個 <span class="cal-legend" style="margin:0">（直近 ${KJ_SUGGEST_WEEKS} 週の実績から・薄い点線の磁石。タップで計画に置く／🧽 で外す）</span>
+      ${n && !hide ? '<button class="btn" id="kj-sug-all">すべて置く</button><button class="btn" id="kj-sug-none">すべて外す</button>' : ""}
+      <button class="btn" id="kj-sug-toggle">${hide ? "表示する" : "隠す"}</button></div>` : "";
+  return sugBar + line(kjPlanned(d, false), "🧲 計画") + (n && !hide ? line(kjPlanned(d, true), "💡 おすすめ込み") : "");
+}
+
+// A suggestion accepted: it becomes a plan like any other magnet (asks the minutes when the history had none,
+// unless `quiet`, where it goes on as "・").
+function kjAcceptSug(i, quiet) {
+  const d = state.kj.data, g = (d.suggest || [])[i];
+  if (!g) return false;
+  const m = g.minutes || (quiet ? 0 : kjAskMinutes());
+  if (!m && !quiet) return false;
+  const p = { id: kjId(), day: g.day, task: g.task, person: g.person };
+  if (m) p.minutes = m;
+  d.plans.push(p);
+  d.suggest.splice(i, 1);
+  return true;
+}
+
+// A suggestion not wanted: remembered on the week ("chore|day") so it is not proposed again.
+function kjDismissSug(i) {
+  const d = state.kj.data, g = (d.suggest || [])[i];
+  if (!g) return;
+  d.dismissed = [...new Set([...(d.dismissed || []), `${g.task}|${g.day}`])];
+  d.suggest.splice(i, 1);
 }
 
 // Tapping a planned magnet: who did it, on which day, how long. Done / remove / close.
@@ -2904,6 +2975,17 @@ function kjBind() {
     k.data.tasks.push(name); kjChanged();
   });
   on("kj-notes", "change", e => { k.data.notes = e.target.value; kjChanged(false); });
+  on("kj-sug-toggle", "click", () => { k.hideSug = !k.hideSug; kjPaint(); });
+  on("kj-sug-all", "click", () => {
+    const n = k.data.suggest.length;
+    for (let i = n - 1; i >= 0; i--) kjAcceptSug(i, true);
+    toast(`おすすめ ${n} 個を計画に置きました`); kjChanged();
+  });
+  on("kj-sug-none", "click", () => {
+    if (!confirm("今週のおすすめをすべて外します。よろしいですか？")) return;
+    for (let i = k.data.suggest.length - 1; i >= 0; i--) kjDismissSug(i);
+    kjChanged();
+  });
   on("kj-dlg-day", "change", e => { k.dlgForm.day = e.target.value; });
   on("kj-dlg-min", "input", e => { k.dlgForm.minutes = e.target.value; });
   on("kj-dlg-done", "click", () => { const f = k.dlgForm; kjComplete(k.dlg, f.person, f.day, f.minutes); });
@@ -2957,6 +3039,12 @@ function kjClick(ev) {
   const go = t.closest("[data-kjgo]");
   if (go) { ev.preventDefault(); renderKaji(go.dataset.kjgo); return; }
   if (t.closest("[data-kjplan]")) return;  // handled on pointerup (tap or drag)
+  const sugEl = t.closest("[data-kjsug]");
+  if (sugEl) {
+    if (k.tool === "erase") kjDismissSug(+sugEl.dataset.kjsug);
+    else if (!kjAcceptSug(+sugEl.dataset.kjsug, false)) return;
+    kjChanged(); return;
+  }
   const markEl = t.closest("[data-kjmark]"), dmEl = t.closest("[data-kjdm]"), deEl = t.closest("[data-kjdone-e]");
   if (k.tool === "erase") {
     if (markEl) {
@@ -3083,7 +3171,8 @@ async function kjSave() {
   k.saving = true;
   const rev = k.rev;
   const hasMags = Object.values(d.done_magnets || {}).some(v => v && v.length);
-  const board = { tasks: d.tasks, entries: d.entries, plans: d.plans, done_magnets: d.done_magnets || {}, unfinished: d.unfinished, notes: d.notes || "" };
+  const board = { tasks: d.tasks, entries: d.entries, plans: d.plans, done_magnets: d.done_magnets || {}, unfinished: d.unfinished, notes: d.notes || "",
+    dismissed: d.dismissed || [] };
   if (d.minutes_total && !hasMags) board.minutes_total = d.minutes_total;
   try {
     const fresh = await api("/api/kaji/save", { week: d.week_start, base: d.updated || "", board });
