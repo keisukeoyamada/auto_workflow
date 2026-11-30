@@ -2825,7 +2825,7 @@ class _Handler(BaseHTTPRequestHandler):
             from . import cronja, devimpl, devtriage
             devimpl.ingest()  # the devbox's finished work shows up on the next look
             devimpl.check_prs()  # merged PRs -> 完了 (GitHub public API, at most every 10 minutes)
-            self._dispatch(lambda: {"requests": devreq.for_family() if guest else devreq.load(),
+            self._dispatch(lambda: {"requests": devreq.with_turns(devreq.for_family() if guest else devreq.load()),
                                     "implement": {} if guest else devimpl.status()
                                     | {"schedule_ja": cronja.describe(devimpl.schedule())},
                                     "statuses": devreq.STATUSES, "guest": guest, "repo": build_info()["repo"],
@@ -3021,6 +3021,13 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, {"error": "forbidden for this login"})
             else:
                 self._dispatch(lambda: devtriage.start([str(body["id"])] if body.get("id") else None))
+        elif url.path == "/api/devreq/turn":  # owner only: answers to the latest question turn
+            from . import devreq
+            if self._role() == "guest":
+                self._send(403, {"error": "forbidden for this login"})
+            else:
+                self._dispatch(lambda: devreq.answer_turn(str(body.get("id", "")), int(body.get("n", 0)),
+                                                          [str(a) for a in (body.get("answers") or [])]))
         elif url.path == "/api/devreq/update":
             from . import devreq
             self._dispatch(lambda: devreq.update(str(body.get("id", "")), body.get("status"), body.get("note"),
