@@ -318,11 +318,13 @@ __NAKAMA_ICON_HEAD__
   .kj-board th, .kj-board td { border: 2px solid #222; padding: 2px 3px; height: 38px; }
   .kj-board th, .kj-board td { color: #1b1b1b; vertical-align: middle; letter-spacing: 0; }
   .kj-board table tr:first-child > th { position: static; background: transparent; box-shadow: none; }  /* not the sticky list header */
+  /* ...but the first body row's chore name and the corner are still the sticky first column (the reset above matches them too) */
+  .kj-board table tr:first-child > th.kj-task, .kj-board table tr:first-child > th.kj-corner { position: sticky; left: 0; top: auto; z-index: 1; background: #fdfdfb; }
   .kj-board thead th { font-size: 17px; font-weight: 600; text-align: center; height: 30px; }
   .kj-bars a { color: var(--accent); }
   .kj-board .kj-corner { text-align: left; font-size: 15px; }
   .kj-board .kj-task, .kj-board .kj-corner { position: sticky; left: 0; z-index: 1; background: #fdfdfb; }  /* chore names stay while scrolling sideways */
-  .kj-board .kj-task { text-align: left; font-weight: 500; font-size: 14px; white-space: nowrap; cursor: pointer; min-width: 110px; }
+  .kj-board .kj-task { text-align: left; font-weight: 500; font-size: 14px; white-space: normal; overflow-wrap: anywhere; word-break: break-all; cursor: pointer; min-width: 110px; max-width: 180px; }
   .kj-board .kj-cell { text-align: center; cursor: pointer; min-width: 44px; }
   .kj-board .kj-cell:hover { background: rgba(47,111,222,.07); } .kj-board .kj-task:hover { background: #eef3fc; }
   .kj-board .kj-done { vertical-align: top; min-width: 86px; border-right: none; cursor: pointer; padding: 4px; }
