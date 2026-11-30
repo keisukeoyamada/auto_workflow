@@ -3,7 +3,9 @@ from datetime import datetime
 
 import pytest
 
-from nakama import cronja, overtime, routines, todo_note, ui
+from nakama import cronja, routines, todo_note, ui
+
+from nakama.work import overtime
 
 
 def test_cron_is_read_in_japanese():

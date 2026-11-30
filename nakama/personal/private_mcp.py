@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from .config import CONFIG_DIR, ROOT, load_fleet
+from ..config import CONFIG_DIR, ROOT, load_fleet
 
 log = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ def _services(cfg: dict[str, Any]) -> list[str]:
     s = cfg.get("services")
     s = s if isinstance(s, list) else list(SERVICES)
     out = [x for x in SERVICES if x in s]
-    from . import mcp_gui
+    from .. import mcp_gui
 
     if mcp_gui.FILES["private"].is_file():  # switched in the 設定 tab: only what is on there (gates are not loosened)
         on = set(mcp_gui.enabled_ids("private"))

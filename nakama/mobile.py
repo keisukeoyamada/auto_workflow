@@ -48,7 +48,8 @@ def _keys(v: Any) -> list[str]:
 
 
 def _enabled_features() -> set[str]:
-    from . import credit, rongo
+    from .family import credit
+    from .personal import rongo
 
     out = set()
     if credit.enabled():
@@ -103,7 +104,7 @@ def credit_period(today: date) -> str:
 
 def _imported_since(month: str) -> bool:
     """Has a statement been imported on/after the last business day of `month` (the 取込 of that settlement)?"""
-    from . import credit
+    from .family import credit
 
     y, m = int(month[:4]), int(month[4:])
     start = bizdays.nth_business_day(y, m, -1) or date(y, m, 1)
@@ -122,7 +123,7 @@ def _imported_since(month: str) -> bool:
 
 def credit_row(today: date | None = None) -> dict[str, Any]:
     """{"show", "month", "imported"}: no amounts, names or accounts, only the state."""
-    from . import credit
+    from .family import credit
 
     today = today or date.today()
     month = credit_period(today)
@@ -135,7 +136,7 @@ def credit_row(today: date | None = None) -> dict[str, Any]:
 
 def credit_done(today: date | None = None, now: datetime | None = None) -> dict[str, Any]:
     """Mark the current settlement done. Refused until that month's statement has been imported."""
-    from . import credit
+    from .family import credit
 
     credit._require_enabled()
     today = today or date.today()

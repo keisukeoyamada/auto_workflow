@@ -3,7 +3,9 @@ import json
 
 import pytest
 
-from nakama import guard, mcp_gui, private_mcp as pm
+from nakama import guard, mcp_gui
+
+from nakama.personal import private_mcp as pm
 from nakama.config import AgentSpec
 
 SECRET = "dummy-secret-value-123"

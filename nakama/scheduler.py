@@ -35,7 +35,7 @@ def _job(name: str) -> None:
 
 
 def _rongo_job() -> None:
-    from . import rongo
+    from .personal import rongo
 
     result = rongo.run_generation()
     log.info("rongo: %s", result)
@@ -58,7 +58,7 @@ def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
     grace = int(fleet.limits.get("misfire_grace_seconds") or 3600)
     rongo_cfg = fleet.rongo or {}
     if rongo_cfg.get("enabled"):  # not an agent: one short Claude call per chapter, a few chapters ahead
-        from .rongo import DEFAULT_SCHEDULE
+        from .personal.rongo import DEFAULT_SCHEDULE
 
         scheduler.add_job(_rongo_job, CronTrigger.from_crontab(str(rongo_cfg.get("schedule") or DEFAULT_SCHEDULE),
                                                                timezone=fleet.timezone),
@@ -124,7 +124,7 @@ WBS_SYNC_JOB_ID = "_wbs_sync"
 
 def _wbs_sync() -> None:
     """Copy WBS edits made in the dashboard into the Excel files (skips files that are open in Excel)."""
-    from . import wbs
+    from .work import wbs
 
     if not wbs.load_pending():
         return
@@ -140,7 +140,7 @@ def _reminders() -> None:
 
     from .config import LOGS_DIR
     from .notify import notify_all
-    from . import overtime
+    from .work import overtime
 
     fleet = load_fleet()
     now = datetime.now(ZoneInfo(fleet.timezone))
@@ -164,7 +164,7 @@ def build_scheduler() -> BlockingScheduler:
     seen = {"mtime": _fleet_mtime()}
     scheduler.add_job(_reload_if_changed, "interval", seconds=60, args=[scheduler, seen], id=RELOAD_JOB_ID)
     scheduler.add_job(_reminders, "interval", minutes=5, id=REMIND_JOB_ID)
-    from .wbs import sync_minutes
+    from .work.wbs import sync_minutes
 
     if sync_minutes():
         scheduler.add_job(_wbs_sync, "interval", minutes=sync_minutes(), id=WBS_SYNC_JOB_ID)

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from nakama import credit
+from nakama.family import credit
 
 CFG = {
     "enabled": True,

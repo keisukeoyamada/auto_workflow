@@ -38,8 +38,8 @@ from .config import AGENTS_DIR, KNOWLEDGE_DIR, LOGS_DIR, ROOT, SAMPLES_DIR, TEMP
 from . import chat, cronja
 from .todo_note import NoteError
 from .vault import VaultError
-from .wbs import WbsError
-from .decks import DeckError
+from .work.wbs import WbsError
+from .work.decks import DeckError
 from .scripts import ScriptError
 from .spawn import spawn_agent, spawn_nakama
 from .state import LOCK_DIR, STALE_LOCK_SECONDS, last_success, spend_on
@@ -259,7 +259,7 @@ def system_jobs() -> list[dict]:
     """The built-in jobs next to the agents (論語の解説, 要件定義, devbox): enabled ones only, for the dashboard."""
     jobs: list[dict] = []
     try:
-        from . import rongo
+        from .personal import rongo
 
         if rongo.enabled():
             g = rongo._read_json("generation.json", {})
@@ -392,7 +392,8 @@ def add_reaction(body: dict) -> dict:
 
 def _check_counts(today: date) -> dict:
     """q111: the numbers worth a glance besides the agent queues (same 5-minute cache as the escalation feed)."""
-    from . import devreq, wbs
+    from . import devreq
+    from .work import wbs
 
     iso = today.isoformat()
     try:
@@ -817,7 +818,7 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
             rows.append(r)
 
     try:
-        from . import wbs
+        from .work import wbs
 
         for w in _ttl(("wbs-mine",), 60, lambda: wbs.my_items(today)):
             due = w.get("end") or w.get("start") or ""
@@ -936,7 +937,7 @@ def _tokens(text: str) -> set[str]:
 def _wbs_link_index() -> list[dict]:
     """[{id, name, path_key}] of detected WBS files (cached with the WBS index)."""
     try:
-        from . import wbs
+        from .work import wbs
 
         files = _ttl(("wbs-index",), 60, lambda: wbs.index(date.today()))
     except Exception:  # noqa: BLE001 - links are a convenience
@@ -956,7 +957,8 @@ def _related_wbs(title: str, index: list[dict]) -> list[dict]:
 
 def completed_index(limit: int = 300) -> dict:
     """Everything marked done, from every place it is stored, newest first, with where it lives."""
-    from . import agenda, devreq, reminders, routines, todo_note
+    from .work import agenda
+    from . import devreq, reminders, routines, todo_note
 
     rows: list[dict] = []
 
@@ -990,7 +992,7 @@ def completed_index(limit: int = 300) -> dict:
         pass
     # WBS rows marked 完了
     try:
-        from . import wbs
+        from .work import wbs
 
         for w in _ttl(("wbs-mine",), 60, lambda: wbs.my_items(date.today())):
             if w["done"]:
@@ -1229,7 +1231,7 @@ def set_task_due(body: dict) -> dict:
         PLANNER_DUE_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         return {"ok": True, "due": due, "note": "ダッシュボード上の期日を変えました。Planner 側も直してください"}
     if source == "wbs":
-        from . import wbs
+        from .work import wbs
 
         try:
             r = wbs.stage(str(body.get("wbs_file", "")), str(body.get("wbs_sheet", "")), int(body.get("wbs_row", 0)), "end", due,
@@ -1280,7 +1282,7 @@ def memo_history() -> dict:
 
 def deck_job(kind: str, meeting: str, path: str = "") -> dict:
     """Prepare extracts and start Tensaku (learn = style guide + carry-over proposals, review = one deck)."""
-    from . import decks
+    from .work import decks
 
     if _is_running("tensaku"):
         raise ValueError("Tensaku は実行中です。終わってからもう一度どうぞ")
@@ -1315,7 +1317,7 @@ BRIEF_DIR = WORKSPACE_DIR / "brief"
 
 def brief_material() -> str:
     """Everything Asa needs, prepared by Nakama (the agent cannot reach the synced folders itself)."""
-    from . import agenda
+    from .work import agenda
 
     base = assist_prompt("overall", {})["prompt"]
     carry = [f"- {i['meeting']}: {i['topic']}（{i['status']}・次: {i.get('next_action') or '-'}）"
@@ -1499,7 +1501,8 @@ def _meeting_prompt_notices(add, now) -> None:
 def today_activity(today) -> dict:
     """q133: what happened today (task work notes, chat questions, WBS meeting memos, tasks due today),
     used to suggest a short overtime reason. Code only: no Claude call."""
-    from . import chat, routines, wbs
+    from . import chat, routines
+    from .work import wbs
 
     iso, lines, topics, note_topics = today.isoformat(), [], [], []
     for path in sorted(routines.NOTES_DIR.glob("*.jsonl")):
@@ -1578,7 +1581,7 @@ def _more_notices(add, today, samples: bool) -> None:
             add("agent_error", f"{agent} の実行が失敗（{run['ts'][11:16]}）", key=f"err-{agent}-{run['ts']}", when=run["ts"],
                 tab="logs", group="エージェント", detail="ログタブで原因を確認し、必要なら「今すぐ実行」でやり直してください。")
     try:
-        from . import wbs
+        from .work import wbs
 
         ov = _ttl(("notif-wbs", iso), 300, lambda: wbs.overview(today))
         for f in ov["files"]:
@@ -1722,7 +1725,7 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
             add("log", f"起票ログ {logs[0].stem.removeprefix('report_')}", key=logs[0].name, detail=content,
                 group="Kihyo（移行前のログ）")
 
-    from . import overtime  # 18:00 overtime reminder (code, not an agent)
+    from .work import overtime  # 18:00 overtime reminder (code, not an agent)
 
     now = datetime.now(ZoneInfo(load_fleet().timezone))
     if overtime.reminder_due(now):
@@ -2675,7 +2678,7 @@ class _Handler(BaseHTTPRequestHandler):
             return {}
 
     def _kaji_post(self, path: str, body: dict) -> None:
-        from . import kaji
+        from .family import kaji
         ws, me = str(body.get("week", "")), self._me()
         if path == "/api/kaji/new":
             self._dispatch(lambda: kaji.new_week(ws, me, str(body.get("carry") or "rest")))
@@ -2841,31 +2844,31 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/cron/help":
             self._dispatch(lambda: {"help": cronja.HELP})
         elif url.path == "/api/overtime":
-            from . import overtime
+            from .work import overtime
             self._dispatch(lambda: overtime.month_summary(_month_or_current(q.get("month", ""))))
         elif url.path == "/api/memo/history":
             self._dispatch(memo_history)
         elif url.path == "/api/rongo":
-            from . import rongo
+            from .personal import rongo
             who = self._role() or "owner"
             self._dispatch(lambda: rongo.status(q.get("id", ""), user=who, people=self._readers()))
         elif url.path == "/api/private-mcp":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
-            from . import private_mcp
+            from .personal import private_mcp
             self._dispatch(private_mcp.status)
         elif url.path == "/api/mobile":  # owner only (not in GUEST_TAB_APIS)
             from . import mobile
             self._dispatch(mobile.view)
         elif url.path == "/api/credit/months":
-            from . import credit
+            from .family import credit
             self._dispatch(credit.months)
         elif url.path == "/api/kaji":
-            from . import kaji
+            from .family import kaji
             self._dispatch(kaji.overview)
         elif url.path == "/api/kaji/week":
-            from . import kaji
+            from .family import kaji
             self._dispatch(lambda: kaji.week_view(q.get("week", "")))
         elif url.path == "/api/kaji/photo":
-            from . import kaji
+            from .family import kaji
             try:
                 raw, mime = kaji.photo_bytes(q.get("week", ""))
             except (ValueError, PermissionError, FileNotFoundError) as exc:
@@ -2873,33 +2876,33 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, raw, mime)
         elif url.path == "/api/credit/month":
-            from . import credit
+            from .family import credit
             self._dispatch(lambda: credit.month_view(q.get("month", ""), self._approvers()))
         elif url.path == "/api/credit/export":
-            from . import credit
+            from .family import credit
             self._dispatch(lambda: credit.export_csv(q.get("month", "")))
         elif url.path == "/api/routines/history":
             from . import routines
             self._dispatch(lambda: {"history": routines.history(q.get("id", ""), 6, _month_or_current(q.get("month", "")))})
         elif url.path == "/api/wbs":
-            from . import wbs
+            from .work import wbs
             self._dispatch(lambda: {"files": _ttl(("wbs-index",), 60, lambda: wbs.index(date.today()))})
         elif url.path == "/api/wbs/file":
-            from . import wbs
+            from .work import wbs
             self._dispatch(lambda: wbs.view(wbs.by_id(q.get("id", ""))) | {"aliases": wbs.owner_aliases(), "sync_minutes": wbs.sync_minutes(),
                                                                          "memo": wbs.read_memo(q.get("id", ""))})
         elif url.path == "/api/wbs/mtime":
             # cheap change check for live views: the page re-reads the WBS only when the Excel was saved again
-            from . import wbs
+            from .work import wbs
             self._dispatch(lambda: {"mtime": wbs.by_id(q.get("id", "")).stat().st_mtime})
         elif url.path == "/api/wbs/overview":
-            from . import wbs
+            from .work import wbs
             self._dispatch(lambda: wbs.overview(date.today()))
         elif url.path == "/api/decks":
-            from . import decks
+            from .work import decks
             self._dispatch(lambda: {"meetings": decks.overview(), "reviews": decks.reviews(), "running": _is_running("tensaku")})
         elif url.path == "/api/agenda":
-            from . import agenda, decks
+            from .work import agenda, decks
             self._dispatch(lambda: {"items": agenda.load(), "suggestions": agenda.suggestions(),
                                     "meetings": [m["name"] for m in decks.meetings()]})
         elif url.path == "/api/brief":
@@ -3039,11 +3042,11 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/run_all":
             self._dispatch(start_run_all)
         elif url.path == "/api/overtime/add":
-            from . import overtime
+            from .work import overtime
             self._dispatch(lambda: overtime.add(str(body.get("date", "")), str(body.get("start", "")),
                                                 str(body.get("end", "")), str(body.get("reason", ""))))
         elif url.path == "/api/overtime/delete":
-            from . import overtime
+            from .work import overtime
             self._dispatch(lambda: (overtime.delete(str(body.get("date", "")), str(body.get("start", ""))) or {"ok": True}))
         elif url.path == "/api/notify/test":
             from .notify import notify_all
@@ -3051,7 +3054,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/tasks/due":
             self._dispatch(lambda: set_task_due(body))
         elif url.path == "/api/wbs/update":
-            from . import wbs
+            from .work import wbs
             def wbs_update():
                 r = wbs.stage(str(body.get("id", "")), str(body.get("sheet", "")), int(body.get("row", 0)),
                               str(body.get("field", "")), str(body.get("value", "")), str(body.get("reason", "")),
@@ -3061,11 +3064,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return r
             self._dispatch(wbs_update)
         elif url.path == "/api/wbs/memo":
-            from . import wbs
+            from .work import wbs
             self._dispatch(lambda: wbs.add_memo(str(body.get("id", "")), str(body.get("text", "")), str(body.get("who", ""))))
         elif url.path == "/api/wbs/open":
             # open a discovered WBS (or its folder) on this PC: only paths found by discovery, never arbitrary ones
-            from . import wbs
+            from .work import wbs
             def wbs_open():
                 path = wbs.by_id(str(body.get("id", "")))
                 target = path.parent if body.get("what") == "folder" else path
@@ -3075,7 +3078,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return {"ok": True, "opened": str(target)}
             self._dispatch(wbs_open)
         elif url.path in ("/api/wbs/flush", "/api/wbs/discard"):
-            from . import wbs
+            from .work import wbs
             def wbs_flush():
                 r = wbs.flush(str(body.get("id", ""))) if url.path.endswith("flush") else wbs.discard(str(body.get("pid", "")))
                 for k in (("wbs-index",), ("wbs-mine",)):
@@ -3085,18 +3088,18 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/decks/job":
             self._dispatch(lambda: deck_job(str(body.get("kind", "")), str(body.get("meeting", "")), str(body.get("path", ""))))
         elif url.path == "/api/decks/template":
-            from . import decks
+            from .work import decks
             self._dispatch(lambda: {"path": decks.save_template(str(body.get("meeting", "")))})
         elif url.path == "/api/agenda/add":
-            from . import agenda
+            from .work import agenda
             self._dispatch(lambda: agenda.add(str(body.get("meeting", "")), str(body.get("topic", "")), str(body.get("owner", "")),
                                               str(body.get("next_action", "")), str(body.get("due", "")), str(body.get("status") or "carry")))
         elif url.path == "/api/agenda/update":
-            from . import agenda
+            from .work import agenda
             self._dispatch(lambda: agenda.update(str(body.get("id", "")), body.get("status"), str(body.get("note", "")),
                                                  body.get("next_action"), body.get("owner"), body.get("due")))
         elif url.path == "/api/agenda/suggestion":
-            from . import agenda
+            from .work import agenda
             self._dispatch(lambda: {"item": agenda.handle_suggestion(str(body.get("file", "")), int(body.get("index", -1)), bool(body.get("accept")))})
         elif url.path == "/api/brief/run":
             def run_brief():
@@ -3169,44 +3172,44 @@ class _Handler(BaseHTTPRequestHandler):
             from . import mobile
             self._dispatch(mobile.credit_done)
         elif url.path == "/api/rongo/read":
-            from . import rongo
+            from .personal import rongo
             who = self._role() or "owner"
             self._dispatch(lambda: rongo.mark_read(str(body.get("id", "")), bool(body.get("read", True)), user=who)
                            | {"readers": rongo.status(user=who, people=self._readers())["readers"]})
         elif url.path == "/api/rongo/fav":
-            from . import rongo
+            from .personal import rongo
             who = self._role() or "owner"
             self._dispatch(lambda: rongo.set_fav(str(body.get("id", "")), bool(body.get("fav", True)), user=who))
         elif url.path == "/api/rongo/generate":
-            from . import rongo
+            from .personal import rongo
             self._dispatch(lambda: rongo.start_generation(str(body.get("id", ""))))
         elif url.path.startswith("/api/kaji/"):
             self._kaji_post(url.path, body)
         elif url.path == "/api/credit/import":
-            from . import credit
+            from .family import credit
             self._dispatch(lambda: credit.import_csv(str(body.get("filename", "")), str(body.get("data", "")),
                                                      str(body.get("month", "") or "")))
         elif url.path == "/api/credit/update":
-            from . import credit
+            from .family import credit
             self._dispatch(lambda: credit.update_rows(str(body.get("month", "")), list(body.get("ids") or []),
                                                       dict(body.get("change") or {}), self._approvers()))
         elif url.path == "/api/credit/note":
-            from . import credit
+            from .family import credit
             self._dispatch(lambda: credit.set_note(str(body.get("key", "")), str(body.get("text", "")), self._me()))
         elif url.path == "/api/credit/meta":
-            from . import credit
+            from .family import credit
             meta = {k: body[k] for k in ("balance", "billed") if k in body}
             self._dispatch(lambda: credit.set_meta(str(body.get("month", "")), **meta, required=self._approvers()))
         elif url.path == "/api/credit/close":
-            from . import credit
+            from .family import credit
             self._dispatch(lambda: credit.close(str(body.get("month", "")), bool(body.get("closed")),
                                                 required=self._approvers()))
         elif url.path == "/api/credit/approve":
-            from . import credit
+            from .family import credit
             self._dispatch(lambda: credit.approve(str(body.get("month", "")), self._me(), bool(body.get("approved", True)),
                                                   required=self._approvers()))
         elif url.path == "/api/credit/transfer":
-            from . import credit
+            from .family import credit
             if self._role() == "guest":  # owner-only: the family has no way to tick these
                 self._send(403, {"error": "forbidden for this login"})
                 return
@@ -3214,7 +3217,7 @@ class _Handler(BaseHTTPRequestHandler):
                                                        str(body.get("side", "")), bool(body.get("checked")),
                                                        required=self._approvers()))
         elif url.path == "/api/credit/delete":
-            from . import credit
+            from .family import credit
             self._dispatch(lambda: credit.delete_month(str(body.get("month", ""))))
         elif url.path == "/api/memo/apply":
             self._dispatch(lambda: apply_memo_item(str(body.get("memo", "")), int(body.get("index", -1)), str(body.get("action", ""))))
@@ -3272,7 +3275,7 @@ def make_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServe
 
 def _warm_wbs() -> None:
     """q118: keep the WBS file discovery warm so the WBS tab opens in well under a second."""
-    from . import wbs
+    from .work import wbs
 
     while True:
         try:

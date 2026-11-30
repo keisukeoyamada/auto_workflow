@@ -263,7 +263,9 @@ def test_system_jobs_list_only_enabled_ones(tmp_path, monkeypatch):
     import json
     from types import SimpleNamespace
 
-    from nakama import devimpl, devreq, devtriage, rongo
+    from nakama import devimpl, devreq, devtriage
+
+    from nakama.personal import rongo
 
     fleet = SimpleNamespace(rongo={"enabled": False}, devreq={"triage": {"enabled": True}, "implement": {"enabled": True}},
                             timezone="Asia/Tokyo", limits={})
