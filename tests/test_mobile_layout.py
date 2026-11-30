@@ -111,6 +111,23 @@ def test_devreq_table_does_not_trap_vertical_swipe_on_phone():
     assert not re.search(r"#main[^{]*\{[^}]*overflow-y:\s*(auto|scroll)", tail)
 
 
+def test_devreq_phone_card_list_and_status_filter():
+    html = _html()
+    i = html.index("@media (max-width: 640px) {  /* requests tab only")
+    block = html[i : html.index("\n  }", i)]
+    assert ".dq-desk { display: none; }" in block and ".dq-mob { display: block; }" in block
+    assert "min-height: 44px" in block and "font-size: 14px" in block
+    assert ".dq-mob { display: none; }" in html[:i]  # PC keeps the table
+    for key in ("data-dqfilter", "nakama.dqfilter", 'id="dq-more"', "function dqEditor(", "state.dqLimit"):
+        assert key in html
+    # filter / more buttons are routed by the shared click handler
+    assert "[data-dqfilter],#dq-more" in html
+    # finished requests: newest first by `updated`
+    assert '(b.updated || "").localeCompare(a.updated || "")' in html
+    # the guest scope is unchanged: still the family-only API list
+    assert "devreq.for_family() if guest else devreq.load()" in (INDEX.parents[1] / "ui.py").read_text(encoding="utf-8")
+
+
 def test_popovers_stay_inside_viewport_on_phone():
     html = _html()
     i = html.index("@media (max-width: 640px) {  /* phone: detail popovers")
