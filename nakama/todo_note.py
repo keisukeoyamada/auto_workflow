@@ -208,6 +208,30 @@ def add_child(parent_line: int, parent_raw: str, text: str, star: bool = False) 
     return {"line": at, "raw": new_line}
 
 
+def delete_item(line_no: int, raw: str) -> dict[str, Any]:
+    """Remove one ToDo line and every deeper line under it (its subtasks). A backup is kept as for any write."""
+    path = note_path()
+    if path is None or not path.exists():
+        raise NoteError("todo_note.path が未設定か、ファイルがありません")
+    body, nl = _read(path)
+    lines = body.splitlines()
+    i = _locate(lines, line_no, raw)
+    m = ITEM_RE.match(lines[i])
+    if not m:
+        raise NoteError("ToDo 行ではありません")
+    width = lambda ind: len(ind.replace("    ", "\t"))  # noqa: E731 - depth in levels
+    base, end = width(m.group("indent")), i + 1
+    while end < len(lines):
+        cm = ITEM_RE.match(lines[end])
+        if not cm or HEADING_RE.match(lines[end]) or width(cm.group("indent")) <= base:
+            break
+        end += 1
+    removed = lines[i:end]
+    del lines[i:end]
+    _write(path, lines, nl, body.endswith(("\n", "\r\n")))
+    return {"line": i, "removed": len(removed)}
+
+
 def _version(path) -> str:
     """A fingerprint of the file's bytes. Modification times are too coarse for this on Linux (writes a few
     milliseconds apart can share one), so "did it change since the editor loaded it?" compares contents."""

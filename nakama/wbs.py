@@ -31,8 +31,11 @@ COLS = {  # field -> header keywords (first match wins, normalised: no spaces / 
     "no": ("WBS", "No", "番号"), "title": ("タスク", "作業", "項目"), "owner": ("担当",), "effort": ("工数",),
     "days": ("期間",), "pred": ("先行",), "start": ("開始",), "end": ("終了", "期限"), "deliverable": ("完了条件", "成果物"),
     "related": ("関連",), "status": ("状態", "ステータス", "進捗"), "actual_start": ("実績開始",), "actual_end": ("実績完了",),
+    "actual_effort": ("実績工数",),  # optional: person-days actually spent
+    "note": ("備考", "メモ"), "sub_owner": ("サブ担当", "副担当"),
 }
-EDITABLE = ("status", "start", "end", "actual_start", "actual_end")
+EDITABLE = ("status", "start", "end", "actual_start", "actual_end", "owner", "sub_owner", "note")
+TEXT_FIELDS = ("status", "owner", "sub_owner", "note")  # written as text; the rest are dates
 DONE_WORDS = ("完了", "done", "済", "取り下げ", "取下げ", "中止")  # closed: no work left
 WBS_NO = re.compile(r"[A-Za-z]{0,3}\d+(\.\d+)*")  # 1 / 1.2.3 / M2
 _cache: dict[str, tuple[float, dict]] = {}
@@ -215,6 +218,10 @@ def _schedule(rows: list[dict[str, Any]], deadline: str) -> dict[str, Any]:
                      "owner": r["owner"], "start": start, "end": end, "estimated": estimated, "state": state,
                      "late": bool(not r["done"] and not estimated and end and end < today.isoformat())})
     remaining = round(sum(_float(r["effort"]) for r in leaves if not r["done"]), 2)
+    planned = round(sum(_float(r["effort"]) for r in leaves), 2)               # total planned person-days
+    earned = round(sum(_float(r["effort"]) for r in leaves if r["done"]), 2)   # planned effort of finished tasks
+    has_actual = any(str(r.get("actual_effort") or "").strip() for r in leaves)
+    actual = round(sum(_float(r.get("actual_effort")) for r in leaves), 2) if has_actual else None
     left_bd = 0
     if deadline:
         d = today
@@ -225,8 +232,30 @@ def _schedule(rows: list[dict[str, Any]], deadline: str) -> dict[str, Any]:
     counts = {k: sum(1 for b in bars if b["state"] == k) for k in ("done", "doing", "hold", "todo")}
     finish = max((b["end"] for b in bars if b["end"]), default="")
     return {"bars": bars, "groups": groups, "counts": counts, "total": len(leaves), "remaining_effort": remaining, "finish": finish,
+            "planned_effort": planned, "earned_effort": earned, "actual_effort": actual,
             "deadline": deadline, "left_bd": left_bd, "slack": round(left_bd - remaining, 2) if deadline else None,
             "undated": sum(1 for b in bars if not b["start"]), "late": sum(1 for b in bars if b["late"])}
+
+
+EVENT_SHEETS = ("スケジュール", "イベント", "ジョブ")  # optional sheet: periods that constrain tasks (not tasks themselves)
+
+
+def _events(ws) -> list[dict[str, str]]:
+    """Rows of 種類 / 名称 / 開始 / 終了 / 備考 -> bands drawn behind the gantt (job runs, freezes, releases ...)."""
+    out, cols = [], None
+    for row in ws.iter_rows(min_row=1, max_row=200, values_only=True):
+        names = [_n(v) for v in row]
+        if cols is None:
+            if "名称" in names and "開始" in names:
+                cols = {k: names.index(k) for k in ("種類", "名称", "開始", "終了", "備考") if k in names}
+            continue
+        get = lambda k: row[cols[k]] if k in cols and cols[k] < len(row) else None  # noqa: E731
+        start = _cell_date(get("開始"))
+        if not start or not get("名称"):
+            continue
+        out.append({"kind": str(get("種類") or "").strip(), "name": str(get("名称")).strip(), "start": start,
+                    "end": _cell_date(get("終了")) or start, "note": str(get("備考") or "").strip()})
+    return out
 
 
 def parse(path: Path) -> dict[str, Any]:
@@ -242,8 +271,11 @@ def parse(path: Path) -> dict[str, Any]:
         raise WbsError("openpyxl が必要です（pip install openpyxl）") from exc
     except Exception as exc:  # noqa: BLE001 - corrupt / locked / password-protected files
         raise WbsError(f"読めません: {exc}") from exc
-    sheets, changelog = [], []
+    sheets, changelog, events = [], [], []
     for ws in wb.worksheets:
+        if _n(ws.title) in EVENT_SHEETS:
+            events = _events(ws)
+            continue
         if _n(ws.title) in ("変更履歴", "更新履歴"):
             for row in ws.iter_rows(min_row=2, max_row=2000, values_only=True):
                 if any(v not in (None, "") for v in row[:6]):
@@ -265,7 +297,7 @@ def parse(path: Path) -> dict[str, Any]:
                     notes.append({"row": r_idx, "text": no + (f"\n{title}" if title else "")})
                 continue
             item = {"row": r_idx, "no": no, "level": no.count(".") + 1 if no else 1, "title": title}
-            for f in ("owner", "effort", "days", "pred", "deliverable", "related", "status"):
+            for f in ("owner", "effort", "actual_effort", "days", "pred", "deliverable", "related", "status", "note", "sub_owner"):
                 item[f] = str(get(f) or "").strip()
             for f in ("start", "end", "actual_start", "actual_end"):
                 item[f] = _cell_date(get(f))
@@ -279,7 +311,7 @@ def parse(path: Path) -> dict[str, Any]:
                        "schedule": _schedule(rows, deadline), "notes": notes})
     wb.close()
     data = {"path": str(path), "id": file_id(path), "name": path.name, "mtime": mtime, "sheets": sheets,
-            "changelog": changelog[-200:], "is_wbs": bool(sheets)}
+            "changelog": changelog[-200:], "is_wbs": bool(sheets), "events": events}
     _cache[key] = (mtime, data)
     return data
 
@@ -452,7 +484,7 @@ def update(fid: str, sheet: str, row: int, field: str, value: str, reason: str, 
         raise WbsError("その行は WBS のデータ行ではありません")
     if expected_no and item["no"] != expected_no:
         raise WbsError(f"Excel の行がずれています（{row} 行目は今 {item['no'] or '空'}）。画面を再読み込みしてください")
-    d = datetime.strptime(value, "%Y-%m-%d") if (field != "status" and value) else None
+    d = datetime.strptime(value, "%Y-%m-%d") if (field not in TEXT_FIELDS and value) else None
     ref = f"{_col_letter(sh['columns'][field] + 1)}{row}"
     with zipfile.ZipFile(path) as z:
         members = {i.filename: (i, z.read(i.filename)) for i in z.infolist()}
@@ -464,7 +496,7 @@ def update(fid: str, sheet: str, row: int, field: str, value: str, reason: str, 
     style = _style_attr(old_m.group(0)) if old_m else ""
     if not value:
         new_cell = f'<c r="{ref}"{style}/>'
-    elif field == "status":
+    elif field in TEXT_FIELDS:
         new_cell = f'<c r="{ref}"{style} t="inlineStr"><is><t>{_xml_escape(value)}</t></is></c>'
     else:
         new_cell = f'<c r="{ref}"{style}><v>{(d - datetime(1899, 12, 30)).days}</v></c>'  # Excel date serial
@@ -475,7 +507,7 @@ def update(fid: str, sheet: str, row: int, field: str, value: str, reason: str, 
     if log_name and sheets[log_name] in members:
         log_xml = members[sheets[log_name]][1].decode("utf-8")
         replaced[sheets[log_name]] = _append_log_row(
-            log_xml, [date.today().isoformat(), item["no"], ref, str(before), value, reason.strip()[:500] + "（Nakama）"]
+            log_xml, [date.today().isoformat(), item["no"], ref, str(before), value, reason.strip()[:500] + "（ダッシュボード）"]
         ).encode("utf-8")
     replaced["xl/workbook.xml"] = _full_calc_on_load(members["xl/workbook.xml"][1].decode("utf-8")).encode("utf-8")
 
@@ -510,7 +542,7 @@ from .config import WORKSPACE_DIR
 STAGE_DIR = WORKSPACE_DIR / "wbs"
 PENDING_FILE = STAGE_DIR / "pending.json"
 CHANGES_MD = STAGE_DIR / "changes.md"
-LABELS = {"status": "状態", "start": "開始", "end": "終了", "actual_start": "実績開始", "actual_end": "実績完了"}
+LABELS = {"status": "状態", "start": "開始", "end": "終了", "actual_start": "実績開始", "actual_end": "実績完了", "owner": "担当", "sub_owner": "サブ担当", "note": "備考"}
 _stage_lock = _threading.Lock()
 
 
@@ -548,7 +580,7 @@ def stage(fid: str, sheet: str, row: int, field: str, value: str, reason: str = 
     """Save one edit to pending.json (validated like update()); a later edit of the same cell replaces it."""
     if field not in EDITABLE:
         raise WbsError(f"変更できる項目は {EDITABLE}")
-    if field != "status" and value:
+    if field not in TEXT_FIELDS and value:
         try:
             datetime.strptime(value, "%Y-%m-%d")
         except ValueError as exc:
@@ -659,6 +691,7 @@ def overview(today: date) -> dict[str, Any]:
             sc = sh["schedule"]
             files.append({"id": d["id"], "name": d["name"], "sheet": sh["name"], "total": sc["total"], **sc["counts"],
                           "remaining_effort": sc["remaining_effort"], "deadline": sc["deadline"], "finish": sc["finish"],
+                          "planned_effort": sc["planned_effort"], "earned_effort": sc["earned_effort"], "actual_effort": sc["actual_effort"],
                           "left_bd": sc["left_bd"], "slack": sc["slack"], "late": sc["late"],
                           "bars": [{**b, "group": d["name"]} for b in sc["bars"]]})  # one chart lane per file
             bars = {b["no"]: b for b in sc["bars"]}
@@ -678,6 +711,8 @@ def overview(today: date) -> dict[str, Any]:
     total = lambda k: round(sum(f[k] or 0 for f in files), 2)  # noqa: E731
     return {"files": files, "next": nxt[:15], "overdue": overdue, "changes": changes[:15], "pending": load_pending(),
             "total": total("total"), "done": total("done"), "doing": total("doing"), "remaining_effort": total("remaining_effort"),
+            "planned_effort": total("planned_effort"), "earned_effort": total("earned_effort"),
+            "actual_effort": total("actual_effort") if any(f["actual_effort"] is not None for f in files) else None,
             "deadline": min((f["deadline"] for f in files if f["deadline"]), default=""),
             "over": [f["name"] for f in files if f["deadline"] and f["finish"] and f["finish"] > f["deadline"]],
             "sync_minutes": sync_minutes()}
@@ -690,3 +725,38 @@ def sync_minutes() -> int:
         return max(0, int(cfg.get("sync_minutes", 60)))
     except (TypeError, ValueError):
         return 60
+
+
+# ---------- meeting memo next to the workbook (Excel may be open/locked during the meeting) ----------
+def memo_path(fid: str) -> Path:
+    path = by_id(fid)
+    return path.with_name(f"{path.stem}_会議メモ.md")
+
+
+def read_memo(fid: str) -> str:
+    try:
+        return memo_path(fid).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+
+
+_memo_lock = _threading.Lock()
+
+
+def add_memo(fid: str, text: str, who: str = "") -> dict[str, Any]:
+    """Append one memo line under today's heading (Markdown, readable in Obsidian)."""
+    text = " ".join((text or "").split())[:1000]
+    if not text:
+        raise WbsError("メモが空です")
+    who = " ".join((who or "").split())[:40]
+    p = memo_path(fid)
+    now = datetime.now()
+    with _memo_lock:
+        body = p.read_text(encoding="utf-8") if p.exists() else f"# {by_id(fid).stem} 会議メモ\n"
+        head = f"## {now:%Y-%m-%d}"
+        if head not in body:
+            body = body.rstrip("\n") + f"\n\n{head}\n"
+        who_part = f" **{who}**" if who else ""
+        body = body.rstrip("\n") + f"\n- {now:%H:%M}{who_part} {text}\n"
+        p.write_text(body, encoding="utf-8")
+    return {"memo": body}

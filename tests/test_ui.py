@@ -123,6 +123,21 @@ def test_samples_are_recognised():
     assert (WORKSPACE_DIR / "crm" / "leads" / "L-0001.json").resolve() in ui._sample_paths()
 
 
+def test_calendar_all_past_through_two_months(tmp_path, monkeypatch):
+    from datetime import date, timedelta
+
+    cal = tmp_path / "calendar.json"
+    monkeypatch.setattr(ui, "CALENDAR_JSON", cal)
+    old = (date.today() - timedelta(days=100)).isoformat()
+    cal.write_text(json.dumps({"members": [{"name": "A"}], "entries": [
+        {"date": old, "member": "A", "kind": "有休", "level": "off"}, {"date": "garbage", "member": "A"}]}), encoding="utf-8")
+    out = ui.attendance_calendar(past_all=True, ahead=61)
+    assert out["days"][0]["date"] == old                       # starts at the earliest record
+    assert len(out["days"]) == 100 + 1 + 61 and len(out["entries"]) == 1
+    cal.write_text(json.dumps({"entries": []}), encoding="utf-8")
+    assert len(ui.attendance_calendar(past_all=True, ahead=61)["days"]) == 30 + 1 + 61  # at least 30 days back
+
+
 def test_calendar_window_offset():
     out = ui.attendance_calendar(days=61, offset=-30)
     assert len(out["days"]) == 61 and out["days"][0]["date"] < out["days"][30]["date"]

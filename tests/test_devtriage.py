@@ -85,9 +85,8 @@ def test_disabled_and_guest_cannot_mark_ready(env):
         devreq.update(a["id"], status="ready", guest=True)
     assert devreq.update(a["id"], status="ready")["status"] == "ready"  # the owner can
     env.devreq = {}
-    assert devtriage.run() == {"skipped": True}
-    with pytest.raises(PermissionError):
-        devtriage.start()
+    assert devtriage.run() == {"skipped": True}  # the schedule is off ...
+    assert devtriage.state()["enabled"] is False  # ... but the button (manual run) stays usable
 
 
 def test_app_map_lists_tabs_and_modules():

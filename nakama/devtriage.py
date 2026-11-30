@@ -209,9 +209,10 @@ def state() -> dict[str, Any]:
     return {"enabled": enabled(), "schedule": schedule(), "pending": len(pending()), **(data if isinstance(data, dict) else {})}
 
 
-def run(ids: list[str] | None = None, ask: Ask | None = None) -> dict[str, Any]:
-    """Blocking entry point for the scheduler and the button; one run at a time, result in triage.json."""
-    if not enabled():
+def run(ids: list[str] | None = None, ask: Ask | None = None, manual: bool = False) -> dict[str, Any]:
+    """Blocking entry point for the scheduler and the button; one run at a time, result in triage.json.
+    `enabled` only switches the scheduled run; the button (manual=True) works either way."""
+    if not enabled() and not manual:
         return {"skipped": True}
     if not _lock.acquire(blocking=False):
         return {"skipped": True, "reason": "running"}
@@ -231,7 +232,7 @@ def run(ids: list[str] | None = None, ask: Ask | None = None) -> dict[str, Any]:
 
 def start(ids: list[str] | None = None) -> dict[str, Any]:
     """Dashboard button: triage now in the background."""
-    if not enabled():
-        raise PermissionError("要件定義は無効です（fleet.yaml の devreq.triage.enabled）")
-    threading.Thread(target=run, args=(ids,), name="devreq-triage", daemon=True).start()
+    if _lock.locked():
+        raise RuntimeError("要件定義はいま実行中です")
+    threading.Thread(target=run, args=(ids, None, True), name="devreq-triage", daemon=True).start()
     return {"started": True}
