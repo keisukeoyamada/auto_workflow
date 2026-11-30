@@ -79,10 +79,6 @@ __NAKAMA_ICON_HEAD__
   .dqflow .step.run:not(:disabled):hover .cta { filter: brightness(1.1); }
   .dqflow .step.run:disabled .cta { background: var(--line); color: var(--muted); box-shadow: none; }
   .dqflow .step.link .cta { border: 1px solid var(--accent); color: var(--accent); }
-  .dashhost { margin-bottom: 12px; min-width: 0; }
-  .dashhost .dashbar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
-  .dashhost[hidden], .dashhost [hidden] { display: none; }
-  @media (max-width: 640px) { .dashhost { max-width: 100%; overflow-x: hidden; } .dashhost .dash { display: block; } .dashhost .dash > * { margin-bottom: 8px; } }
   /* phone: the request list becomes one card per request (no sideways scroll):
      row 1 = id / status / who, then the text, your instruction and Claude's memo full width */
   @media (max-width: 640px) {
@@ -594,10 +590,10 @@ __NAKAMA_ICON_HEAD__
     body.mob .mt-body .tiles { grid-template-columns: 1fr; gap: 6px; margin: 0; }
     body.mob .mt-body .tile { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; }
     body.mob .mt-body .tile .value { font-size: 18px; }
-    body.mob .mt-body .tiles.home-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
-    body.mob .mt-body .tiles.home-tiles .tile { aspect-ratio: 1 / 1; min-height: 0; flex-direction: column; justify-content: center; padding: 4px; }
-    body.mob .mt-body .tiles.home-tiles .tile .label { font-size: 11px; }
-    body.mob .mt-body .tiles.home-tiles .tile .value { font-size: 20px; }
+    body.mob .mt-body .tiles.home-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 0; }
+    body.mob .mt-body .tiles.home-tiles .tile { aspect-ratio: 1 / 1; min-height: 0; flex-direction: column; justify-content: center; padding: 2px; }
+    body.mob .mt-body .tiles.home-tiles .tile .label { font-size: 10px; line-height: 1.15; -webkit-line-clamp: 2; }
+    body.mob .mt-body .tiles.home-tiles .tile .value { font-size: 16px; }
     body.mob .mt-body { padding: 0 8px 6px; }
     body.mob #mhome { gap: 6px; }
     body.mob .mt-credit { display: flex; align-items: center; gap: 8px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); padding: 6px 8px 6px 4px; }
@@ -681,7 +677,6 @@ __NAKAMA_ICON_HEAD__
 <div id="nav" class="navwrap"></div>
 <div id="deploybar"></div>
 <div id="desc" class="tabdesc"></div>
-<section id="dashhost" class="dashhost" hidden></section>
 <main id="main"></main>
 <footer id="sysinfo"></footer>
 <div id="toast"></div>
@@ -1304,27 +1299,8 @@ function nowRunning(o) {
   if (!agents.length && !jobs.length) return "";
   return `<div class="nowbox"><div class="cal-legend" style="margin:0 0 4px;font-weight:600">いま動いているもの</div>${agents.join("")}${jobs.join("")}</div>`;
 }
-// The dashboard also sits above 設定 / 要望 / 使い方 (owner only). It lives in #dashhost, outside #main,
-// so re-rendering it never touches an edit form. Only the visible tab fetches (one renderHome at a time).
-const DASH_EMBED_TABS = ["settings", "devreq", "guide"];
-const dashOn = () => state.tab === "home" || !!state.dashEmbed;
-function syncDashHost() {
-  const host = document.getElementById("dashhost"); if (!host) return;
-  const on = !GUEST_TABS.length && !ONLY && DASH_EMBED_TABS.includes(state.tab);
-  state.dashEmbed = on;
-  if (!on) { host.hidden = true; host.innerHTML = ""; return; }
-  const open = store.get("dashEmbedOpen") !== "0";
-  host.hidden = false;
-  if (!host.querySelector("#dashbody")) host.innerHTML = '<div class="dashbar"><button class="btn" id="dash-toggle" aria-expanded="true"></button><span class="cal-legend" style="margin:0">ダッシュボード（home と同じ内容）</span></div><div id="dashbody"></div>';
-  const b = host.querySelector("#dash-toggle");
-  b.textContent = open ? "▼ ダッシュボードを閉じる" : "▶ ダッシュボードを開く"; b.setAttribute("aria-expanded", open ? "true" : "false");
-  const body = host.querySelector("#dashbody"); body.hidden = !open;
-  if (!open) body.innerHTML = ""; else renderHome();
-}
 function renderHome() {
   const o = state.overview; if (!o) return;
-  const embed = state.tab !== "home";
-  const target = embed ? document.getElementById("dashbody") : document.getElementById("main"); if (!target) return;
   const pct = o.budget ? Math.min(100, o.spent / o.budget * 100) : 0;
   const tile = (label, value, tab, extra = "") =>
     `<div class="tile" data-tab="${tab}"><div class="label">${label}</div><div class="value">${value}</div>${extra}</div>`;
@@ -1338,7 +1314,7 @@ function renderHome() {
       <td class="num">${usd(a.cost_today)}</td>
       <td><button class="btn" data-run="${esc(a.name)}" ${a.running ? "disabled" : ""}>今すぐ実行</button></td>
     </tr>`).join("");
-  target.innerHTML = `
+  document.getElementById("main").innerHTML = `
     <div class="tiles home-tiles">
       ${tile("レビュー待ちの下書き", o.counts.drafts, "drafts")}
       ${tile("要対応（open）", o.counts.action_items_open, "action_items")}
@@ -1383,11 +1359,11 @@ function renderHome() {
       <div class="card small" style="grid-area:sched"><h2>今日のスケジュール <a href="#settings" data-tab="settings" class="cal-legend" style="font-weight:400">cron の読み方</a></h2><div id="sched">${state.cache.sched || '<div class="empty">読み込み中…</div>'}</div></div>
       <div class="card" style="grid-area:recent"><h2>最新レポート</h2><div id="recent" class="md">${state.cache.recent || '<div class="empty">読み込み中…</div>'}</div></div>
     </div>`;
-  if (isMobile() && !embed) mobilizeHome(o);
+  if (isMobile()) mobilizeHome(o);
   fillCalendar("calstrip", calendarStrip).then(() => setMobileSummary("cal", state.calSummary));
   loadNotifications();
   loadMemos();
-  if (isMobile() && !embed) loadMobile().then(changed => { if (changed && state.tab === "home") renderHome(); });
+  if (isMobile()) loadMobile().then(changed => { if (changed && state.tab === "home") renderHome(); });
   api("/api/brief").then(b => {
     const html = b.content ? renderMarkdown(b.content) : '<div class="empty">まだありません（平日 8:30 に Asa が作成。「今すぐ作る」でも可）</div>';
     state.cache.brief = html;
@@ -1746,7 +1722,7 @@ async function refreshTaskList() {
 async function refreshAfterTaskChange() {
   state.cache.tasklist = ""; state.cache.taskmini = "";
   if (state.tab === "tasks") return refreshTaskList();
-  if (dashOn()) {
+  if (state.tab === "home") {
     try {
       const r = await api("/api/tasks/all");
       const html = `<div class="cal-legend" style="margin:0 0 4px">今日は ${r.bd ? r.bd + " 営業日目" : (r.holiday ? "祝日（" + esc(r.holiday) + "）" : "休日")}／${r.bd_total}・🗂 Planner 🔁 ルーティン</div>` +
@@ -2033,7 +2009,7 @@ function applyFilter(table) {
 }
 function addFilter(table) {
   const dataRows = table.rows.length - 1;
-  if (table.dataset.filtered || dataRows < 4 || dashOn()) return;  // keep the dashboard squares compact
+  if (table.dataset.filtered || dataRows < 4 || state.tab === "home") return;  // keep the dashboard squares compact
   table.dataset.filtered = "1";
   table.dataset.tid = tableId(table);
   const f = state.filters[table.dataset.tid] || {};
@@ -4069,7 +4045,6 @@ async function render() {
   navRecord();  // for the 戻る button
   document.getElementById("desc").textContent = tab.desc || "";
   renderHeader();
-  syncDashHost();
   if (tab.id === "home") renderHome();
   else if (tab.id === "log") renderLog();
   else if (tab.id === "guide") renderGuide();
@@ -4163,7 +4138,8 @@ function renderBottomNav(byId, badge, active) {
     return `<button data-tab="${state.groupLast?.[g.id] || g.tabs.find(id => byId[id])}" class="${g === active && !state.moreOpen ? "active" : ""}"><span class="ic">${icons[g.id] || ""}</span>${esc(g.label)}${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   }).join("") + (rest.length ? `<button data-mmore="1" class="${moreOn ? "active" : ""}"><span class="ic">☰</span>その他</button>` : ""));
   setHTMLCached("moresheet", rest.map(g => `<div class="mg"><div class="mgt">${esc(g.label)}</div><div class="mgb">${
-    g.tabs.filter(id => byId[id]).map(id => `<button data-tab="${id}" class="${state.tab === id ? "active" : ""}">${esc(byId[id].label)}</button>`).join("")}</div></div>`).join(""));
+    // phone only: 「ダッシュボード」 sits at the very bottom, in the same row as 要望 (last group), without changing GROUPS
+    g.tabs.concat(g === rest[rest.length - 1] && byId.home ? ["home"] : []).filter(id => byId[id]).map(id => `<button data-tab="${id}" class="${state.tab === id ? "active" : ""}">${esc(byId[id].label)}</button>`).join("")}</div></div>`).join(""));
   sheet.classList.toggle("show", !!state.moreOpen);
 }
 function closeMore() { state.moreOpen = false; const s = document.getElementById("moresheet"); if (s) s.classList.remove("show"); }
@@ -4306,7 +4282,7 @@ async function refreshOverview(force = false) {
   const changed = force || key !== state.overviewKey;
   state.overview = o; state.overviewKey = key;
   renderHeader();                                   // only patches what differs (see setHTML)
-  if (changed && dashOn()) renderHome();
+  if (changed && state.tab === "home") renderHome();
 }
 
 // ---------- quick bar: pinned tabs + 「その他」(search all tabs) + back + what is running ----------
@@ -4756,7 +4732,7 @@ document.addEventListener("click", async ev => {
     return;
   }
   if (t.dataset.note && !ev.target.closest("a")) {
-    if (dashOn()) { state.tab = "tasks"; location.hash = "tasks"; await render(); }
+    if (state.tab === "home") { state.tab = "tasks"; location.hash = "tasks"; await render(); }
     openNotes(t.dataset.note, t.dataset.notetitle); return;
   }
   if (t.id === "note-save") {
@@ -4939,10 +4915,6 @@ document.addEventListener("click", async ev => {
     return;
   }
   if (t.id === "logreload") renderLog();
-});
-document.addEventListener("click", ev => {
-  if (!ev.target.closest("#dash-toggle")) return;
-  store.set("dashEmbedOpen", store.get("dashEmbedOpen") === "0" ? "1" : "0"); syncDashHost();
 });
 window.addEventListener("hashchange", () => { state.tab = location.hash.slice(1) || "home"; render(); });
 

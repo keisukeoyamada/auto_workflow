@@ -126,5 +126,5 @@ def test_home_tiles_square_three_columns_scoped():
     assert html.count('class="tiles home-tiles"') == 1  # other tabs keep plain .tiles
     assert ".tiles.home-tiles { grid-template-columns: repeat(3, minmax(0, 150px))" in html
     assert ".tiles.home-tiles .tile { aspect-ratio: 1 / 1" in html
-    assert "body.mob .mt-body .tiles.home-tiles { grid-template-columns: repeat(3, minmax(0, 1fr))" in html
+    assert "body.mob .mt-body .tiles.home-tiles { grid-template-columns: repeat(5, minmax(0, 1fr))" in html
     assert "home-tiles .tile { order" not in html  # display order is left untouched

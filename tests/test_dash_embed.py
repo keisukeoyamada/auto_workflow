@@ -1,28 +1,23 @@
-"""Dashboard embedded above 設定 / 要望 / 使い方 (owner only) - static checks on index.html."""
-import re
+"""Phone: 「ダッシュボード」 is a tab next to 要望 (bottom of the tab list), not embedded in 要望; tiles are 5 columns."""
 from pathlib import Path
 
 HTML = (Path(__file__).resolve().parents[1] / "nakama" / "static" / "index.html").read_text(encoding="utf-8")
 
 
-def test_host_sits_outside_main():
-    assert HTML.index('id="dashhost"') < HTML.index('<main id="main">')
+def test_dashboard_is_not_embedded_in_other_tabs():
+    for word in ("dashhost", "DASH_EMBED_TABS", "syncDashHost", "dashOn", "dash-toggle"):
+        assert word not in HTML
 
 
-def test_embed_tabs_are_owner_only():
-    assert 'const DASH_EMBED_TABS = ["settings", "devreq", "guide"]' in HTML
-    assert "!GUEST_TABS.length && !ONLY && DASH_EMBED_TABS.includes(state.tab)" in HTML
+def test_phone_sheet_puts_dashboard_last_in_request_group():
+    assert 'g === rest[rest.length - 1] && byId.home ? ["home"] : []' in HTML
+    # PC grouping is unchanged: home stays only in its own group
+    assert '{ id: "g-sys", label: "設定", tabs: ["settings", "devreq", "guide"] }' in HTML
+    assert '{ id: "g-home", label: "ダッシュボード", tabs: ["home"] }' in HTML
 
 
-def test_toggle_state_is_remembered_and_closed_skips_fetch():
-    assert 'store.get("dashEmbedOpen")' in HTML and 'store.set("dashEmbedOpen"' in HTML
-    assert 'if (!open) body.innerHTML = ""; else renderHome();' in HTML
-
-
-def test_refresh_follows_visible_tab_only():
-    assert "if (changed && dashOn()) renderHome();" in HTML
-    assert len(re.findall(r"setInterval\(refreshOverview", HTML)) == 1
-
-
-def test_mobile_css_has_no_sideways_scroll():
-    assert ".dashhost { max-width: 100%; overflow-x: hidden; }" in HTML
+def test_phone_tiles_are_five_columns_and_small():
+    assert "body.mob .mt-body .tiles.home-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px;" in HTML
+    assert "-webkit-line-clamp: 2;" in HTML
+    # PC rule untouched
+    assert ".tiles.home-tiles { grid-template-columns: repeat(3, minmax(0, 150px));" in HTML
