@@ -43,8 +43,19 @@ def test_status_visuals_and_reduced_motion():
     css = html[html.index("quick bar (all tabs)") : html.index("</style>")]
     assert ".qstat.run" in css and ".qstat.wait" in css and "linear-gradient" in css and "box-shadow" in css
     assert "@media (prefers-reduced-motion: reduce)" in css and "animation: none" in css
-    assert "AI が対応中" in html and "デプロイ待ち" in html
+    assert "実行中" in html and "デプロイ中" in html
     assert 'content: "⏳ "' in css  # not colour alone
+
+
+def test_status_strip_on_top_single_line_and_replaces_bottom_chips():
+    html = _html()
+    css = html[html.index("quick bar (all tabs)") : html.index("</style>")]
+    assert '<div id="sbar"' in html and html.index('id="sbar"') < html.index("<header>")
+    assert "#sbar.show" in css and "position: sticky; top: 0" in css and "overflow-x: auto" in css and "flex-wrap: nowrap" in css
+    assert "#sbar { display: none; }" in css  # hidden when nothing is running
+    assert "qstats" not in html  # the old chips inside the bottom bar are gone
+    body = html[html.index("function renderStatusBar") : html.index("function fitQuickBar")]
+    assert "runningItems(" in body and "guest" in body  # guests get no strip (their overview has no agents)
 
 
 # ---- behaviour: run the real functions from index.html with node (skipped when node is missing) ----
