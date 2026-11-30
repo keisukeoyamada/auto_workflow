@@ -8,6 +8,7 @@ import sys
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
+from . import spaces
 from .config import ConfigError, load_fleet
 from .runner import run_agent
 from .spawn import spawn_agent
@@ -57,7 +58,7 @@ def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
     fleet = load_fleet()
     grace = int(fleet.limits.get("misfire_grace_seconds") or 3600)
     rongo_cfg = fleet.rongo or {}
-    if rongo_cfg.get("enabled"):  # not an agent: one short Claude call per chapter, a few chapters ahead
+    if spaces.feature_on("rongo", rongo_cfg):  # not an agent: one short Claude call per chapter, a few chapters ahead
         from .personal.rongo import DEFAULT_SCHEDULE
 
         scheduler.add_job(_rongo_job, CronTrigger.from_crontab(str(rongo_cfg.get("schedule") or DEFAULT_SCHEDULE),
@@ -150,7 +151,7 @@ def _reminders() -> None:
     except (OSError, json.JSONDecodeError):
         sent = {}
     key = f"overtime-{now.date().isoformat()}"
-    if overtime.reminder_due(now) and key not in sent:
+    if spaces.has("work") and overtime.reminder_due(now) and key not in sent:
         result = notify_all(fleet.notify, "今日の残業申請を上げてください（ダッシュボードの 勤怠 > 残業 で申請文をコピーできます）", "🕕 残業申請")
         sent[key] = now.isoformat(timespec="minutes")
         sent_file.write_text(json.dumps(sent, indent=1), encoding="utf-8")
@@ -166,7 +167,7 @@ def build_scheduler() -> BlockingScheduler:
     scheduler.add_job(_reminders, "interval", minutes=5, id=REMIND_JOB_ID)
     from .work.wbs import sync_minutes
 
-    if sync_minutes():
+    if spaces.has("work") and sync_minutes():
         scheduler.add_job(_wbs_sync, "interval", minutes=sync_minutes(), id=WBS_SYNC_JOB_ID)
     return scheduler
 

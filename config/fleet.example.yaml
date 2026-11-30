@@ -2,6 +2,10 @@
 # Copy to config/fleet.yaml (`python -m nakama init` does this) and edit.
 # config/fleet.yaml is gitignored, so personal values never get committed.
 
+# スペース: work | personal | family（書かなければ全スペースを 1 つで表示。docs/GUIDE.md「スペース」）
+# space: work
+# space_links:               # ほかのスペースの URL（上の切り替えから開ける）
+#   family: http://nas.local:8767
 timezone: Asia/Tokyo
 
 # Which credential the agents use:
@@ -244,7 +248,7 @@ agents:
 #     budget_usd: 3            # 1 件あたりの上限（API 換算）
 #     rounds: 3                # テスト・レビューで差し戻す回数
 
-# 家事タブ（Personal）: 家事分担ホワイトボード。データと写真は workspace/kaji/（Git 対象外）
+# 家事タブ（Family スペース）: 家事分担ホワイトボード。データと写真は workspace/kaji/（Git 対象外）
 # kaji:
 #   enabled: true
 #   members:                   # 2 人。ボードに書く K / Y の順

@@ -196,9 +196,44 @@ status: new
   4. `fleet.yaml` に `private_mcp: {enabled: true, services: [gmail, calendar]}` を書く。
 - 無効にするには `enabled: false` にする（または `private-mcp.yaml` かトークンを消す）。
 
+### スペース（Work / Personal / Family）
+
+画面のいちばん上で **Work・Personal・Family** の 3 つに分かれ、その下にそれぞれのタブが並びます。
+
+| スペース | 主な中身 | 動かす場所 |
+|---|---|---|
+| 💼 Work | タスク・WBS・定例・勤怠・営業・記録 | 会社 PC |
+| 🌱 Personal | 自分のタスク（Work と同じ仕組み・データは別）・論語・プライベートのメール/予定 | 自宅 NAS（`nakama` コンテナ） |
+| 🏡 Family | 家事ボード・クレジット精算 | 自宅 NAS（`family` コンテナ） |
+
+設定・要望・使い方はどのスペースにも出ます。
+
+- **どのスペースを動かすか**は `config/fleet.yaml` の `space: work`（または環境変数 `NAKAMA_SPACE`。こちらが優先）で決めます。**書かなければ全スペースを 1 つで表示**します（分ける前と同じ動き）。
+- 1 つのスペースだけを動かすと、ほかのスペースのタブ・通知（残業・定例・WBS など）・定期実行は出ません。
+- ほかのスペースの URL を `space_links` に書くと、上の切り替えからそちらを開けます。
+
+  ```yaml
+  space: personal
+  space_links:
+    family: http://nas.local:8767
+  ```
+
+- コードも同じ分け方です: `nakama/work/`・`nakama/personal/`・`nakama/family/` に各スペースだけの機能、`nakama/` 直下は共通部分（タスク・ノート・通知・チャット・画面など）。
+
+#### NAS で Personal と Family を分ける
+
+Family のコンテナには、仕事や個人のデータを置きません（`./family/` だけを見ます）。
+
+1. `mkdir -p family/config family/workspace family/logs`（root ではなく自分のユーザーで）
+2. `cp config/fleet.family.example.yaml family/config/fleet.yaml` して、家事の人の名前などを直す。今の `config/fleet.yaml` の `kaji:`・`credit:` をそのまま移すのが早いです。
+3. 今のデータを移す: `cp -a workspace/kaji workspace/credit family/workspace/`
+4. `.env` に `COMPOSE_PROFILES=family`（devbox も使うなら `devbox,family`）、`NAKAMA_SPACE=personal`、`FAMILY_UI_PASSWORD` と `FAMILY_UI_GUEST_PASSWORD` を書く。
+5. `docker compose up -d` → Family は `http://localhost:8767`（LAN や Tailscale に出すときは `compose.override.yaml` でポートを足す）。
+6. 動いたら、Personal 側の `config/fleet.yaml` の `kaji`・`credit` を `enabled: false` にし、`NAKAMA_UI_GUEST_TABS` からも外します。
+
 ### Personal タブ（個人用の機能・任意）
 
-「Personal」グループには、使う人ごとに好きな機能を持たせられます。最初は「概要」タブだけで、`config/fleet.yaml` で機能を有効にするとタブが増えます。
+Personal スペースのホーム（「概要」タブ）には、使う人ごとに好きな機能を持たせられます。`config/fleet.yaml` で機能を有効にするとタブが増えます。
 
 1. `config/fleet.yaml` に機能名のブロックを書き、`enabled: true` にする。
 
@@ -208,10 +243,10 @@ status: new
      # 機能固有の設定はここに
    ```
 
-2. Nakama を再起動すると「Personal」の下にタブが出ます。
+2. Nakama を再起動すると、その機能のスペース（論語は Personal、家事・精算は Family）にタブが出ます。
 
 - 個人データは `workspace/` の下（Git 対象外）に置かれます。設定ファイル `config/fleet.yaml` もコミットされません。
-- 新しい機能を足すときは、画面の `TABS` に `feature: "<機能名>"` を付けたタブを追加し、`GROUPS` の `g-personal` に並べます。
+- 新しい機能を足すときは、コードを `nakama/<スペース>/` に置き、画面の `TABS` に `feature: "<機能名>"` を付けたタブを追加して、そのスペースのグループ（`g-personal` / `g-family` など）に並べます。サーバー側は `nakama/spaces.py` の `FEATURE_SPACE` に機能名とスペースを足します。
 
 #### 家事ボード（`kaji`）
 

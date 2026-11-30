@@ -51,10 +51,12 @@ def _enabled_features() -> set[str]:
     from .family import credit
     from .personal import rongo
 
+    from . import spaces
+
     out = set()
-    if credit.enabled():
+    if spaces.feature_on("credit", credit.config()):
         out.add("credit")
-    if rongo.config().get("enabled"):
+    if spaces.feature_on("rongo", rongo.config()):
         out.add("rongo")
     return out
 

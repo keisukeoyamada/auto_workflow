@@ -1,0 +1,22 @@
+# Family space (compose service `family`): copy to family/config/fleet.yaml and edit.
+# No agents run here: only the household tabs. See docs/GUIDE.md「スペース」.
+space: family
+timezone: Asia/Tokyo
+owner: {name: "Owner"}
+limits: {}
+notify: {}
+connectors: {}
+agents: {}
+
+kaji:
+  enabled: true
+  members:                 # 2 people, in the order of the letters on the board (sample names: replace)
+    - {label: "A", color: green}
+    - {label: "B", color: pink}
+
+credit:
+  enabled: true
+
+# The other spaces, for the switcher at the top (optional)
+# space_links:
+#   personal: http://nas.local:8766

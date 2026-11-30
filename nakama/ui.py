@@ -35,7 +35,7 @@ from urllib.parse import quote as url_quote
 from zoneinfo import ZoneInfo
 
 from .config import AGENTS_DIR, KNOWLEDGE_DIR, LOGS_DIR, ROOT, SAMPLES_DIR, TEMPLATES_DIR, WORKSPACE_DIR, ConfigError, load_fleet
-from . import chat, cronja
+from . import chat, cronja, spaces
 from .todo_note import NoteError
 from .vault import VaultError
 from .work.wbs import WbsError
@@ -346,9 +346,10 @@ def overview(samples: bool = True) -> dict:
         },
         "has_ticketing": bool((fleet.ticketing or {}).get("base")),
         "version": build_info() | {"check": deploy_check()},
-        "features": {"credit": bool((fleet.credit or {}).get("enabled")),
-                     "rongo": bool((fleet.rongo or {}).get("enabled")),
-                     "kaji": bool((getattr(fleet, "kaji", None) or {}).get("enabled"))},
+        "features": {"credit": spaces.feature_on("credit", fleet.credit),
+                     "rongo": spaces.feature_on("rongo", fleet.rongo),
+                     "kaji": spaces.feature_on("kaji", fleet.kaji)},
+        **spaces.info(),
         "queues": _queues(fleet, samples),
         "checks": _checks_nonblocking(datetime.now(tz).date()),
     }
@@ -1663,9 +1664,12 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
         return _task_link(str((state.get(_norm_title(title)) or {}).get("id") or ""))
 
     items: list[dict] = []
+    at_work = spaces.has("work")
 
     def add(kind: str, title: str, *, key: str, when: str = "", detail: str = "", link: str = "",
             tab: str = "", path: str = "", group: str = "", extra: list | None = None, draft: str = "") -> None:
+        if kind in spaces.WORK_NOTICES and not at_work:
+            return
         nid = _nid(kind, key, title)
         items.append({"id": nid, "kind": kind, "title": title, "when": when, "detail": detail, "link": link,
                       "tab": tab, "path": path, "group": group, "extra": extra or [], "acked": nid in acks, "draft": draft})
@@ -1728,7 +1732,7 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
     from .work import overtime  # 18:00 overtime reminder (code, not an agent)
 
     now = datetime.now(ZoneInfo(load_fleet().timezone))
-    if overtime.reminder_due(now):
+    if at_work and overtime.reminder_due(now):
         act = _ttl(("today-activity", now.date().isoformat()), 300, lambda: today_activity(now.date()))
         seen = "\n".join("・" + x for x in act["lines"][:10])
         add("overtime", f"残業申請を上げてください（{now:%m/%d}）", key=f"overtime-{now.date().isoformat()}",
@@ -1764,7 +1768,7 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
             detail="お昼に行くときに Claude Code へ「昼休み行く」と伝えると、未対応の要望をまとめて反映しておきます。")
 
     hm = now.strftime("%H:%M")
-    if bizdays.is_business_day(today):
+    if at_work and bizdays.is_business_day(today):
         _meeting_prompt_notices(add, now)
         live_tasks = [t for t in _ttl(("notif-tasks", today.isoformat()), 300, lambda: unified_tasks())["tasks"]
                       if t["status"] not in ("done", "skip") and t.get("due") and t["due"] <= today.isoformat()] if "15:00" <= hm else []
@@ -2518,7 +2522,7 @@ def guest_overview(tabs: list[str]) -> dict:
     return {"now": datetime.now(tz).isoformat(timespec="minutes"), "timezone": fleet.timezone, "owner": "",
             "auth": "", "has_samples": False, "budget": 0, "spent": 0, "agents": [], "counts": {},
             "queues": {}, "has_ticketing": False, "features": {t: True for t in tabs}, "guest": True,
-            "deploy": deploy_state()}
+            "deploy": deploy_state(), **spaces.info()}
 
 
 class _Handler(BaseHTTPRequestHandler):

@@ -87,6 +87,8 @@ class Fleet:
     devreq: dict[str, Any] = field(default_factory=dict)  # 要望 tab: triage (requirements by Claude, off by default)
     private_mcp: dict[str, Any] = field(default_factory=dict)  # private Gmail/Calendar cards (off by default; nakama/personal/private_mcp.py)
     ui_users: dict[str, Any] = field(default_factory=dict)  # display name / colour per login (owner, guest)
+    space: str = ""  # work | personal | family; empty = all spaces in one instance (nakama/spaces.py)
+    space_links: dict[str, Any] = field(default_factory=dict)  # other spaces' URLs for the switcher
 
 
 def _first_existing(*paths: Path) -> Path | None:
@@ -141,6 +143,8 @@ def load_fleet(path: Path | None = None) -> Fleet:
         devreq=raw.get("devreq") or {},
         private_mcp=raw.get("private_mcp") or {},
         ui_users=raw.get("ui_users") or {},
+        space=str(raw.get("space") or ""),
+        space_links=raw.get("space_links") or {},
         timezone=raw.get("timezone", "UTC"),
         owner=raw.get("owner") or {},
         limits=raw.get("limits") or {},
