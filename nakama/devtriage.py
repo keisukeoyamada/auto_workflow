@@ -27,7 +27,7 @@ from .config import ROOT, WORKSPACE_DIR, load_fleet
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SCHEDULE = "45 6,11,19 * * *"  # morning, noon, evening
+DEFAULT_SCHEDULE = "0 * * * *"  # hourly; override with schedule in config
 DEFAULT_MODEL = "claude-sonnet-5-5"
 DEFAULT_MAX = 5
 TARGET = ("open", "partial", "consult")
