@@ -12,6 +12,8 @@ Stored in workspace/dev/requests.json (git-ignored):
   The guest can use family requests fully (status, reply to the memo) but never sees or touches the others.
   attachments = screenshot file names (owner only), stored in workspace/dev/attachments/ under random names
   triage = the requirements Claude wrote (devtriage.py): {summary, size, questions, spec, hash, at}
+  turns = [{n, questions, answers, asked, answered}] deep-dive Q&A, one entry per round trip (Claude asks, the owner
+  answers = 1 turn). Rows saved before this have none: turns() reads their triage questions + instruction as turn 1.
   impl = what the devbox did (devimpl.py): {state: queued|pr|merged|closed|failed, number, url, error, at}
 """
 from __future__ import annotations
@@ -158,12 +160,58 @@ def update(rid: str, status: str | None = None, note: str | None = None,
     return row
 
 
-def set_triage(rid: str, triage: dict[str, Any]) -> dict[str, Any]:
-    """Store Claude's requirements on a request. Questions -> 要相談; answered (no questions) -> back to オープン."""
+def turns(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """The Q&A turns of a request. Old rows (no `turns`) read as turn 1: the stored questions and the 指示 as its answer."""
+    saved = row.get("turns")
+    if isinstance(saved, list) and saved:
+        return [t for t in saved if isinstance(t, dict)]
+    qs = [str(q) for q in ((row.get("triage") or {}).get("questions") or [])]
+    if not qs:
+        return []
+    answer = str(row.get("instruction") or "").strip()
+    return [{"n": 1, "questions": qs, "answers": [answer] + [""] * (len(qs) - 1),
+             "asked": (row.get("triage") or {}).get("at", ""), "answered": row.get("updated", "") if answer else ""}]
+
+
+def with_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """For the page: each row with its turns filled in (nothing is written)."""
+    return [r | {"turns": turns(r)} if turns(r) else r for r in rows]
+
+
+def answer_turn(rid: str, n: int, answers: list[str]) -> dict[str, Any]:
+    """Save the answers (one per question) to turn n. Only the latest turn can be answered; older ones stay as they were."""
     rows = load()
     row = next((r for r in rows if r["id"] == rid), None)
     if row is None:
         raise ValueError(f"unknown request: {rid}")
+    ts = turns(row)
+    if not ts or int(n) != ts[-1].get("n"):
+        raise ValueError("回答できるのは最新のターンだけです")
+    last = ts[-1]
+    size = len(last.get("questions") or [])
+    cleaned = [str(a).strip()[:1000] for a in (answers or [])][:size]
+    last["answers"] = cleaned + [""] * (size - len(cleaned))
+    last["answered"] = datetime.now().isoformat(timespec="minutes") if any(cleaned) else ""
+    row["turns"] = ts
+    row["updated"] = datetime.now().isoformat(timespec="minutes")
+    _save(rows)
+    return row
+
+
+def set_triage(rid: str, triage: dict[str, Any]) -> dict[str, Any]:
+    """Store Claude's requirements on a request. Questions -> 要相談; answered (no questions) -> back to オープン.
+    New questions are appended as the next turn (old rows: turn 1 is made from the previous triage first)."""
+    rows = load()
+    row = next((r for r in rows if r["id"] == rid), None)
+    if row is None:
+        raise ValueError(f"unknown request: {rid}")
+    ts = turns(row)
+    new_qs = list(triage.get("questions") or [])
+    if new_qs and not (ts and ts[-1].get("questions") == new_qs and not any(ts[-1].get("answers") or [])):
+        ts.append({"n": (ts[-1].get("n", len(ts)) if ts else 0) + 1, "questions": new_qs,
+                   "answers": [""] * len(new_qs), "asked": triage.get("at", ""), "answered": ""})
+    if ts:
+        row["turns"] = ts
     row["triage"] = triage
     if triage.get("questions") and row.get("status") in ("open", "partial"):
         row["status"] = "consult"
