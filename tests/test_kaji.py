@@ -191,6 +191,24 @@ def test_new_week_carries_over_the_magnets_left_on_the_board(cfg):
         kaji.new_week("2026-12-14", KEI, carry="x")
 
 
+def test_suggestions_come_from_recent_weeks_and_can_be_dismissed(cfg):
+    def week(ws, entries):
+        end = (kaji.date.fromisoformat(ws) + kaji.timedelta(days=6)).isoformat()
+        _put({"week_start": ws, "week_end": end, "tasks": ["料理", "玄関"], "entries": entries, "plans": [], "updated": "u"})
+    week("2026-11-02", [{"day": "M", "task": "料理", "person": "Y", "minutes": 40}])
+    week("2026-11-09", [{"day": "M", "task": "料理", "person": "Y", "minutes": 30}, {"day": "S", "task": "玄関", "person": "K"}])
+    week("2026-11-16", [{"day": "M", "task": "料理", "person": "K", "minutes": 20}])
+    week("2026-11-23", [{"day": "M", "task": "料理", "person": "K"}])
+    week("2026-11-30", [])
+    # 料理 on Monday: done all 4 weeks, 2-2 tie -> K (the most recent); K's median 20 min. 玄関: 1 of 4 weeks, not enough
+    assert kaji.suggestions("2026-11-30") == [{"task": "料理", "day": "M", "person": "K", "weeks": 4, "of": 4, "minutes": 20}]
+    saved = kaji.save_week("2026-11-30", {"tasks": ["料理", "玄関"], "dismissed": ["料理|M"]}, "u", KEI)
+    assert saved["dismissed"] == ["料理|M"] and kaji.suggestions("2026-11-30") == []
+    assert "💡 おすすめを外す 1 個" in saved["history"][0]["changes"]
+    # a week already over gets no suggestions in the view
+    assert kaji.week_view("2026-11-23")["suggest"] == []
+
+
 def test_disabled_tab_refuses_writes(cfg):
     cfg.kaji = {}
     with pytest.raises(PermissionError):

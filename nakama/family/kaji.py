@@ -5,6 +5,9 @@ The real board at home: rows = chores, columns = Mon..Sun, then a "Done" column.
 - Do it: move the magnet to the Done column and write K / Y in the cell    -> the plan becomes an entry
   (same id) that keeps its minutes and the original plan; the magnet is drawn in the Done column.
 - A magnet still on the board at the end of the week = planned, not done; a new week carries it over.
+- Suggested magnets: from the last few weeks of what was actually done, the board proposes who takes which
+  cell (`suggest` in the week view, computed, never stored). Tapping one makes it a plan; erasing one adds the
+  cell to `dismissed` so it is not proposed again that week.
 - Older weeks (and photo reads) also have plain letters (`entries` without a plan), Done-column magnets
   without a chore (`done_magnets`) or only a per-person total (`minutes_total`).
 
@@ -43,6 +46,7 @@ DEFAULT_MODEL = "claude-opus-5-5"  # handwriting on a photo: the stronger model 
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_TASKS, MAX_ITEMS, MAX_MINUTES = 40, 400, 600
 BOARD_KEYS = ("tasks", "entries", "plans", "done_magnets", "minutes_total", "unfinished", "notes")
+SUGGEST_WEEKS = 4  # suggestions look at this many weeks before the one shown
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
 _lock = threading.Lock()
@@ -212,6 +216,9 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         out.append("📝 未実施を更新")
     if (old.get("notes") or "") != (new.get("notes") or ""):
         out.append("📝 メモを更新")
+    gone_sug = set(new.get("dismissed") or []) - set(old.get("dismissed") or [])
+    if gone_sug:
+        out.append(f"💡 おすすめを外す {len(gone_sug)} 個")
     return out
 
 
@@ -254,6 +261,61 @@ def aggregate(w: dict[str, Any]) -> dict[str, Any]:
             "unfinished": plans_open + len(w.get("unfinished") or [])}
 
 
+# ---------- suggestions ----------
+
+def _median(vals: list[int]) -> int | None:
+    if not vals:
+        return None
+    v = sorted(vals)
+    return v[len(v) // 2] if len(v) % 2 else round((v[len(v) // 2 - 1] + v[len(v) // 2]) / 2)
+
+
+def suggestions(ws: str, w: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Magnets to propose for a week, from the last SUGGEST_WEEKS weeks before it.
+    A cell (chore x day) is proposed when it was done in at least half of those weeks; the person is the one
+    who did it most often there (a tie goes to whoever did it most recently); the minutes are that person's
+    median for the chore (else anyone's). Cells already planned / done, or dismissed this week, are skipped."""
+    ws = _week_ok(ws)
+    w = w if w is not None else _load(ws)
+    past = [x for x in _all_weeks() if x.get("week_start", "") < ws][-SUGGEST_WEEKS:]
+    if not past:
+        return []
+    cell_weeks: dict[tuple[str, str], int] = defaultdict(int)  # weeks in which anyone did the cell
+    by_person: dict[tuple[str, str], dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))  # -> week indexes
+    mins: dict[tuple[str, str], list[int]] = defaultdict(list)  # (chore, person) -> minutes
+    for i, pw in enumerate(past):
+        done: set[tuple[str, str, str]] = set()
+        for e in pw.get("entries") or []:
+            people = [p for p in _people(e.get("person", "")) if p in ("K", "Y")]
+            for p in people:
+                done.add((e.get("task", ""), e.get("day", ""), p))
+                if e.get("minutes"):
+                    mins[(e.get("task", ""), p)].append(int(e["minutes"]))
+        for p in pw.get("plans") or []:  # magnets left on the board still say how long a chore takes
+            if p.get("minutes"):
+                mins[(p.get("task", ""), str(p.get("person", "")).split(",")[0])].append(int(p["minutes"]))
+        for t, d, p in done:
+            by_person[(t, d)][p].append(i)
+        for t, d in {(t, d) for t, d, _ in done}:
+            cell_weeks[(t, d)] += 1
+    need = (len(past) + 1) // 2  # 4 weeks -> 2, 3 -> 2, 1 -> 1
+    taken = {(x.get("task"), x.get("day")) for x in (w.get("entries") or []) + (w.get("plans") or [])}
+    dismissed = set(w.get("dismissed") or [])
+    out = []
+    for task in w.get("tasks") or []:
+        for day in DAYS:
+            n = cell_weeks.get((task, day), 0)
+            if n < need or (task, day) in taken or f"{task}|{day}" in dismissed:
+                continue
+            person = max(by_person[(task, day)].items(), key=lambda kv: (len(kv[1]), max(kv[1])))[0]
+            m = _median(mins.get((task, person), [])) or _median(mins.get((task, "K"), []) + mins.get((task, "Y"), []))
+            item: dict[str, Any] = {"task": task, "day": day, "person": person, "weeks": n, "of": len(past)}
+            if m and 0 < m <= MAX_MINUTES:
+                item["minutes"] = m
+            out.append(item)
+    return out
+
+
 # ---------- read ----------
 
 def overview() -> dict[str, Any]:
@@ -285,7 +347,8 @@ def overview() -> dict[str, Any]:
 def week_view(ws: str) -> dict[str, Any]:
     _require_enabled()
     w = _load(ws)
-    return w | {"agg": aggregate(w), "photo": bool(_photo_path(ws)),
+    current = w.get("week_end", "") >= date.today().isoformat()  # no suggestions for weeks already over
+    return w | {"agg": aggregate(w), "suggest": suggestions(ws, w) if current else [], "photo": bool(_photo_path(ws)),
                 "reading": _reading_state().get(_week_ok(ws)), "history": history(ws, 60)}
 
 
@@ -419,6 +482,8 @@ def _clean(payload: dict[str, Any]) -> dict[str, Any]:
             unfinished.append({"task": t, "note": _clean_text(u.get("note"), 300)})
     out = {"tasks": tasks, "entries": entries, "plans": plans, "done_magnets": done, "unfinished": unfinished,
            "notes": _clean_text(payload.get("notes"), 4000)}
+    if "dismissed" in payload:  # suggested cells the couple did not want this week ("chore|day")
+        out["dismissed"] = sorted({_clean_text(x, 50) for x in (payload.get("dismissed") or [])[:MAX_ITEMS] if _clean_text(x, 50)})
     if "minutes_total" in payload:  # older weeks: only the per-person total was kept
         mt = {k: _clean_minutes(v) for k, v in (payload.get("minutes_total") or {}).items() if k in ("K", "Y")}
         out["minutes_total"] = {k: v for k, v in mt.items() if v}
