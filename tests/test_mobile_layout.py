@@ -136,3 +136,12 @@ def test_popovers_stay_inside_viewport_on_phone():
     assert "position: fixed" in block and "max-width: calc(100vw - 16px)" in block
     assert "overflow-y: auto" in block and "overflow-wrap: anywhere" in block
     assert "function popFit()" in html and 'addEventListener("resize", popFit)' in html
+
+
+def test_home_tiles_square_three_columns_scoped():
+    html = _html()
+    assert html.count('class="tiles home-tiles"') == 1  # other tabs keep plain .tiles
+    assert ".tiles.home-tiles { grid-template-columns: repeat(3, minmax(0, 150px))" in html
+    assert ".tiles.home-tiles .tile { aspect-ratio: 1 / 1" in html
+    assert "body.mob .mt-body .tiles.home-tiles { grid-template-columns: repeat(5, minmax(0, 1fr))" in html
+    assert "home-tiles .tile { order" not in html  # display order is left untouched

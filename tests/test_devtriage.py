@@ -92,3 +92,32 @@ def test_disabled_and_guest_cannot_mark_ready(env):
 def test_app_map_lists_tabs_and_modules():
     m = devtriage.app_map()
     assert "credit「クレジット精算」" in m and "devreq.py" in m
+
+
+def test_turns_append_and_old_rows_read_as_turn_1(env):
+    row = devreq.add("献立タブがほしい")
+    rows = devreq.load()  # an old row: questions + 指示, no `turns`
+    rows[0]["triage"] = {"questions": ["毎日？"], "hash": "x", "at": "2026-01-01T00:00"}
+    rows[0]["instruction"] = "週単位"
+    devreq._save(rows)
+    first = devreq.turns(devreq.load()[0])
+    assert [t["n"] for t in first] == [1] and first[0]["answers"] == ["週単位"]
+    assert "turns" not in devreq.load()[0]  # reading does not rewrite
+    devreq.set_triage(row["id"], {"summary": "s", "spec": "p", "questions": ["何人分？"], "at": "t"})
+    ts = devreq.load()[0]["turns"]
+    assert [t["n"] for t in ts] == [1, 2] and ts[0]["questions"] == ["毎日？"] and ts[1]["questions"] == ["何人分？"]
+    devreq.answer_turn(row["id"], 2, ["4人"])
+    ts = devreq.load()[0]["turns"]
+    assert ts[1]["answers"] == ["4人"] and ts[0]["answers"] == ["週単位"]  # past turns are kept
+    with pytest.raises(ValueError):
+        devreq.answer_turn(row["id"], 1, ["変更"])  # only the latest turn
+    prompt = devtriage._prompt(devreq.load()[0], "")
+    assert "ターン 1" in prompt and "ターン 2" in prompt and "4人" in prompt
+    assert devtriage.pending()  # the new answer triggers another triage
+
+
+def test_no_questions_no_turns(env):
+    row = devreq.add("x")
+    devreq.set_triage(row["id"], {"summary": "s", "spec": "p", "questions": []})
+    assert "turns" not in devreq.load()[0]
+    assert "turns" not in devreq.with_turns(devreq.load())[0]

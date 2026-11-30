@@ -27,7 +27,7 @@ from .config import ROOT, WORKSPACE_DIR, load_fleet
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SCHEDULE = "45 6,11,19 * * *"  # morning, noon, evening
+DEFAULT_SCHEDULE = "0 * * * *"  # hourly; override with schedule in config
 DEFAULT_MODEL = "claude-sonnet-5-5"
 DEFAULT_MAX = 5
 TARGET = ("open", "partial", "consult")
@@ -68,7 +68,8 @@ def schedule() -> str:
 
 def _fingerprint(r: dict[str, Any]) -> str:
     """What the triage depends on: when this changes (new text, a reply in 指示), triage again."""
-    return hashlib.sha256(f"{r.get('text', '')}\n{r.get('instruction', '')}".encode()).hexdigest()[:16]
+    said = "".join(f"\n{a}" for t in (r.get("turns") or []) for a in (t.get("answers") or []) if a)  # answers per turn
+    return hashlib.sha256(f"{r.get('text', '')}\n{r.get('instruction', '')}{said}".encode()).hexdigest()[:16]
 
 
 def pending(rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -106,8 +107,11 @@ def no_ask(r: dict[str, Any]) -> bool:
 def _prompt(r: dict[str, Any], amap: str) -> str:
     who = "家族" if r.get("by") == "guest" else "オーナー"
     reply = f"\n\n## これまでの指示・回答\n{r['instruction']}" if r.get("instruction") else ""
-    prev = (r.get("triage") or {}).get("questions") or []
-    asked = ("\n\n## 前回こちらから聞いたこと\n" + "\n".join(f"- {q}" for q in prev)) if prev else ""
+    ts = devreq.turns(r)
+    asked = ("\n\n## これまでの質問と回答（ターン順）\n" + "\n".join(
+        f"### ターン {t.get('n')}\n" + "\n".join(
+            f"- 質問: {q}\n  回答: {((t.get('answers') or []) + [''] * 9)[i] or '（未回答）'}"
+            for i, q in enumerate(t.get("questions") or [])) for t in ts)) if ts else ""
     policy = f"\n\n## 進め方の方針（この要望だけ）\n{NO_ASK_POLICY}" if no_ask(r) else ""
     return f"""次の要望を要件定義してください。
 

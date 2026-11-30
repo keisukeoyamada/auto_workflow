@@ -317,11 +317,13 @@ __NAKAMA_ICON_HEAD__
   .kj-board th, .kj-board td { border: 2px solid #222; padding: 2px 3px; height: 38px; }
   .kj-board th, .kj-board td { color: #1b1b1b; vertical-align: middle; letter-spacing: 0; }
   .kj-board table tr:first-child > th { position: static; background: transparent; box-shadow: none; }  /* not the sticky list header */
+  /* ...but the first body row's chore name and the corner are still the sticky first column (the reset above matches them too) */
+  .kj-board table tr:first-child > th.kj-task, .kj-board table tr:first-child > th.kj-corner { position: sticky; left: 0; top: auto; z-index: 1; background: #fdfdfb; }
   .kj-board thead th { font-size: 17px; font-weight: 600; text-align: center; height: 30px; }
   .kj-bars a { color: var(--accent); }
   .kj-board .kj-corner { text-align: left; font-size: 15px; }
   .kj-board .kj-task, .kj-board .kj-corner { position: sticky; left: 0; z-index: 1; background: #fdfdfb; }  /* chore names stay while scrolling sideways */
-  .kj-board .kj-task { text-align: left; font-weight: 500; font-size: 14px; white-space: nowrap; cursor: pointer; min-width: 110px; }
+  .kj-board .kj-task { text-align: left; font-weight: 500; font-size: 14px; white-space: normal; overflow-wrap: anywhere; word-break: break-all; cursor: pointer; min-width: 110px; max-width: 180px; }
   .kj-board .kj-cell { text-align: center; cursor: pointer; min-width: 44px; }
   .kj-board .kj-cell:hover { background: rgba(47,111,222,.07); } .kj-board .kj-task:hover { background: #eef3fc; }
   .kj-board .kj-done { vertical-align: top; min-width: 86px; border-right: none; cursor: pointer; padding: 4px; }
@@ -483,6 +485,11 @@ __NAKAMA_ICON_HEAD__
                                  box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 6px 20px rgba(0, 0, 0, .04); }
   .card { padding: 18px 20px; } .card h2 { font-size: 15px; font-weight: 600; letter-spacing: -.005em; margin-bottom: 12px; }
   .tile { padding: 14px 16px; } .tile .value { font-weight: 600; letter-spacing: -.02em; }
+  /* home status tiles: square, 3 columns, capped width (PC + phone). Scoped to .home-tiles so other tabs keep their tiles. */
+  .tiles.home-tiles { grid-template-columns: repeat(3, minmax(0, 150px)); justify-content: start; gap: 10px; }
+  .tiles.home-tiles .tile { aspect-ratio: 1 / 1; min-width: 0; overflow: hidden; padding: 8px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+  .tiles.home-tiles .tile .label { font-size: 12px; line-height: 1.25; max-width: 100%; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .tiles.home-tiles .tile .value { font-size: 26px; line-height: 1.2; max-width: 100%; overflow: hidden; }
   main { padding: 16px 24px 48px; } .dash { gap: 20px; }
   nav button { border-radius: 999px; padding: 6px 14px; } nav button.active { background: var(--accent-soft); }
   nav.sub button { border-radius: 999px; }
@@ -582,6 +589,12 @@ __NAKAMA_ICON_HEAD__
     body.mob .mt-body .tiles { grid-template-columns: 1fr; gap: 6px; margin: 0; }
     body.mob .mt-body .tile { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; }
     body.mob .mt-body .tile .value { font-size: 18px; }
+    body.mob .mt-body .tiles.home-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 0; }
+    body.mob .mt-body .tiles.home-tiles .tile { aspect-ratio: 1 / 1; min-height: 0; flex-direction: column; justify-content: center; padding: 2px; }
+    body.mob .mt-body .tiles.home-tiles .tile .label { font-size: 10px; line-height: 1.15; -webkit-line-clamp: 2; }
+    body.mob .mt-body .tiles.home-tiles .tile .value { font-size: 16px; }
+    body.mob .mt-body { padding: 0 8px 6px; }
+    body.mob #mhome { gap: 6px; }
     body.mob .mt-credit { display: flex; align-items: center; gap: 8px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); padding: 6px 8px 6px 4px; }
     body.mob .mt-credit-go { flex: 1; display: flex; gap: 8px; align-items: center; min-height: 44px; border: 0; background: none; color: var(--text); font-weight: 600; font-size: 16px; text-align: left; }
   }
@@ -1301,7 +1314,7 @@ function renderHome() {
       <td><button class="btn" data-run="${esc(a.name)}" ${a.running ? "disabled" : ""}>今すぐ実行</button></td>
     </tr>`).join("");
   document.getElementById("main").innerHTML = `
-    <div class="tiles">
+    <div class="tiles home-tiles">
       ${tile("レビュー待ちの下書き", o.counts.drafts, "drafts")}
       ${tile("要対応（open）", o.counts.action_items_open, "action_items")}
       ${tile("新着メール", o.counts.inbox_new, "inbox")}
@@ -1741,6 +1754,22 @@ function dqSpec(x) {
     ${qs.length ? `<div style="margin:0 0 6px"><b>決めてほしいこと</b>（下の「指示」に答えると、次の回で要件を更新します）<ul>${qs.map(q => `<li>${esc(q)}</li>`).join("")}</ul></div>` : ""}
     <div class="md">${renderMarkdown(t.spec || "")}</div></div>`;
 }
+// Question turns (one Claude question + the owner's answer = 1 turn): the latest is open with an answer box per
+// question, older ones are folded into one-line <details>. Owner only; no turns -> nothing shown.
+function dqTurns(x, r) {
+  const ts = x.turns || [];
+  if (r.guest || !ts.length) return "";
+  const body = (t, last) => (t.questions || []).map((q, i) => {
+    const a = (t.answers || [])[i] || "";
+    return `<div style="margin:0 0 6px"><div>${esc(q)}</div>${last
+      ? `<textarea data-dqans="${i}" style="min-height:44px;width:100%;box-sizing:border-box" placeholder="回答">${esc(a)}</textarea>`
+      : `<div class="muted" style="white-space:pre-wrap">${a ? esc(a) : "（未回答）"}</div>`}</div>`;
+  }).join("");
+  const sum = t => { const q = (t.questions || [])[0] || ""; return `ターン ${esc(t.n)}: ${esc(q.slice(0, 40))}${q.length > 40 ? "…" : ""} ${(t.answers || []).some(a => a) ? "（回答済み）" : "（未回答）"}`; };
+  return `<div style="margin:0 0 10px">${ts.map((t, k) => k === ts.length - 1
+    ? `<div data-dqturn="${esc(t.n)}" style="margin:0 0 6px;padding:8px 10px;border:1px solid var(--line);border-radius:10px"><div style="font-weight:600;margin:0 0 4px">ターン ${esc(t.n)}（最新）</div>${body(t, true)}<button class="btn" data-dqturnsend="${esc(x.id)}" data-n="${esc(t.n)}">ターン ${esc(t.n)} の回答を保存</button></div>`
+    : `<details style="margin:0 0 4px"><summary style="cursor:pointer;overflow-wrap:anywhere">${sum(t)}</summary><div style="padding:6px 0 0 12px">${body(t, false)}</div></details>`).join("")}</div>`;
+}
 // Where a request is in the devbox flow (queued -> working -> draft PR -> merged), with the PR link.
 function dqImplBadge(x, r) {
   const i = x.impl || {}, box = ((r.implement || {}).devbox) || {};
@@ -1883,7 +1912,7 @@ async function renderDevreq() {
 }
 function dqEditor(x, r) {  // the open-row detail form (instruction / change / PR / usage / note); one is on screen at a time
   return `${(x.impl || {}).state === "failed" && x.impl.detail ? `<div style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--bad);border-radius:10px"><div class="cal-legend" style="margin:0 0 4px;font-weight:600;color:var(--bad)">devbox の最後の指摘（${esc(x.impl.error || "")}）</div><pre style="white-space:pre-wrap;margin:0;font-size:12px">${esc(x.impl.detail)}</pre></div>` : ""}
-          ${dqSpec(x)}
+          ${dqTurns(x, r)}${dqSpec(x)}
           <div class="cal-legend" style="margin:0 0 2px;font-weight:600">${r.guest ? "指示・メモへの返信" : "あなたの指示"}（Claude はここを最優先で読む）</div><textarea id="dq-instr" style="min-height:50px">${esc(x.instruction || "")}</textarea>
           <div class="cal-legend" style="margin:6px 0 2px">変更内容（どう修正したか）</div><textarea id="dq-change" style="min-height:70px">${esc(x.change || "")}</textarea>
           <div class="cal-legend" style="margin:6px 0 2px">対応した PR（#17 のように。複数はカンマ区切り。URL でも可）</div><input id="dq-pr" value="${esc(x.pr || "")}" placeholder="#17" style="width:100%">
@@ -4149,7 +4178,8 @@ function renderBottomNav(byId, badge, active) {
     return `<button data-tab="${state.groupLast?.[g.id] || g.tabs.find(id => byId[id])}" class="${g === active && !state.moreOpen ? "active" : ""}"><span class="ic">${icons[g.id] || ""}</span>${esc(g.label)}${n ? `<span class="badge">${n}</span>` : ""}</button>`;
   }).join("") + (rest.length ? `<button data-mmore="1" class="${moreOn ? "active" : ""}"><span class="ic">☰</span>その他</button>` : ""));
   setHTMLCached("moresheet", rest.map(g => `<div class="mg"><div class="mgt">${esc(g.label)}</div><div class="mgb">${
-    g.tabs.filter(id => byId[id]).map(id => `<button data-tab="${id}" class="${state.tab === id ? "active" : ""}">${esc(byId[id].label)}</button>`).join("")}</div></div>`).join(""));
+    // phone only: 「ダッシュボード」 sits at the very bottom, in the same row as 要望 (last group), without changing GROUPS
+    g.tabs.concat(g === rest[rest.length - 1] && byId.home ? ["home"] : []).filter(id => byId[id]).map(id => `<button data-tab="${id}" class="${state.tab === id ? "active" : ""}">${esc(byId[id].label)}</button>`).join("")}</div></div>`).join(""));
   sheet.classList.toggle("show", !!state.moreOpen);
 }
 function closeMore() { state.moreOpen = false; const s = document.getElementById("moresheet"); if (s) s.classList.remove("show"); }
@@ -4414,7 +4444,7 @@ function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg]");
+  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend]");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -4650,6 +4680,12 @@ document.addEventListener("click", async ev => {
   }
   if (t.id === "dq-triage") {
     try { await api("/api/devreq/triage", {}); toast("要件定義を始めました（数分かかります）"); setTimeout(renderDevreq, 1500); }
+    catch (e) { toast(e.message); }
+    return;
+  }
+  if (t.dataset.dqturnsend) {
+    const box = t.closest("[data-dqturn]");
+    try { await api("/api/devreq/turn", { id: t.dataset.dqturnsend, n: Number(t.dataset.n), answers: [...box.querySelectorAll("[data-dqans]")].map(e => e.value) }); toast("回答を保存しました"); renderDevreq(); }
     catch (e) { toast(e.message); }
     return;
   }
