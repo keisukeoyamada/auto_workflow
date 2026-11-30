@@ -1479,8 +1479,8 @@ function renderPersonal() {
   if (on.length) loadMobile().then(changed => { if (changed && state.tab === "personal") renderPersonal(); });
   loadPrivateMcp();
 }
-// Private Gmail / Calendar card: owner only; nothing is drawn unless fleet.yaml has private_mcp.enabled.
-// Counts only (no subjects, senders or event titles). A failure here never touches the rest of the page.
+// Private Gmail / Calendar card: owner only; while any gate is closed only a one-line 「無効：理由」 is drawn.
+// Recent subjects / event titles are shown here only (owner only, never logged). A failure here never touches the rest of the page.
 async function loadPrivateMcp() {
   let d;
   try { d = await api("/api/private-mcp"); } catch (e) { return; }
@@ -1489,13 +1489,15 @@ async function loadPrivateMcp() {
   const names = { gmail: ["未読メール", "件"], calendar: ["今日の予定", "件"] };
   const cards = d.active ? Object.entries(d.cards || {}).map(([k, v]) =>
     `<div class="card" style="min-width:140px"><h2>${esc((names[k] || [k])[0])}</h2>` +
-    (v.ok ? `<div style="font-size:1.6em">${esc(String(v.count))} ${esc((names[k] || ["", ""])[1])}</div>` : '<div class="empty">取得できません</div>') + "</div>").join("") : "";
+    (v.ok ? `<div style="font-size:1.6em">${esc(String(v.count))} ${esc((names[k] || ["", ""])[1])}</div>` +
+      (v.items || []).map(i => `<div class="muted">${esc(i.title)}${i.sub ? " — " + esc(i.sub) : ""}</div>`).join("")
+      : '<div class="empty">取得できません</div>') + "</div>").join("") : "";
   // fixed id: a re-render while this request was in flight must replace the block, never add a second one
   document.querySelectorAll("#private-mcp-box").forEach(x => x.remove());
   const el = document.createElement("div");
   el.id = "private-mcp-box";
   el.innerHTML = `<div class="card"><h2>${d.active ? "🔒 プライベートアカウント接続中" : "プライベート連携（無効）"}</h2>
-    <div class="md">${esc(d.message || "")}</div></div>${cards ? `<div class="row">${cards}</div>` : ""}`;
+    <div class="md">${d.active ? "" : "無効："}${esc(d.message || "")}</div></div>${cards ? `<div class="row">${cards}</div>` : ""}`;
   main.appendChild(el);
 }
 function priSwitch(t) {

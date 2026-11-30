@@ -1,0 +1,15 @@
+# Template only. Copy to config/private-mcp.yaml (git-ignored) on a PRIVATE machine. Never commit the real file.
+# Do NOT use this on a work PC / work account: this app never connects work MCP by itself.
+private: true                      # this machine is explicitly a private one
+allowed_accounts:                  # allow-list: the token's `account` must be one of these
+  - you@example.invalid
+gmail:                             # read-only listing tool of your Gmail MCP server (subject / from only is shown)
+  command: <your-gmail-mcp-command>
+  args: []
+  tool: <list-recent-messages-tool>
+  arguments: {}
+calendar:                          # read-only listing tool of your calendar MCP server
+  command: <your-calendar-mcp-command>
+  args: []
+  tool: <list-events-tool>
+  arguments: {timeMin: "{today_start}", timeMax: "{today_end}"}
