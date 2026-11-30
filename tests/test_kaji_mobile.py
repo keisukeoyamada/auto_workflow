@@ -27,6 +27,16 @@ def test_touch_drag_needs_long_press():
     assert 'e.type === "pointercancel"' in body
 
 
+def test_first_row_chore_name_stays_sticky_and_long_names_wrap():
+    # the generic "first row th" reset must not un-stick the first chore name / corner
+    reset = HTML.index(".kj-board table tr:first-child > th { position: static")
+    fix = HTML.index(".kj-board table tr:first-child > th.kj-task", reset)
+    assert "position: sticky" in HTML[fix : HTML.index("}", fix)]
+    task = HTML[HTML.index(".kj-board .kj-task { text-align"):]
+    task = task[: task.index("}")]
+    assert "white-space: normal" in task and "max-width" in task and "nowrap" not in task
+
+
 def test_repaint_keeps_scroll_position():
     i = HTML.index("function kjPaint()")
     body = HTML[i : HTML.index("function kjStatusLine", i)]
