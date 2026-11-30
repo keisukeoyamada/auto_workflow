@@ -8,11 +8,10 @@ services:
     #   - "101"
 
     # Private Gmail/Calendar MCP (private NAS only, never a work machine): mount the folder that holds the
-    # read-only token (made by browser consent on the owner's PC) and opt this host in. See docs/GUIDE.md.
+    # read-only token (made by browser consent on the owner's PC). Opt-in lives in config/private-mcp.yaml
+    # (git-ignored: `private: true` + `allowed_accounts`). See docs/GUIDE.md.
     # volumes:
     #   - /path/on/nas/private-mcp:/app/private-mcp:ro
-    # environment:
-    #   NAKAMA_PRIVATE_MCP: "1"
 
     # Open the dashboard to the LAN / the NAS's own Tailscale on another port (compose.yaml keeps 8765 local).
     # Set NAKAMA_UI_PASSWORD and NAKAMA_UI_ALLOW_HOSTS in .env when you do. A gateway that forwards to

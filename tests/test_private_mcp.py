@@ -15,37 +15,61 @@ def env(tmp_path, monkeypatch):
     cfg = {"enabled": True, "services": ["gmail", "calendar"], "token_path": str(tmp_path / "pm" / "token.json")}
     monkeypatch.setattr(pm, "config", lambda: cfg)
     monkeypatch.setattr(pm, "LOCAL_FILE", tmp_path / "private-mcp.yaml")
-    monkeypatch.setenv(pm.ENV_FLAG, "1")
     pm._cache.update(at=0.0, data=None)
     return cfg, tmp_path
 
 
-def _token(tmp_path, scopes):
+ACCOUNT = "owner@example.invalid"  # dummy
+
+
+def _local(tmp_path, **over):
+    d = {"private": True, "allowed_accounts": [ACCOUNT]}
+    d.update(over)
+    (tmp_path / "private-mcp.yaml").write_text(json.dumps(d))
+
+
+def _token(tmp_path, scopes, account=ACCOUNT):
     p = tmp_path / "pm" / "token.json"
     p.parent.mkdir(exist_ok=True)
-    p.write_text(json.dumps({"scopes": scopes, "refresh_token": "dummy"}))
+    p.write_text(json.dumps({"scopes": scopes, "refresh_token": "dummy", "account": account}))
 
 
 def test_off_when_not_configured_or_disabled(env, monkeypatch):
     cfg, tmp = env
     _token(tmp, RO)
+    _local(tmp)
     monkeypatch.setattr(pm, "config", lambda: {})
     assert pm.private_mcp_active() == (False, "not_configured")
-    assert pm.status(fetch=pytest.fail) == {"show": False, "active": False, "reason": "not_configured"}
+    st = pm.status(fetch=pytest.fail)  # default: no connection, only the reason is shown
+    assert st["show"] and st["active"] is False and st["reason"] == "not_configured" and st["message"]
+    assert "cards" not in st
     monkeypatch.setattr(pm, "config", lambda: {**cfg, "enabled": False})
     assert pm.private_mcp_active() == (False, "disabled")
-    assert pm.status(fetch=pytest.fail)["show"] is False  # no MCP call at all
+    st = pm.status(fetch=pytest.fail)  # no MCP call at all
+    assert st["show"] and st["message"] and "cards" not in st
 
 
-def test_each_missing_gate_gives_a_reason(env, monkeypatch):
+def test_each_missing_gate_gives_a_reason(env):
     cfg, tmp = env
+    assert pm.private_mcp_active() == (False, "no_optin")  # no local file
+    _local(tmp)
     assert pm.private_mcp_active() == (False, "no_token")
     _token(tmp, RO)
     assert pm.private_mcp_active() == (True, "ok")
-    monkeypatch.delenv(pm.ENV_FLAG)
+    _local(tmp, private=False)  # not declared private
     assert pm.private_mcp_active() == (False, "no_optin")
-    pm.LOCAL_FILE.write_text("{}")  # the local file opts in instead of the env var
-    assert pm.private_mcp_active()[0] is True
+    _local(tmp, allowed_accounts=[])  # allow-list empty
+    assert pm.private_mcp_active() == (False, "no_account")
+    _local(tmp, allowed_accounts=["other@example.invalid"])
+    assert pm.private_mcp_active() == (False, "account_mismatch")
+    _local(tmp)
+    _token(tmp, RO, account="")
+    assert pm.private_mcp_active() == (False, "account_unknown")
+    _token(tmp, RO, account=ACCOUNT.upper())  # case-insensitive match
+    assert pm.private_mcp_active() == (True, "ok")
+    pm.LOCAL_FILE.write_text("private: [unclosed")  # broken local file
+    assert pm.private_mcp_active() == (False, "bad_local")
+    _local(tmp)
     (tmp / "pm" / "token.json").write_text("not json")
     assert pm.private_mcp_active() == (False, "bad_token")
     st = pm.status(fetch=pytest.fail)
@@ -54,6 +78,7 @@ def test_each_missing_gate_gives_a_reason(env, monkeypatch):
 
 def test_non_readonly_scope_is_refused(env):
     _, tmp = env
+    _local(tmp)
     _token(tmp, RO + ["https://www.googleapis.com/auth/gmail.send"])
     assert pm.private_mcp_active() == (False, "bad_scope")
     _token(tmp, [])
@@ -62,6 +87,9 @@ def test_non_readonly_scope_is_refused(env):
 
 
 def test_error_in_gate_turns_off(env, monkeypatch):
+    _, tmp = env
+    _local(tmp)  # earlier gates open, so the gate reaches token_path()
+
     def boom():
         raise RuntimeError("x")
     monkeypatch.setattr(pm, "token_path", lambda cfg=None: boom())
@@ -71,12 +99,13 @@ def test_error_in_gate_turns_off(env, monkeypatch):
 
 
 def _servers(tmp):
-    (tmp / "private-mcp.yaml").write_text(json.dumps({s: {"command": "x", "tool": "t"} for s in ("gmail", "calendar")}))
+    _local(tmp, **{s: {"command": "x", "tool": "t"} for s in ("gmail", "calendar")})
 
 
-def test_env_optin_without_server_settings_is_its_own_state(env):
+def test_gate_open_without_server_settings_is_its_own_state(env):
     _, tmp = env
-    _token(tmp, RO)  # env flag on, token fine, but no config/private-mcp.yaml
+    _local(tmp)
+    _token(tmp, RO)  # all gates open, but no gmail / calendar server is described
     st = pm.status(fetch=pytest.fail)  # no fetch attempted
     assert st["show"] and st["active"] is False and st["reason"] == "no_server" and st["message"]
     assert "cards" not in st
@@ -104,7 +133,7 @@ def test_services_are_fetched_in_parallel(env):
         return 1
 
     st = pm.status(fetch=fetch)
-    assert st["cards"] == {"gmail": {"ok": True, "count": 1}, "calendar": {"ok": True, "count": 1}}
+    assert st["cards"] == {"gmail": {"ok": True, "count": 1, "items": []}, "calendar": {"ok": True, "count": 1, "items": []}}
 
 
 def test_no_agent_has_bash_and_bash_cannot_name_the_token(env):
@@ -125,12 +154,37 @@ def test_counts_only_and_one_card_failing_alone(env, caplog):
     def fetch(svc):
         if svc == "calendar":
             raise ConnectionError("secret subject line")
-        return 3
+        return {"count": 3, "items": [{"title": "dummy subject", "sub": "dummy sender"}]}
 
     with caplog.at_level(logging.DEBUG):
         st = pm.status(fetch=fetch)
-    assert st["active"] and st["cards"] == {"gmail": {"ok": True, "count": 3}, "calendar": {"ok": False}}
-    assert "secret subject" not in caplog.text and "ConnectionError" in caplog.text
+    assert st["active"] and st["cards"]["calendar"] == {"ok": False}
+    assert st["cards"]["gmail"] == {"ok": True, "count": 3, "items": [{"title": "dummy subject", "sub": "dummy sender"}]}
+    assert "secret subject" not in caplog.text and "dummy subject" not in caplog.text and "ConnectionError" in caplog.text
+
+
+def test_extract_items_keeps_display_fields_only():
+    raw = json.dumps([{"subject": "dummy subject", "from": "dummy sender", "body": "BODYTEXT"}] * 7)
+    items = pm.extract_items(raw)
+    assert len(items) == pm.MAX_ITEMS and items[0] == {"title": "dummy subject", "sub": "dummy sender"}
+    assert "BODYTEXT" not in str(items)
+    ev = pm.extract_items(json.dumps({"events": [{"summary": "dummy event", "start": {"dateTime": "2026-01-01T09:00"}}]}))
+    assert ev == [{"title": "dummy event", "sub": "2026-01-01T09:00"}]
+    assert pm.extract_items("plain text") == []
+
+
+def test_work_agent_never_gets_private_mcp(env, monkeypatch):
+    """The private path is the dashboard card only: a default work agent gets no gmail/calendar server or tool."""
+    from pathlib import Path
+    from nakama import mcp_gui
+    from nakama.config import Fleet, mcp_servers_for
+    _, tmp = env
+    monkeypatch.setattr(mcp_gui, "FILES", {"work": tmp / "mcp-work.json", "private": tmp / "mcp-private.json"})
+    fleet = Fleet(timezone="UTC", owner={}, limits={}, notify={}, connectors={}, agents={}, source=Path("."))
+    spec = AgentSpec(name="a", model="m", environment="work")
+    assert mcp_servers_for(spec, fleet) == {}
+    from nakama.runner import BASE_TOOLS
+    assert not any("gmail" in t.lower() or "calendar" in t.lower() for t in BASE_TOOLS)
 
 
 def test_count_result_drops_contents():

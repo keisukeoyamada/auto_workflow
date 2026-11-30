@@ -3,10 +3,12 @@
 Shared-repo framework only: no account, token or server address lives in the repo.
 The gate (private_mcp_active) needs ALL of:
   1. fleet.yaml `private_mcp.enabled: true`
-  2. env NAKAMA_PRIVATE_MCP=1 or the git-ignored file config/private-mcp.yaml (this machine opted in)
-  3. a token file (fleet `private_mcp.token_path`, default private-mcp/token.json) with read-only scopes only
-Anything missing, or any error while deciding, means "off" with a reason. Mail / event contents are never
-logged or returned: only counts and states. The optional `mcp` package is imported lazily.
+  2. the git-ignored file config/private-mcp.yaml says `private: true` (this machine is explicitly a private one)
+  3. the account of the token file (its `account` field) is in that file's `allowed_accounts` (allow-list only)
+  and a token file (fleet `private_mcp.token_path`, default private-mcp/token.json) with read-only scopes only.
+Anything missing, or any error while deciding, means "off" with a one-line reason. Mail subjects / event titles
+go only to the owner's card (in memory, short cache): never to logs, prompts, Slack or chat.
+The optional `mcp` package is imported lazily.
 """
 from __future__ import annotations
 
@@ -27,7 +29,6 @@ from .config import CONFIG_DIR, ROOT, load_fleet
 
 log = logging.getLogger(__name__)
 
-ENV_FLAG = "NAKAMA_PRIVATE_MCP"
 LOCAL_FILE = CONFIG_DIR / "private-mcp.yaml"
 DEFAULT_TOKEN = "private-mcp/token.json"
 SERVICES = ("gmail", "calendar")
@@ -39,7 +40,13 @@ READONLY_SCOPES = {
 TIMEOUT = 20
 CACHE_SECONDS = 60
 REASONS = {
-    "no_optin": "この環境はプライベート用として設定されていません（NAKAMA_PRIVATE_MCP または config/private-mcp.yaml がありません）",
+    "not_configured": "有効化されていません（既定はオフ。仕事用アカウント・仕事用 PC では有効にしないでください）",
+    "disabled": "fleet.yaml の private_mcp.enabled が false です（仕事用アカウント・仕事用 PC では有効にしないでください）",
+    "no_optin": "私用の確認がありません（config/private-mcp.yaml に private: true がありません）",
+    "bad_local": "config/private-mcp.yaml を読めませんでした",
+    "no_account": "許可アカウントが未設定です（config/private-mcp.yaml の allowed_accounts）",
+    "account_unknown": "接続先アカウントを確認できません（トークンの account）",
+    "account_mismatch": "接続先アカウントが許可アカウントと一致しません",
     "no_token": "トークンファイルがありません",
     "no_server": "MCP サーバーの設定がありません（config/private-mcp.yaml に gmail / calendar の接続を書いてください）",
     "bad_token":"トークンを読めませんでした",
@@ -87,17 +94,30 @@ def private_mcp_active() -> tuple[bool, str]:
             return False, "not_configured"
         if cfg.get("enabled") is not True:
             return False, "disabled"
-        if os.environ.get(ENV_FLAG) != "1" and not LOCAL_FILE.is_file():
+        local = _local_settings()
+        if local is None:
+            return False, "bad_local" if LOCAL_FILE.is_file() else "no_optin"
+        if local.get("private") is not True:
             return False, "no_optin"
         path = token_path(cfg)
         if not path.is_file():
             return False, "no_token"
         try:
+            data = json.loads(path.read_text(encoding="utf-8"))
             scopes = _scopes(path)
         except (OSError, ValueError, AttributeError):
             return False, "bad_token"
         if not scopes or any(s not in READONLY_SCOPES for s in scopes):
             return False, "bad_scope"
+        allowed = local.get("allowed_accounts")
+        allowed = {str(a).strip().lower() for a in allowed if str(a).strip()} if isinstance(allowed, list) else set()
+        if not allowed:
+            return False, "no_account"
+        account = data.get("account") if isinstance(data, dict) else None
+        if not isinstance(account, str) or not account.strip():
+            return False, "account_unknown"
+        if account.strip().lower() not in allowed:
+            return False, "account_mismatch"
         return True, "ok"
     except Exception:  # noqa: BLE001
         log.warning("private_mcp gate error (off)")
@@ -116,12 +136,43 @@ def _services(cfg: dict[str, Any]) -> list[str]:
     return out
 
 
-def _local_settings() -> dict[str, Any]:
+def _local_settings() -> dict[str, Any] | None:
+    """The git-ignored local file as a dict; None if missing or broken (callers treat that as off)."""
     try:
         data = yaml.safe_load(LOCAL_FILE.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        return None
+    return data if isinstance(data, dict) else None
+
+
+MAX_ITEMS = 5
+MAX_TEXT = 80
+
+
+def _short(v: Any) -> str:
+    return " ".join(str(v or "").split())[:MAX_TEXT]
+
+
+def extract_items(text: str) -> list[dict[str, str]]:
+    """Display fields only (mail: subject/from, event: title/start) from an MCP text result; bodies are dropped."""
+    try:
+        v = json.loads(text)
+    except ValueError:
+        return []
+    if isinstance(v, dict):
+        v = next((v[k] for k in ("events", "messages", "items", "threads") if isinstance(v.get(k), list)), [])
+    if not isinstance(v, list):
+        return []
+    out = []
+    for it in v[:MAX_ITEMS]:
+        if not isinstance(it, dict):
+            continue
+        when = it.get("start")
+        if isinstance(when, dict):
+            when = when.get("dateTime") or when.get("date")
+        out.append({"title": _short(it.get("subject") or it.get("summary") or it.get("title")),
+                    "sub": _short(it.get("from") or it.get("sender") or when)})
+    return out
 
 
 def count_result(text: str) -> int | None:
@@ -177,8 +228,8 @@ async def _call_tool(spec: dict[str, Any], repl: dict[str, str]) -> str:
             return "".join(getattr(c, "text", "") for c in res.content)
 
 
-def _fetch_count(service: str) -> int:
-    spec = _local_settings().get(service)
+def _fetch_count(service: str) -> dict[str, Any]:
+    spec = (_local_settings() or {}).get(service)
     if not isinstance(spec, dict) or not spec.get("command") or not spec.get("tool"):
         raise RuntimeError("not set up")
     tz = ZoneInfo(str(load_fleet().timezone or "UTC"))
@@ -188,15 +239,13 @@ def _fetch_count(service: str) -> int:
     n = count_result(text)
     if n is None:
         raise RuntimeError("unreadable result")
-    return n
+    return {"count": n, "items": extract_items(text)}
 
 
 def status(fetch=_fetch_count, force: bool = False) -> dict[str, Any]:
     """What the card needs: {show, active, reason, message, cards:{gmail:{ok,count}}}. Counts only; never raises."""
     try:
         active, reason = private_mcp_active()
-        if reason in ("not_configured", "disabled"):
-            return {"show": False, "active": False, "reason": reason}
         out: dict[str, Any] = {"show": True, "active": active, "reason": reason,
                                "message": "プライベートアカウント接続中（読み取り専用）" if active else REASONS.get(reason, "")}
         if not active:
@@ -207,14 +256,16 @@ def status(fetch=_fetch_count, force: bool = False) -> dict[str, Any]:
         services = _services(config())
         if not services:
             return {**out, "active": False, "reason": "gui_off", "message": REASONS["gui_off"]}
-        local = _local_settings()
+        local = _local_settings() or {}
         if not any(isinstance(local.get(s), dict) for s in services):
-            # gate is open (opt-in via env only) but no MCP server is described: a state of its own, no fetch
+            # gate is open but no MCP server is described: a state of its own, no fetch
             return {**out, "active": False, "reason": "no_server", "message": REASONS["no_server"]}
 
         def one(svc: str) -> dict[str, Any]:
             try:
-                return {"ok": True, "count": int(fetch(svc))}
+                r = fetch(svc)
+                r = r if isinstance(r, dict) else {"count": r}
+                return {"ok": True, "count": int(r["count"]), "items": list(r.get("items") or [])}
             except Exception as exc:  # noqa: BLE001 - one card fails alone; log the class only, never contents
                 log.warning("private_mcp %s fetch failed: %s", svc, type(exc).__name__)
                 return {"ok": False}
@@ -227,4 +278,4 @@ def status(fetch=_fetch_count, force: bool = False) -> dict[str, Any]:
         return out
     except Exception:  # noqa: BLE001
         log.warning("private_mcp status error")
-        return {"show": False, "active": False, "reason": "error"}
+        return {"show": True, "active": False, "reason": "error", "message": REASONS["error"]}

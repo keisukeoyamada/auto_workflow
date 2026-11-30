@@ -50,9 +50,10 @@ cost_plans:
     included: null
     overage_rate: 0
 
-# Optional: private Gmail / Google Calendar cards via MCP (read-only, counts only). Off by default.
-# !! Do NOT enable this on a work machine / work account. It also needs, on the private machine only:
-#    env NAKAMA_PRIVATE_MCP=1 or config/private-mcp.yaml, and a read-only token file. See docs/GUIDE.md.
+# Optional: private Gmail / Google Calendar cards via MCP (read-only). Off by default.
+# !! Do NOT enable this on a work machine / work account (this app never connects work MCP by itself).
+#    It also needs, on the private machine only: config/private-mcp.yaml with `private: true` and
+#    `allowed_accounts`, and a read-only token file whose account is on that list. See docs/GUIDE.md.
 private_mcp:
   enabled: false
   services: [gmail, calendar]
