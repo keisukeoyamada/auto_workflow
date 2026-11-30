@@ -10,18 +10,28 @@ Stored in workspace/dev/requests.json (git-ignored):
   family = shown to the guest login too. Requests the guest adds are always family; the owner's own requests
   stay private unless the owner ticks them (so nothing personal or work-related reaches the family by default).
   The guest can use family requests fully (status, reply to the memo) but never sees or touches the others.
+  attachments = screenshot file names (owner only), stored in workspace/dev/attachments/ under random names
   triage = the requirements Claude wrote (devtriage.py): {summary, size, questions, spec, hash, at}
   impl = what the devbox did (devimpl.py): {state: queued|pr|merged|closed|failed, number, url, error, at}
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
+import re
+import secrets
 from datetime import datetime
 from typing import Any
 
 from .config import WORKSPACE_DIR
 
 FILE = WORKSPACE_DIR / "dev" / "requests.json"
+ATTACH_DIR = WORKSPACE_DIR / "dev" / "attachments"
+ATTACH_MAX_FILES = 5
+ATTACH_MAX_BYTES = 5 * 1024 * 1024
+_ATTACH_NAME = re.compile(r"^[0-9a-f]{32}\.(png|jpg|webp|gif)$")
+ATTACH_MIME = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
 STATUSES = ("open", "ready", "working", "review", "partial", "consult", "done", "hold", "dropped")
 # ready = 着手OK (the owner approved the spec; only the owner sets it), working = the devbox is implementing,
 # review = a draft PR waits for the owner's review (devimpl.py), consult = needs a decision,
@@ -45,22 +55,75 @@ def _save(rows: list[dict[str, Any]]) -> None:
 
 def for_family(rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """What the guest login may see: family requests only."""
-    return [r for r in (load() if rows is None else rows) if r.get("family")]
+    return [{k: v for k, v in r.items() if k != "attachments"}
+            for r in (load() if rows is None else rows) if r.get("family")]
+
+
+def _image_ext(raw: bytes) -> str:
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if raw[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "webp"
+    raise ValueError("画像は PNG / JPEG / WebP / GIF だけ添付できます")
+
+
+def save_attachment(data: str) -> str:
+    """Store one base64 image (a data: URL is fine) under a random name; the type comes from its bytes."""
+    data = str(data or "")
+    if data.startswith("data:"):
+        data = data.partition(",")[2]
+    if len(data) > ATTACH_MAX_BYTES * 4 // 3 + 16:
+        raise ValueError(f"画像が大きすぎます（1 枚 {ATTACH_MAX_BYTES // 1048576} MB まで）")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("画像を読み取れませんでした") from None
+    if not raw or len(raw) > ATTACH_MAX_BYTES:
+        raise ValueError(f"画像が大きすぎます（1 枚 {ATTACH_MAX_BYTES // 1048576} MB まで）")
+    name = f"{secrets.token_hex(16)}.{_image_ext(raw)}"
+    ATTACH_DIR.mkdir(parents=True, exist_ok=True)
+    (ATTACH_DIR / name).write_bytes(raw)
+    return name
+
+
+def attachment_path(name: str):
+    """The stored file for a name we generated; anything else (paths, ../) is refused."""
+    name = str(name or "")
+    if not _ATTACH_NAME.match(name):
+        raise FileNotFoundError(name)
+    path = ATTACH_DIR / name
+    if not path.is_file():
+        raise FileNotFoundError(name)
+    return path
 
 
 def add(text: str, status: str = "open", note: str = "", by: str = "owner", by_name: str = "",
-        family: bool = False) -> dict[str, Any]:
+        family: bool = False, attachments: list[str] | None = None) -> dict[str, Any]:
     text = text.strip()
     if not text:
         raise ValueError("要望が空です")
     if status not in STATUSES:
         raise ValueError(f"status は {STATUSES} のどれか")
+    files = [str(n) for n in (attachments or [])]
+    if len(files) > ATTACH_MAX_FILES:
+        raise ValueError(f"画像は 1 件につき {ATTACH_MAX_FILES} 枚までです")
+    for n in files:
+        try:
+            attachment_path(n)  # must be a file we stored
+        except FileNotFoundError:
+            raise ValueError("添付画像が見つかりません。もう一度添付してください") from None
     rows = load()
     now = datetime.now().isoformat(timespec="minutes")
     row = {"id": f"q{len(rows) + 1:03d}", "text": text[:1000], "status": status, "note": note[:1000],
            "created": now, "updated": now,
            "by": by if by in ("owner", "guest") else "owner", "by_name": str(by_name)[:40],
            "family": bool(family) or by == "guest"}
+    if files:
+        row["attachments"] = files
     while any(r["id"] == row["id"] for r in rows):
         row["id"] = f"q{int(row['id'][1:]) + 1:03d}"
     rows.append(row)

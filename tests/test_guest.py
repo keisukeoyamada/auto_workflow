@@ -125,6 +125,41 @@ def test_guest_tabs_from_env(monkeypatch):
         srv.server_close()
 
 
+def test_guest_cannot_reach_request_screenshots(server):
+    server.RequestHandlerClass.guest_tabs = ("devreq",)  # the guest has the 要望 tab, but screenshots stay owner-only
+    token = _token(_req(server, "GET", "/", pw="guest-pw")[1])
+    assert _req(server, "POST", "/api/devreq/attach", pw="guest-pw", token=token, body={"data": "AAAA"})[0] == 403
+    assert _req(server, "GET", "/api/devreq/image?name=x.png", pw="guest-pw", token=token)[0] == 403
+
+
+def test_screenshot_round_trip_and_guest_attachments_ignored(server, tmp_path, monkeypatch):
+    import base64
+
+    from nakama import devreq
+
+    monkeypatch.setattr(devreq, "FILE", tmp_path / "dev" / "requests.json")
+    monkeypatch.setattr(devreq, "ATTACH_DIR", tmp_path / "dev" / "attachments")
+    server.RequestHandlerClass.guest_tabs = ("devreq",)
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32).decode()  # a fake header, not a real image
+    cookie = _login(server, "owner-pw")
+    token = _token(_req(server, "GET", "/", cookie=cookie)[1])
+    code, text = _req(server, "POST", "/api/devreq/attach", cookie=cookie, token=token, body={"data": png})
+    assert code == 200
+    name = json.loads(text)["name"]
+    assert re.fullmatch(r"[0-9a-f]{32}\.png", name)
+    code, text = _req(server, "GET", f"/api/devreq/image?name={name}", cookie=cookie, token=token)
+    assert code == 200 and text.startswith("�PNG\r\n\x1a\n")  # _raw decodes with errors="replace"
+    for bad in ("../requests.json", "..%2Frequests.json", "a/b.png", "x.png"):
+        assert _req(server, "GET", f"/api/devreq/image?name={bad}", cookie=cookie, token=token)[0] == 404
+    # a guest's attachments are dropped
+    gcookie = _login(server, "guest-pw")
+    gtoken = _token(_req(server, "GET", "/", cookie=gcookie)[1])
+    code, _ = _req(server, "POST", "/api/devreq/add", cookie=gcookie, token=gtoken,
+                   body={"text": "家族の要望", "attachments": [name]})
+    assert code == 200
+    assert "attachments" not in devreq.load()[0]
+
+
 def test_me_and_guest_can_approve_credit(server, tmp_path, monkeypatch):
     from types import SimpleNamespace
 

@@ -147,3 +147,30 @@ def test_script_registry_only_runs_listed(monkeypatch):
     import pytest
     with pytest.raises(scripts.ScriptError):
         scripts.run("rm-rf")
+
+
+def test_delete_note_task_with_subtasks(tmp_path, monkeypatch):
+    f = tmp_path / "note.md"
+    f.write_text("## ASAP\n□parent\n\t□child\n\t\t□grandchild\n□next\n", encoding="utf-8")
+    monkeypatch.setattr(todo_note, "note_path", lambda: f)
+    monkeypatch.setattr(todo_note, "BACKUP_DIR", tmp_path / "bk")
+    assert todo_note.delete_item(1, "□parent")["removed"] == 3
+    assert f.read_text(encoding="utf-8") == "## ASAP\n□next\n"
+    with pytest.raises(ValueError):
+        ui.delete_task({"source": "planner"})
+
+
+def test_meeting_prompts_preview_and_save(tmp_path, monkeypatch):
+    note = tmp_path / "prompt.md"
+    note.write_text("# memo\n## プロンプト\n議事メモを作って\n## 例\nx\n", encoding="utf-8")
+    fleet = ui.load_fleet()
+    monkeypatch.setattr(ui, "load_fleet", lambda: type("F", (), {**vars(fleet), "meeting_prompts": [
+        {"name": "朝会", "from": "10:15", "until": "11:30", "note": str(note)}]})())
+    row = ui.meeting_prompts_list()["prompts"][0]
+    assert row["prompt"] == "議事メモを作って" and row["obsidian"].startswith("obsidian://")
+    ui.save_meeting_prompt(0, "## プロンプト\n新しい\n", row["mtime"])
+    assert ui.meeting_prompts_list()["prompts"][0]["prompt"] == "新しい"
+    with pytest.raises(ValueError):  # edited elsewhere since it was loaded
+        ui.save_meeting_prompt(0, "x", row["mtime"] - 100)
+    with pytest.raises(ValueError):  # only configured notes are reachable
+        ui.save_meeting_prompt(5, "x", 0)
