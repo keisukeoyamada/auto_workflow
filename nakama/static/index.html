@@ -1980,6 +1980,14 @@ function dqOpenImage(src) {
   o.onclick = () => o.remove();
   document.body.appendChild(o);
 }
+const DQ_ORDERS = [["default", "標準"], ["new", "追加順（新しい順）"], ["old", "追加順（古い順）"]];
+function dqOrderLoad() { try { const v = localStorage.getItem("nakama.dqorder"); return DQ_ORDERS.some(o => o[0] === v) ? v : "default"; } catch { return "default"; } }
+// added-order sort by the created stamp, falling back to the id (q001, q002 ...); browser-side only
+function dqSortRows(rows, mode) {
+  if (mode !== "new" && mode !== "old") return rows;
+  const cmp = (a, b) => (a.created && b.created ? a.created.localeCompare(b.created) : 0) || String(a.id).localeCompare(String(b.id), "en", { numeric: true });
+  return rows.slice().sort((a, b) => mode === "old" ? cmp(a, b) : cmp(b, a));
+}
 async function renderDevreq() {
   const main = document.getElementById("main");
   let r;
@@ -2008,9 +2016,11 @@ async function renderDevreq() {
   const sorted = r.requests.filter(inF).sort((a, b) => order[a.status] - order[b.status] || (isEnd(a) ? (b.updated || "").localeCompare(a.updated || "") : 0) || a.id.localeCompare(b.id));
   const ends = sorted.filter(isEnd), lim = state.dqLimit || 20;  // finished ones: newest first, 20 at a time
   const shown = new Set(ends.slice(0, lim));
-  const rows = sorted.filter(x => !isEnd(x) || shown.has(x));
+  const dqOrd = state.dqOrder || (state.dqOrder = dqOrderLoad());
+  const rows = dqSortRows(sorted.filter(x => !isEnd(x) || shown.has(x)), dqOrd);
   const moreBtn = ends.length > lim ? `<button class="btn" id="dq-more" style="width:100%;margin-top:8px">もっと見る（残り ${ends.length - lim} 件）</button>` : "";
   const filterBar = `<div class="dq-filter" role="group" aria-label="状態">${[["active", "未対応＋対応中"], ["open", "未対応"], ["working", "対応中"], ["done", "完了"], ["all", "すべて"]].map(([k, l]) => `<button class="btn${fl === k ? " primary" : ""}" data-dqfilter="${k}">${l}</button>`).join("")}</div>`;
+  const orderBar = `<label class="muted" style="font-size:12px;margin-left:8px">並び順 <select id="dq-order">${DQ_ORDERS.map(([k, l]) => `<option value="${k}" ${dqOrd === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
   const byWho = x => userChip(person(x.by === "guest" ? "guest" : "owner", x.by_name));
   const cards = rows.map(x => `<div class="dq-card${state.dqOpen === x.id ? " open" : ""}" style="background:${DQ_BG[x.status] || ""}">
       <div class="dq-head" data-dqrow="${esc(x.id)}" role="button" tabindex="0"><div class="dq-title">${esc(x.text)}</div>${dqThumbs(x)}
@@ -2029,7 +2039,7 @@ async function renderDevreq() {
       ${r.guest ? '<div class="cal-legend" style="margin:0 0 8px">家族の要望だけが表示されます。行を押すと、メモへの返信や対応内容が見られます。やめたいときは状態を「取り下げ」に。</div>' : ""}
       <div class="row" style="margin-bottom:8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:200px"><button class="btn primary" id="dq-add">追加（オープン）</button></div>
       ${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><input type="file" id="dq-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple><span id="dq-previews" class="row"></span></div>'}
-      ${filterBar}<div class="dq-mob">${cards}${moreBtn}</div>
+      ${filterBar}${orderBar}<div class="dq-mob">${cards}${moreBtn}</div>
       <div class="dq-desk"><div class="tablewrap dqwrap"><table><tr><th>#</th><th>状態</th><th>だれ</th><th>要望（押すと変更内容・使い方）</th>${fam ? '<th title="チェックすると家族のログインにも表示">家族</th>' : ""}<th>${r.guest ? "指示・返信" : "あなたの指示"}</th><th>メモ（Claude）</th></tr>${rows.map(x => `<tr data-dqrow="${esc(x.id)}" style="cursor:pointer;background:${DQ_BG[x.status] || ""}">
         <td class="muted">${esc(x.id)}</td>
         <td><select data-dq="${esc(x.id)}" ${r.guest && ["ready", "working", "review"].includes(x.status) ? "disabled" : ""}>${r.statuses.filter(s => !r.guest || !["ready", "working", "review"].includes(s) || x.status === s).map(s => `<option value="${s}" ${s === x.status ? "selected" : ""}>${DQ[s][0]}</option>`).join("")}</select>
@@ -2068,6 +2078,11 @@ document.addEventListener("change", async ev => {
           toast(ev.target.checked ? "家族にも表示します" : "家族には表示しません"); renderDevreq(); }
     catch (e) { toast(e.message); }
     return;
+  }
+  if (ev.target.id === "dq-order") {
+    state.dqOrder = ev.target.value;
+    try { localStorage.setItem("nakama.dqorder", state.dqOrder); } catch { /* storage unavailable */ }
+    renderDevreq(); return;
   }
   if (!ev.target.dataset || !ev.target.dataset.dq) return;
   try { await api("/api/devreq/update", { id: ev.target.dataset.dq, status: ev.target.value }); toast("更新しました"); renderDevreq(); }
