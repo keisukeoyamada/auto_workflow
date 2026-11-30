@@ -37,6 +37,16 @@ def test_first_row_chore_name_stays_sticky_and_long_names_wrap():
     assert "white-space: normal" in task and "max-width" in task and "nowrap" not in task
 
 
+def test_history_is_a_folded_block_at_the_bottom():
+    i = HTML.index("function kjHistory(d)")
+    body = HTML[i : HTML.index("function kjStats", i)]
+    assert '<details class="card kj-histbox"' in body and "<summary>" in body
+    paint = HTML[HTML.rindex('<div id="kj">${head}'):]
+    paint = paint[: paint.index("`;")]
+    assert paint.index("kj-top") < paint.index("kjStats(d)") < paint.index("kjHistory(d)") < paint.index("kjDialog(d)")
+    assert "${photo}${kjHistory(d)}" not in HTML
+
+
 def test_repaint_keeps_scroll_position():
     i = HTML.index("function kjPaint()")
     body = HTML[i : HTML.index("function kjStatusLine", i)]
