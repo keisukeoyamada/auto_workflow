@@ -272,8 +272,8 @@ def system_jobs() -> list[dict]:
     try:
         from . import devtriage
 
-        if devtriage.enabled():
-            t = devtriage.state()
+        t = devtriage.state()
+        if devtriage.enabled() or t.get("running"):  # a manual run shows up even with the schedule off
             jobs.append({"id": "devtriage", "label": "要件定義", "tab": "devreq",
                          "schedule_ja": cronja.describe(devtriage.schedule()), "running": bool(t.get("running")),
                          "last": t.get("at") or "", "error": t.get("error") or "",
@@ -1038,6 +1038,28 @@ def complete_task(body: dict) -> dict:
     raise ValueError("Planner のタスクは Planner 側で完了にしてください（次の planner_state で反映）")
 
 
+def delete_task(body: dict) -> dict:
+    """🗑 from the task list. note: remove the line (+ subtasks) from the note file;
+    routine: turn the routine off (kept in the routine tab, can be switched back on)."""
+    from . import routines, todo_note
+
+    source = str(body.get("source", ""))
+    if source == "note":
+        try:
+            return todo_note.delete_item(int(body.get("line", -1)), str(body.get("raw", "")))
+        except todo_note.NoteError as exc:
+            raise ValueError(str(exc)) from exc
+    if source == "routine":
+        rows = routines.load_routines()
+        hit = next((r for r in rows if r["id"] == str(body.get("id", ""))), None)
+        if hit is None:
+            raise ValueError("そのルーティンが見つかりません")
+        hit["active"] = False
+        routines.save_routines(rows)
+        return {"id": hit["id"], "active": False}
+    raise ValueError("Planner / WBS のタスクは元の場所（Planner・Excel）で削除してください")
+
+
 def add_note_task(text: str, star: bool) -> dict:
     from . import todo_note
 
@@ -1106,6 +1128,13 @@ def assist_prompt(kind: str, ref: dict) -> dict:
                 f"リンク: {str(ref.get('link') or '')[:500]}\n補足: {str(ref.get('detail') or '')[:800]}\n今の文面案:\n{str(ref.get('draft') or '')[:1500]}\n\n"
                 "お願い: ①Teams のチャネル投稿用（短く・柔らかく）②個別にメンションで送る用 ③締切を過ぎた場合の再催促用 の 3 案。"
                 "相手を責めない言い回しで、リンクはそのまま残してください。最後に「こちらでいかがでしょう？」と確認してください。")
+    elif kind == "notice" and ref.get("kind") == "overtime":
+        act = today_activity(today)
+        body = ("今日の残業申請の理由を提案してください。理由は「〇〇の対応のため」の形で、1 行・30 字以内。\n\n今日の動き:\n"
+                + ("\n".join("- " + x for x in act["lines"]) or "- 記録なし")
+                + "\n\n未完了のタスク:\n" + task_lines(20)
+                + "\n\nお願い: ①今日の動きの要約（3 行まで）②理由の案を 3 つ（一番それらしいものを先頭に）③そのまま貼れる申請文（下の今の文面の理由だけ差し替え）。"
+                  "社外秘の具体名は避け、案件名程度にとどめてください。\n今の文面:\n" + str(ref.get("draft") or "")[:800])
     elif kind == "notice":
         body = (f"エスカレ欄の次の通知について判断材料と推奨を出してください。\n\n種類: {ref.get('kind')}\n内容: {str(ref.get('title', ''))[:500]}\n"
                 f"詳細: {str(ref.get('detail') or '')[:2000]}\n\n"
@@ -1416,6 +1445,39 @@ def _prompt_section(text: str) -> str:
     return body.strip().strip("＋+").strip()
 
 
+def _meeting_prompt_path(idx: int) -> Path:
+    rows = [mp for mp in load_fleet().meeting_prompts if isinstance(mp, dict)]
+    if not 0 <= idx < len(rows) or not str(rows[idx].get("note") or ""):
+        raise ValueError("そのプロンプトは設定されていません（fleet.yaml の meeting_prompts）")
+    return Path(str(rows[idx]["note"]))
+
+
+def meeting_prompts_list() -> dict:
+    """Prompt notes for recurring meetings, readable any time (not only inside the reminder window)."""
+    out = []
+    for i, mp in enumerate(mp for mp in load_fleet().meeting_prompts if isinstance(mp, dict)):
+        note = Path(str(mp.get("note") or ""))
+        row = {"idx": i, "name": str(mp.get("name") or "定例"), "from": str(mp.get("from", "")),
+               "until": str(mp.get("until", "")), "path": str(note), "text": "", "prompt": "", "mtime": 0, "error": "",
+               "obsidian": f"obsidian://open?path={url_quote(str(note))}" if note.name else ""}
+        try:
+            row["text"] = note.read_text(encoding="utf-8")
+            row["prompt"], row["mtime"] = _prompt_section(row["text"]), note.stat().st_mtime
+        except OSError as exc:
+            row["error"] = f"ノートを読めません: {exc}"
+        out.append(row)
+    return {"prompts": out}
+
+
+def save_meeting_prompt(idx: int, text: str, mtime: float) -> dict:
+    """Write back an edited prompt note; refuse if Obsidian saved it in the meantime."""
+    note = _meeting_prompt_path(idx)
+    if mtime and note.exists() and abs(note.stat().st_mtime - mtime) > 0.001:
+        raise ValueError("Obsidian 側で先に保存されています。再読み込みしてから直してください")
+    note.write_text(text, encoding="utf-8")
+    return {"mtime": note.stat().st_mtime, "prompt": _prompt_section(text)}
+
+
 def _meeting_prompt_notices(add, now) -> None:
     """q127: around each recurring meeting, remind to take AI minutes and show the prompt note (copyable)."""
     hm = now.strftime("%H:%M")
@@ -1429,9 +1491,55 @@ def _meeting_prompt_notices(add, now) -> None:
             prompt = f"(プロンプトのノートを読めません: {exc})"
         link = f"obsidian://open?path={url_quote(str(note))}" if mp.get("obsidian", True) and note.name else ""
         add("meeting", f"{name}の AI 議事メモを取りましょう 📝", key=f"meeting-{name}-{now.date().isoformat()}",
-            when=now.isoformat(timespec="minutes"), group="リマインド", link=link,
+            when=now.isoformat(timespec="minutes"), group="リマインド", link=link, tab="prompts",
             detail=f"会議が終わったら Copilot にこのプロンプトを貼って議事メモを作り、OneNote に保存（起票の入力になります）。元ノート: {note}",
             draft=prompt[:4000])
+
+
+def today_activity(today) -> dict:
+    """q133: what happened today (task work notes, chat questions, WBS meeting memos, tasks due today),
+    used to suggest a short overtime reason. Code only: no Claude call."""
+    from . import chat, routines, wbs
+
+    iso, lines, topics, note_topics = today.isoformat(), [], [], []
+    for path in sorted(routines.NOTES_DIR.glob("*.jsonl")):
+        for row in routines.notes(path.stem):
+            if str(row.get("ts", "")).startswith(iso):
+                title = str(row.get("title") or "").strip()
+                lines.append(f"作業メモ{f'「{title}」' if title else ''}: {str(row.get('text', '')).splitlines()[0][:120]}")
+                if title:
+                    note_topics.append(title)
+    for meta in chat.list_chats()[:40]:
+        try:
+            log_path = chat._paths(str(meta.get("id")))[1]
+            events = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        except (OSError, ValueError):
+            continue
+        for ev in events:
+            if ev.get("type") == "user" and str(ev.get("ts", "")).startswith(iso):
+                lines.append("チャット: " + str(ev.get("text", "")).strip().splitlines()[0][:100])
+    try:
+        for path in wbs.discover():
+            memo = path.with_name(f"{path.stem}_会議メモ.md")
+            if memo.exists():
+                body = memo.read_text(encoding="utf-8")
+                part = body.split(f"## {iso}", 1)[1].split("\n## ", 1)[0] if f"## {iso}" in body else ""
+                lines += [f"会議メモ（{path.stem}）: {x.lstrip('- ').strip()[:120]}" for x in part.splitlines() if x.strip()]
+                if part.strip():
+                    topics.insert(0, path.stem.replace("_WBS", ""))
+    except Exception:  # noqa: BLE001 - suggestions only
+        pass
+    try:
+        tasks = _ttl(("notif-tasks", iso), 300, lambda: unified_tasks())["tasks"]
+    except Exception:  # noqa: BLE001
+        tasks = []
+    hot = [x for x in tasks if x["status"] not in ("done", "skip") and (x.get("star") or (x.get("due") and x["due"] <= iso))]
+    lines += [f"タスク（{'期限切れ' if x.get('due') and x['due'] < iso else '今日' if x.get('due') == iso else '★'}）: {x['title'][:80]}" for x in hot[:8]]
+    # priority: today's WBS meeting memo > ★ tasks > due today / overdue > today's work notes
+    topics += [x.get("text") or x["title"] for x in sorted(hot, key=lambda x: not x.get("star"))] + note_topics
+    topics = [re.sub(r"\s*📅\s*\S+", "", s or "").strip() for s in topics]  # drop the note's due marker
+    topic = next((s for s in topics if s), "〇〇")
+    return {"lines": lines[:40], "reason": f"{topic[:40]}の対応のため"}
 
 
 def _more_notices(add, today, samples: bool) -> None:
@@ -1618,11 +1726,15 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
 
     now = datetime.now(ZoneInfo(load_fleet().timezone))
     if overtime.reminder_due(now):
+        act = _ttl(("today-activity", now.date().isoformat()), 300, lambda: today_activity(now.date()))
+        seen = "\n".join("・" + x for x in act["lines"][:10])
         add("overtime", f"残業申請を上げてください（{now:%m/%d}）", key=f"overtime-{now.date().isoformat()}",
             when=now.isoformat(timespec="minutes"), tab="overtime", group="リマインド",
-            detail="定時を過ぎる見込みなら申請を。勤怠 > 残業 で開始・終了・理由を記録すると申請文になります。残業しないなら OK。",
+            detail="定時を過ぎる見込みなら申請を。理由は「〇〇の対応のため」くらいで十分です。下の文面の理由は今日の動きからの推測なので、違えば直してください"
+                   "（🤖 相談 で今日の内容を要約した理由の案も出せます）。残業しないなら OK。"
+                   + (f"\n\n今日の動き:\n{seen}" if seen else ""),
             draft=overtime.render({"date": now.date().isoformat(), "start": "18:00", "end": "20:00", "hours": 2.0,
-                                   "reason": "〇〇の対応（期限 〇/〇）"}))
+                                   "reason": act["reason"]}))
     from . import bizdays, devreq, reminders
 
     today = now.date()
@@ -2052,11 +2164,32 @@ CALENDAR_JSON = ATTENDANCE_DIR / "outbox" / "calendar.json"
 WEEKDAYS_JA = "月火水木金土日"
 
 
-def attendance_calendar(days: int = 14, offset: int = 0) -> dict:
-    """`days` days starting `offset` days from today, from Kintai's calendar.json, ready to draw as a grid."""
-    days, offset = max(1, min(days, 120)), max(-120, min(offset, 120))
+MAX_CAL_PAST = 730  # days back the "all past" view may reach (keeps the grid a sane size)
+
+
+def _first_entry_offset(today) -> int:
+    """Days from today back to the earliest entry in calendar.json (0 if none / unreadable)."""
+    try:
+        data = json.loads(CALENDAR_JSON.read_text(encoding="utf-8"))
+        dates = [str(e.get("date")) for e in data.get("entries") or [] if isinstance(e, dict)]
+        first = min(d for d in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d))
+        return date.fromisoformat(first).toordinal() - today.toordinal()
+    except (OSError, ValueError, json.JSONDecodeError, AttributeError):
+        return 0
+
+
+def attendance_calendar(days: int = 14, offset: int = 0, past_all: bool = False, ahead: int = 61) -> dict:
+    """`days` days starting `offset` days from today, from Kintai's calendar.json, ready to draw as a grid.
+
+    past_all=True: start at the earliest recorded entry (at least 30 days back) and run `ahead` days past today.
+    """
     tz = ZoneInfo(load_fleet().timezone)
     today = datetime.now(tz).date()
+    if past_all:
+        offset = max(-MAX_CAL_PAST, min(-30, _first_entry_offset(today)))
+        days = -offset + 1 + max(0, min(ahead, 366))
+    else:
+        days, offset = max(1, min(days, 120)), max(-120, min(offset, 120))
     span = [today.fromordinal(today.toordinal() + offset + i) for i in range(days)]
     result = {
         "days": [{"date": d.isoformat(), "label": f"{d.month}/{d.day}", "wd": WEEKDAYS_JA[d.weekday()],
@@ -2639,6 +2772,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return {"path": q["path"], "content": path.read_text(encoding="utf-8", errors="replace"),
                         "editable_status": sorted(_editable(path))}
             self._dispatch(read)
+        elif url.path == "/api/meeting-prompts":
+            self._dispatch(meeting_prompts_list)
         elif url.path == "/api/guide":
             self._dispatch(lambda: {"content": GUIDE_MD.read_text(encoding="utf-8"), "references": reference_pdfs()})
         elif url.path == "/api/reference":
@@ -2650,7 +2785,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, path.read_bytes(), "application/pdf")
         elif url.path == "/api/attendance/calendar":
-            self._dispatch(lambda: attendance_calendar(int(q.get("days", 14)), int(q.get("offset", 0))))
+            self._dispatch(lambda: attendance_calendar(int(q.get("days", 14)), int(q.get("offset", 0)), q.get("past") == "all", int(q.get("ahead", 61))))
         elif url.path == "/api/kihyo":
             self._dispatch(kihyo_overview)
         elif url.path == "/api/kihyo/log":
@@ -2751,7 +2886,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: {"files": _ttl(("wbs-index",), 60, lambda: wbs.index(date.today()))})
         elif url.path == "/api/wbs/file":
             from . import wbs
-            self._dispatch(lambda: wbs.view(wbs.by_id(q.get("id", ""))) | {"aliases": wbs.owner_aliases(), "sync_minutes": wbs.sync_minutes()})
+            self._dispatch(lambda: wbs.view(wbs.by_id(q.get("id", ""))) | {"aliases": wbs.owner_aliases(), "sync_minutes": wbs.sync_minutes(),
+                                                                         "memo": wbs.read_memo(q.get("id", ""))})
+        elif url.path == "/api/wbs/mtime":
+            # cheap change check for live views: the page re-reads the WBS only when the Excel was saved again
+            from . import wbs
+            self._dispatch(lambda: {"mtime": wbs.by_id(q.get("id", "")).stat().st_mtime})
         elif url.path == "/api/wbs/overview":
             from . import wbs
             self._dispatch(lambda: wbs.overview(date.today()))
@@ -2850,6 +2990,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: star_task(body))
         elif url.path == "/api/tasks/done":
             self._dispatch(lambda: complete_task(body))
+        elif url.path == "/api/tasks/delete":
+            self._dispatch(lambda: delete_task(body))
         elif url.path == "/api/devreq/add":
             from . import devreq
             me = self._me()
@@ -2911,6 +3053,20 @@ class _Handler(BaseHTTPRequestHandler):
                     _ttl_cache.pop(k, None)
                 return r
             self._dispatch(wbs_update)
+        elif url.path == "/api/wbs/memo":
+            from . import wbs
+            self._dispatch(lambda: wbs.add_memo(str(body.get("id", "")), str(body.get("text", "")), str(body.get("who", ""))))
+        elif url.path == "/api/wbs/open":
+            # open a discovered WBS (or its folder) on this PC: only paths found by discovery, never arbitrary ones
+            from . import wbs
+            def wbs_open():
+                path = wbs.by_id(str(body.get("id", "")))
+                target = path.parent if body.get("what") == "folder" else path
+                if not hasattr(os, "startfile"):
+                    raise ValueError("この OS ではファイルを開けません")
+                os.startfile(str(target))  # noqa: S606 - local desktop app, path comes from discovery
+                return {"ok": True, "opened": str(target)}
+            self._dispatch(wbs_open)
         elif url.path in ("/api/wbs/flush", "/api/wbs/discard"):
             from . import wbs
             def wbs_flush():
@@ -2973,6 +3129,8 @@ class _Handler(BaseHTTPRequestHandler):
             from . import vault
             self._dispatch(lambda: vault.write(str(body.get("rel", "")), str(body.get("text", "")), float(body.get("mtime") or 0),
                                                self.headers.get("X-Vault-Token", "")))
+        elif url.path == "/api/meeting-prompts/save":
+            self._dispatch(lambda: save_meeting_prompt(int(body.get("idx", -1)), str(body.get("text", "")), float(body.get("mtime") or 0)))
         elif url.path == "/api/note/save":
             from . import todo_note
             self._dispatch(lambda: todo_note.save_raw(str(body.get("text", "")), float(body.get("mtime") or 0), str(body.get("version") or "")))
