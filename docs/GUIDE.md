@@ -291,7 +291,7 @@ Synology での設定（1 回だけ）:
 devreq:
   triage:
     enabled: true
-    # schedule: "45 6,11,19 * * *"   # 既定: 6:45 / 11:45 / 19:45
+    # schedule: "0 * * * *"   # 既定: 毎時 0 分
     # max_per_run: 5                 # 1 回に読む件数の上限
     # model: claude-sonnet-5-5
 ```

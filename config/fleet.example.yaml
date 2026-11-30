@@ -236,7 +236,7 @@ agents:
 # devreq:
 #   triage:
 #     enabled: true
-#     schedule: "45 6,11,19 * * *"
+#     schedule: "0 * * * *"
 #     max_per_run: 5
 #   implement:                 # 着手OK を devbox が実装して下書き PR を出す（compose の devbox プロファイルが必要）
 #     enabled: true
