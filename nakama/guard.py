@@ -27,7 +27,7 @@ def _within(path: Path, roots: tuple[Path, ...] | list[Path]) -> bool:
 
 def _private(path: Path) -> bool:
     """The private-MCP token / local settings: closed to every agent tool, even if placed under an allowed root."""
-    from .private_mcp import protected_paths
+    from .personal.private_mcp import protected_paths
 
     try:
         return _within(path, protected_paths())
@@ -77,7 +77,7 @@ def check_tool_call(spec: AgentSpec, tool: str, tool_input: dict[str, Any],
         # No agent is given Bash today; if one ever is, a command naming the private token / settings is refused.
         cmd = str(tool_input.get("command") or "")
         try:
-            from .private_mcp import protected_paths
+            from .personal.private_mcp import protected_paths
             from .mcp_gui import protected_files
             names = {str(p) for p in protected_paths()} | {"private-mcp", "token.json"}
             names |= {p.name for p in protected_files(spec.environment if spec.environment in ("work", "private") else "work")}

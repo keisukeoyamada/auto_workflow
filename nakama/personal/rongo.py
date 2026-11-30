@@ -20,12 +20,12 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
-from .config import ROOT, WORKSPACE_DIR, load_fleet
+from ..config import ROOT, WORKSPACE_DIR, load_fleet
 
 log = logging.getLogger(__name__)
 
 DIR = WORKSPACE_DIR / "rongo"
-DATA_FILE = Path(__file__).with_name("data") / "lunyu.json"
+DATA_FILE = Path(__file__).parent.parent / "data" / "lunyu.json"
 SOURCE_LABEL = "chinese-poetry（GitHub, MIT）の lunyu.json（簡体字）"
 # 篇名 in Japanese, in the order of the data file
 BOOKS = ["学而", "為政", "八佾", "里仁", "公冶長", "雍也", "述而", "泰伯", "子罕", "郷党",
@@ -195,7 +195,7 @@ def status(cid: str = "", today: date | None = None, user: str = "owner",
     """The tab for one login (`user`): its own progress, streak and stars, plus who else read each chapter.
     `people` = the logins to show, [{role, name, color}] (the UI passes these; default: just the owner)."""
     cfg = config()
-    from . import cronja
+    from .. import cronja
 
     schedule = str(cfg.get("schedule") or DEFAULT_SCHEDULE)
     base = {"enabled": bool(cfg.get("enabled")), "schedule": schedule, "schedule_ja": cronja.describe(schedule),
@@ -257,7 +257,7 @@ async def _ask_claude(prompt: str) -> tuple[str, float]:
     """One call, no tools. Same CLI, credentials and isolation settings as the agents."""
     from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
 
-    from .runner import resolve_auth
+    from ..runner import resolve_auth
 
     fleet = load_fleet()
     resolve_auth(fleet)
@@ -286,7 +286,7 @@ def _prompt(c: dict[str, Any]) -> str:
 
 async def generate(ids: list[str], ask: Ask | None = None) -> dict[str, Any]:
     """Write notes for the given chapters (skips ones that exist). Stops at the first failure."""
-    from .state import record_cost, spend_on
+    from ..state import record_cost, spend_on
 
     fleet = load_fleet()
     tz = ZoneInfo(fleet.timezone)

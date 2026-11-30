@@ -22,7 +22,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from .config import LOGS_DIR, load_fleet
+from ..config import LOGS_DIR, load_fleet
 
 SKIP_NAME = re.compile(r"(bak|bkup|backup|archive|~\$)", re.I)
 SKIP_DIRS = {".obsidian", ".trash", ".git", "node_modules", "_backup", "backup"}
@@ -50,7 +50,7 @@ def _n(v: Any) -> str:
 
 
 def roots() -> list[Path]:
-    from . import projects, vault
+    from .. import projects, vault
 
     cfg = getattr(load_fleet(), "wbs", None) or {}
     out = [Path(r) for r in cfg.get("roots") or []]
@@ -93,7 +93,7 @@ def discover(limit: int = 200, refresh: bool = False) -> list[Path]:
 
 
 def _discover(limit: int) -> list[Path]:
-    from . import vault
+    from .. import vault
 
     _, locked = vault.claude_roots()  # hidden/locked vault folders stay out of the WBS list too
     found: list[Path] = []
@@ -170,7 +170,7 @@ def _schedule(rows: list[dict[str, Any]], deadline: str) -> dict[str, Any]:
     start (or actual start) + 期間（営業日）, and flagged as estimates."""
     from datetime import date as _date
 
-    from .bizdays import business_days_of_month, is_business_day
+    from ..bizdays import business_days_of_month, is_business_day
 
     def add_bd(start: _date, n: int) -> _date:
         d, left = start, max(1, n) - 1
@@ -537,7 +537,7 @@ def update(fid: str, sheet: str, row: int, field: str, value: str, reason: str, 
 import json as _json
 import threading as _threading
 
-from .config import WORKSPACE_DIR
+from ..config import WORKSPACE_DIR
 
 STAGE_DIR = WORKSPACE_DIR / "wbs"
 PENDING_FILE = STAGE_DIR / "pending.json"

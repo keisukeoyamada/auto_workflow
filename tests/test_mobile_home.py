@@ -6,7 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from nakama import bizdays, credit, mobile, rongo
+from nakama import bizdays, mobile
+
+from nakama.personal import rongo
+
+from nakama.family import credit
 
 INDEX = Path(__file__).resolve().parents[1] / "nakama" / "static" / "index.html"
 

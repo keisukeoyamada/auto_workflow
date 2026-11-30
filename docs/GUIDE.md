@@ -196,9 +196,37 @@ status: new
   4. `fleet.yaml` に `private_mcp: {enabled: true, services: [gmail, calendar]}` を書く。
 - 無効にするには `enabled: false` にする（または `private-mcp.yaml` かトークンを消す）。
 
+### スペース（Work / Personal / Family）
+
+画面のいちばん上で **Work・Personal・Family** の 3 つに分かれ、その下にそれぞれのタブが並びます。
+
+| スペース | 主な中身 | 動かす場所 |
+|---|---|---|
+| 💼 Work | タスク・WBS・定例・勤怠・営業・記録 | 会社 PC |
+| 🌱 Personal | 自分のタスク（Work と同じ仕組み・データは別）・論語・プライベートのメール/予定 | 自宅 NAS |
+| 🏡 Family | 家事ボード・クレジット精算 | 自宅 NAS（Personal と同じコンテナ） |
+
+設定・要望・使い方はどのスペースにも出ます。
+
+- **どのスペースを出すか**は `config/fleet.yaml` の `space:` で決めます（環境変数 `NAKAMA_SPACE=personal,family` でも可。こちらが優先）。**書かなければ全スペースを表示**します（分ける前と同じ動き）。
+- 出していないスペースのタブ・通知（残業・定例・WBS など）・定期実行は出ません。
+- 出しているスペースのあいだは、上の切り替えでその場で移れます。別のサーバーで動いているスペースは、URL を `space_links` に書くと切り替えから開けます。
+
+  ```yaml
+  # 会社 PC
+  space: work
+  # 自宅 NAS（1 つのコンテナで Personal と Family）
+  space: [personal, family]
+  space_links:
+    work: https://work-pc.example:8765   # 届く場所にあるときだけ
+  ```
+
+- 家族は今までどおり**ゲスト用パスワード**でログインします。見えるのは `NAKAMA_UI_GUEST_TABS` のタブ（例: `kaji,credit`）だけで、ほかの API はサーバーが断ります（下の「家族などに画面を見せる」）。
+- コードも同じ分け方です: `nakama/work/`・`nakama/personal/`・`nakama/family/` に各スペースだけの機能、`nakama/` 直下は共通部分（タスク・ノート・通知・チャット・画面など）。
+
 ### Personal タブ（個人用の機能・任意）
 
-「Personal」グループには、使う人ごとに好きな機能を持たせられます。最初は「概要」タブだけで、`config/fleet.yaml` で機能を有効にするとタブが増えます。
+Personal スペースのホーム（「概要」タブ）には、使う人ごとに好きな機能を持たせられます。`config/fleet.yaml` で機能を有効にするとタブが増えます。
 
 1. `config/fleet.yaml` に機能名のブロックを書き、`enabled: true` にする。
 
@@ -208,10 +236,10 @@ status: new
      # 機能固有の設定はここに
    ```
 
-2. Nakama を再起動すると「Personal」の下にタブが出ます。
+2. Nakama を再起動すると、その機能のスペース（論語は Personal、家事・精算は Family）にタブが出ます。
 
 - 個人データは `workspace/` の下（Git 対象外）に置かれます。設定ファイル `config/fleet.yaml` もコミットされません。
-- 新しい機能を足すときは、画面の `TABS` に `feature: "<機能名>"` を付けたタブを追加し、`GROUPS` の `g-personal` に並べます。
+- 新しい機能を足すときは、コードを `nakama/<スペース>/` に置き、画面の `TABS` に `feature: "<機能名>"` を付けたタブを追加して、そのスペースのグループ（`g-personal` / `g-family` など）に並べます。サーバー側は `nakama/spaces.py` の `FEATURE_SPACE` に機能名とスペースを足します。
 
 #### 家事ボード（`kaji`）
 

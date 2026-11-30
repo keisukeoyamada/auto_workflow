@@ -163,7 +163,7 @@ def test_screenshot_round_trip_and_guest_attachments_ignored(server, tmp_path, m
 def test_me_and_guest_can_approve_credit(server, tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from nakama import credit
+    from nakama.family import credit
 
     monkeypatch.setattr(credit, "DIR", tmp_path / "credit")
     fleet = SimpleNamespace(credit={"enabled": True}, ui_users={"owner": {"name": "A"}, "guest": {"color": "green"}},

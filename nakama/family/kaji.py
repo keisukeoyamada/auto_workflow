@@ -32,7 +32,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
-from .config import ROOT, WORKSPACE_DIR, load_fleet
+from ..config import ROOT, WORKSPACE_DIR, load_fleet
 
 log = logging.getLogger(__name__)
 
@@ -598,7 +598,7 @@ async def _ask_claude(image: bytes, media_type: str, prompt: str) -> tuple[str, 
     """One call, no tools; the photo goes inline as an image block (streaming input)."""
     from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
 
-    from .runner import resolve_auth
+    from ..runner import resolve_auth
 
     resolve_auth(load_fleet())
     options = ClaudeAgentOptions(
@@ -657,7 +657,7 @@ def _set_reading(ws: str, value: dict[str, Any]) -> None:
 async def read_photo(ws: str, ask: Ask | None = None, who: dict[str, Any] | None = None) -> dict[str, Any]:
     """Read the week's photo and replace the board with what Claude saw (the previous board is kept in
     `previous` so a bad read can be undone from the tab)."""
-    from .state import record_cost, spend_on
+    from ..state import record_cost, spend_on
 
     fleet = load_fleet()
     budget = float(fleet.limits.get("daily_budget_usd") or 0)

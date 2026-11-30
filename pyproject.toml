@@ -23,7 +23,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["nakama", "nakama.helpers"]
+packages = ["nakama", "nakama.helpers", "nakama.work", "nakama.personal", "nakama.family"]
 
 [tool.setuptools.package-data]
 nakama = ["static/*.html", "data/*.json", "data/*.md"]

@@ -12,7 +12,7 @@ import json
 from datetime import date
 from typing import Any
 
-from .config import WORKSPACE_DIR
+from ..config import WORKSPACE_DIR
 import threading
 
 _lock = threading.Lock()  # read-check-write of items.json / suggestions must not interleave

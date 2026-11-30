@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from nakama import kaji, ui
+from nakama import ui
+
+from nakama.family import kaji
 
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
 OLD_WEEK = {  # the schema of the old 家事可視化 folder: only the per-person total of the settled magnets

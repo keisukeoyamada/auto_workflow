@@ -4,7 +4,9 @@ import logging
 
 import pytest
 
-from nakama import guard, private_mcp as pm
+from nakama import guard
+
+from nakama.personal import private_mcp as pm
 from nakama.config import AgentSpec
 
 RO = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.readonly"]

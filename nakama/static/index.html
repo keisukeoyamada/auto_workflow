@@ -228,6 +228,12 @@ __NAKAMA_ICON_HEAD__
   table.rgrid td.nm { cursor: pointer; } table.rgrid tr.sel td.nm { color: var(--accent); font-weight: 600; }
   .src { font-size: 14px; } .notebox { margin-top: 6px; } .notebox .n { border-left: 2px solid var(--line); padding: 2px 8px; margin: 4px 0; font-size: 12.5px; white-space: pre-wrap; }
   .notebox .n .when { color: var(--muted); font-size: 11px; display: block; }
+  /* Work / Personal / Family switcher above the group tabs */
+  nav.spaces { display: flex; gap: 6px; padding: 8px 12px 0; flex-wrap: wrap; }
+  nav.spaces button, nav.spaces a { padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
+    color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+  nav.spaces button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  body.only #spacebar, body.guest #spacebar { display: none; }
   nav.sub { padding-top: 0; } nav.sub button { font-size: 12.5px; padding: 5px 10px; border-radius: 7px; }
   nav.sub button.active { background: var(--accent-soft); }
   textarea.note-editor { min-height: 70vh; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px;
@@ -682,6 +688,7 @@ __NAKAMA_ICON_HEAD__
 </header>
 <div id="qbar"></div>
 <div id="qsheet"></div>
+<div id="spacebar"></div>
 <div id="nav" class="navwrap"></div>
 <div id="deploybar"></div>
 <div id="desc" class="tabdesc"></div>
@@ -778,15 +785,38 @@ const GROUPS = [
   { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks"] },
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
   { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
-  // Personal: optional tabs that each instance turns on in fleet.yaml (home NAS: credit; work PC: e.g. career).
-  // A group whose tabs are all off is not shown at all.
-  { id: "g-personal", label: "Personal", tabs: ["personal", "credit", "kaji", "rongo"] },
+  // Personal / Family: a group whose tabs are all off (fleet.yaml) is not shown at all.
+  { id: "g-personal", label: "ホーム", tabs: ["personal", "rongo"] },
+  { id: "g-ptask", label: "タスク", tabs: ["tasks", "completed", "note", "vault", "routine"] },  // same task tabs as Work, own data
+  { id: "g-family", label: "家族", tabs: ["kaji", "credit"] },
   { id: "g-sys", label: "設定", tabs: ["settings", "devreq", "guide"] },
 ];
-const groupOf = tabId => GROUPS.find(g => g.tabs.includes(tabId)) || GROUPS[0];
+// Three spaces on top, their groups below. The server says which spaces this instance serves
+// (overview.spaces, e.g. ["personal", "family"] on the home NAS); the rest can be links (space_links).
+const SPACES = [
+  { id: "work", label: "Work", icon: "💼", home: "home", groups: ["g-home", "g-work", "g-inbox", "g-team", "g-meet", "g-sales", "g-rec"] },
+  { id: "personal", label: "Personal", icon: "🌱", home: "personal", groups: ["g-personal", "g-ptask"] },
+  { id: "family", label: "Family", icon: "🏡", home: "kaji", groups: ["g-family"] },
+];
+const COMMON_GROUPS = ["g-sys"];  // settings / requests / guide: in every space
+const served = () => { const s = (state.overview || {}).spaces; return Array.isArray(s) && s.length ? s : SPACES.map(x => x.id); };
+const curSpace = () => served().includes(state.space) ? state.space : served()[0];
+const spaceOfGroup = id => (SPACES.find(s => s.groups.includes(id)) || {}).id || "";
+const spaceGroups = (sp = curSpace()) => GROUPS.filter(g => COMMON_GROUPS.includes(g.id) || spaceOfGroup(g.id) === sp);
+const featOn = (t, o) => !t.feature || Boolean(((o || state.overview || {}).features || {})[t.feature]);  // optional tabs, off unless enabled
+// The tabs one space shows: enabled in fleet.yaml and listed in that space's groups
+function tabsById(o, sp = curSpace()) {
+  const ids = new Set(spaceGroups(sp).flatMap(g => g.tabs));
+  return Object.fromEntries(TABS.filter(t => featOn(t, o) && ids.has(t.id)).map(t => [t.id, t]));
+}
+function spaceHome(o, sp = curSpace()) {
+  const by = tabsById(o, sp), s = SPACES.find(x => x.id === sp) || SPACES[0];
+  return by[s.home] ? s.home : spaceGroups(sp).flatMap(g => g.tabs).find(id => by[id]) || "settings";
+}
+const groupOf = tabId => spaceGroups().find(g => g.tabs.includes(tabId)) || GROUPS.find(g => g.tabs.includes(tabId)) || GROUPS[0];
 // Statuses that mean "handled": hidden unless 完了も表示 (an empty list = everything handled)
 const DONE_STATUS = new Set(["done", "skipped", "drafted", "closed", "skip"]);
-let state = { tab: location.hash.slice(1) || "home", overview: null, selected: {}, mOpen: new Set(), mEdit: false, moreOpen: false, mobile: null,
+let state = { tab: location.hash.slice(1) || "home", space: store.get("space") || "", overview: null, selected: {}, mOpen: new Set(), mEdit: false, moreOpen: false, mobile: null,
               agentsOpen: store.get("agentsOpen") === "1", samples: store.get("samples") !== "0", cache: {}, notifOpen: new Set(), notifAcked: false, notif: null };
 const sq = () => "samples=" + (state.samples ? "1" : "0");
 
@@ -978,8 +1008,8 @@ function renderHeader() {
   const clock = document.getElementById("clock");
   if (clock) clock.textContent = o.now.slice(11, 16);  // text-only update: nothing else repaints
   const badge = t => t.badge ? t.badge(o.counts) : 0;
-  const feat = t => !t.feature || Boolean((o.features || {})[t.feature]);  // optional tabs, off unless enabled
-  const byId = Object.fromEntries(TABS.filter(feat).map(t => [t.id, t]));
+  if (!GUEST_TABS.length && !ONLY && syncSpace(o)) return;  // moved to this space's home; render follows
+  const byId = tabsById(o);
   if (GUEST_TABS.length) {  // a guest sees only its own tabs, side by side (no groups)
     setHTMLCached("nav", GUEST_TABS.length < 2 ? "" : "<nav>" + GUEST_TABS.map(id => TABS.find(t => t.id === id)).filter(Boolean)
       .map(t => `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}">${t.label}</button>`).join("") + "</nav>");
@@ -987,7 +1017,9 @@ function renderHeader() {
     return;
   }
   const active = groupOf(state.tab);
-  setHTMLCached("nav", "<nav>" + GROUPS.filter(g => g.tabs.some(id => byId[id])).map(g => {
+  (state.spaceLast ||= {})[curSpace()] = state.tab;
+  renderSpaceBar(o);
+  setHTMLCached("nav", "<nav>" + spaceGroups().filter(g => g.tabs.some(id => byId[id])).map(g => {
     const n = g.tabs.reduce((a, id) => a + (byId[id] ? badge(byId[id]) : 0), 0);
     return `<button data-tab="${state.groupLast?.[g.id] || g.tabs[0]}" class="${g === active ? "active" : ""}">${g.label}${n ? `<span class="badge" data-badge="g:${g.id}">${n}</span>` : ""}</button>`;
   }).join("") + (active.tabs.length > 1 ? `</nav><nav class="sub">` + active.tabs.map(id => {
@@ -998,6 +1030,35 @@ function renderHeader() {
   if (!ONLY) renderStatusBar();
   if (!ONLY) renderQuickBar(byId, badge);  // owner only: guests / ?only= never get the bar
 }
+
+// ---------- spaces ----------
+// A tab of another served space (link, badge, URL) switches to that space; a tab served nowhere here goes home.
+function syncSpace(o) {
+  if (tabsById(o)[state.tab]) return false;
+  const sp = served().find(s => tabsById(o, s)[state.tab]);
+  if (sp) { state.space = sp; store.set("space", sp); return false; }
+  state.tab = spaceHome(o);  // set now: a render already queued (start-up) must not draw the old tab first
+  location.hash = state.tab;
+  return true;
+}
+// Work / Personal / Family switcher: served spaces switch in place, the others are links (fleet.yaml space_links).
+function renderSpaceBar(o) {
+  const here = served(), links = o.space_links || {};
+  const own = s => spaceGroups(s.id).some(g => !COMMON_GROUPS.includes(g.id) && g.tabs.some(id => tabsById(o, s.id)[id]));
+  const shown = SPACES.filter(s => here.includes(s.id) ? own(s) : links[s.id]);
+  setHTMLCached("spacebar", shown.length < 2 ? "" : `<nav class="spaces" aria-label="スペース">${shown.map(s =>
+    !here.includes(s.id)
+      ? `<a href="${esc(links[s.id])}" title="${esc(s.label)} を開く（別のサーバー）">${s.icon} ${esc(s.label)} ↗</a>`
+      : `<button data-space="${s.id}" class="${s.id === curSpace() ? "active" : ""}">${s.icon} ${esc(s.label)}</button>`).join("")}</nav>`);
+}
+document.addEventListener("click", ev => {
+  const b = ev.target.closest("[data-space]");
+  if (!b || !served().includes(b.dataset.space)) return;
+  state.space = b.dataset.space; store.set("space", state.space);
+  const o = state.overview || {}, last = (state.spaceLast || {})[state.space];
+  location.hash = last && tabsById(o)[last] ? last : spaceHome(o);
+  renderHeader();
+});
 
 // ---------- today's schedule ----------
 const toMin = hhmm => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
@@ -1541,7 +1602,7 @@ function renderPersonal() {
   const o = state.overview || {}, f = o.features || {};
   const on = TABS.filter(t => t.feature && f[t.feature]);
   document.getElementById("main").innerHTML = `<div class="card"><h2>Personal</h2>
-    <div class="md">個人ごとに好きな機能を持たせる場所です。config/fleet.yaml で機能を有効にすると、このグループにタブが増えます。</div>
+    <div class="md">Personal スペースのホームです。config/fleet.yaml で機能を有効にすると、ここにタブが増えます（家事・クレジット精算は Family スペース）。</div>
     ${on.length ? `<div class="row" style="margin-top:10px">${on.map(t => `<button class="btn" data-tab="${t.id}">${esc(t.label)}</button>`).join("")}</div>`
       : '<div class="empty" style="text-align:left">まだ何も有効になっていません（使い方タブの「Personal」を参照）。</div>'}</div>
     ${on.length ? `<div class="card"><h2>📌 表示優先</h2>
@@ -4258,10 +4319,12 @@ document.addEventListener("click", ev => {
 function renderBottomNav(byId, badge, active) {
   const el = document.getElementById("bnav"), sheet = document.getElementById("moresheet");
   if (!el || !sheet) return;
-  const groups = GROUPS.filter(g => g.tabs.some(id => byId[id]));
+  const groups = spaceGroups().filter(g => g.tabs.some(id => byId[id]));
   const cnt = g => g.tabs.reduce((a, id) => a + (byId[id] ? badge(byId[id]) : 0), 0);
-  const icons = { "g-home": "🏠", "g-work": "✅", "g-inbox": "📥", "g-team": "🗓" };
-  const main = groups.filter(g => BOTTOM_GROUPS.includes(g.id)), rest = groups.filter(g => !BOTTOM_GROUPS.includes(g.id));
+  const icons = { "g-home": "🏠", "g-work": "✅", "g-inbox": "📥", "g-team": "🗓", "g-personal": "🌱", "g-ptask": "✅", "g-family": "🏡", "g-sys": "⚙" };
+  // Work: the fixed four; Personal / Family have few groups, so all of their own groups go to the bar
+  const main = curSpace() === "work" ? groups.filter(g => BOTTOM_GROUPS.includes(g.id)) : groups.filter(g => !COMMON_GROUPS.includes(g.id)).slice(0, 4);
+  const rest = groups.filter(g => !main.includes(g));
   const moreOn = rest.includes(active) || state.moreOpen;
   setHTMLCached("bnav", main.map(g => { const n = cnt(g);
     return `<button data-tab="${state.groupLast?.[g.id] || g.tabs.find(id => byId[id])}" class="${g === active && !state.moreOpen ? "active" : ""}"><span class="ic">${icons[g.id] || ""}</span>${esc(g.label)}${n ? `<span class="badge">${n}</span>` : ""}</button>`;
@@ -4480,14 +4543,15 @@ function fitQuickBar() {
 window.addEventListener("resize", fitQuickBar);
 function renderQuickList(msg, isErr) {
   const sheet = document.getElementById("qsheet"); if (!sheet) return;
-  const feat = t => !t.feature || Boolean(((state.overview || {}).features || {})[t.feature]);
-  const byId = Object.fromEntries(TABS.filter(feat).map(t => [t.id, t]));
+  const o = state.overview || {};
+  const byId = Object.assign({}, ...served().map(s => tabsById(o, s)));  // every space served here
   const q = (state.qFilter || "").trim().toLowerCase(), pins = loadPins();
   const row = id => { const t = byId[id], i = pins.indexOf(id), on = i >= 0;
     return `<div class="qi"><button class="go ${state.tab === id ? "active" : ""}" data-tab="${id}">${esc(t.label)}</button>
       ${on ? `<button class="pin" data-qmove="${id}:-1" title="前へ" ${i === 0 ? "disabled" : ""}>↑</button><button class="pin" data-qmove="${id}:1" title="後ろへ" ${i === pins.length - 1 ? "disabled" : ""}>↓</button>` : ""}
       <button class="pin ${on ? "on" : ""}" data-qpin="${id}" title="${on ? "ピンを外す" : "ピン留め"}" aria-pressed="${on}">📌</button></div>`; };
-  const groups = GROUPS.map(g => ({ g, ids: g.tabs.filter(id => byId[id] && (!q || byId[id].label.toLowerCase().includes(q) || id.includes(q))) })).filter(x => x.ids.length);
+  const seen = new Set();  // task tabs sit in both Work and Personal: list them once
+  const groups = GROUPS.filter(g => COMMON_GROUPS.includes(g.id) || served().includes(spaceOfGroup(g.id))).map(g => ({ g, ids: g.tabs.filter(id => byId[id] && !seen.has(id) && seen.add(id) && (!q || byId[id].label.toLowerCase().includes(q) || id.includes(q))) })).filter(x => x.ids.length);
   sheet.innerHTML = `<input type="search" id="qsearch" placeholder="タブ名で絞り込み" value="${esc(state.qFilter || "")}" autocomplete="off">
     <div class="qmsg ${isErr ? "err" : ""}" id="qmsg">${esc(msg || `📌 は最大 ${PIN_MAX} 個まで（この端末だけに保存）`)}</div>
     ${groups.map(x => `<div class="qg">${esc(x.g.label)}</div>${x.ids.map(row).join("")}`).join("") || '<div class="empty">該当するタブがありません</div>'}`;
