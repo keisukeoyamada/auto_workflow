@@ -77,3 +77,13 @@ def test_plan_todo_asks_claude_with_last_rows_and_minutes(meeting, monkeypatch):
     assert [r["todo"] for r in plan["rows"]] == ["Task A", "Task B"] and plan["rows"][0]["status"] == "close"
     monkeypatch.setattr(dp, "read_todo_table", lambda *a: None)
     assert "見つかりません" in dp.plan_todo(meeting / "x.pptx", "20261127", {}, minutes, ask)["error"]
+
+
+@pytest.mark.parametrize("when, due", [
+    ("毎月最終週", {"2026-11-27"}), ("毎月第2週", {"2026-12-11"}), ("毎月第2・4週", {"2026-11-27", "2026-12-11"}),
+    ("奇数月\n第1週", set()), ("偶数月\n第2週", {"2026-12-11"}), ("偶数月第1週", {"2026-12-04"}),
+    ("毎年3月", set()), ("適宜", set()), ("", set())])
+def test_schedule_hit(when, due):
+    days = ("2026-11-27", "2026-12-04", "2026-12-11")  # Fridays: Nov 4th (= last), Dec 1st, Dec 2nd
+    assert {d for d in days if dp.schedule_hit(when, date.fromisoformat(d))} == due
+    assert dp.schedule_hit("毎年3月", date(2027, 3, 5))

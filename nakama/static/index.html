@@ -4266,10 +4266,10 @@ async function renderDeckprep() {
         <span class="right">${m.ready ? pill("用意済み", "done") : pill("未作成", "waiting")}</span></h2>
       <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
         <button class="btn primary" data-dpmake="${esc(m.id)}" ${m.ready || !m.source ? "disabled" : ""}>📁 資料を作成</button>
-        ${m.ready ? `<button class="btn" data-dptodo="${esc(m.id)}" title="作成済みの今週の資料に、前回の議事メモから ToDo スライドを書き直し、ワッペンを貼り直す（ほかのスライドはそのまま）">🔄 ToDo とワッペンを更新</button>` : ""}
+        ${m.ready ? `<button class="btn" data-dptodo="${esc(m.id)}" title="作成済みの今週の資料に、前回の議事メモから ToDo スライドを書き直し、実施時期の行の色付けとワッペンをやり直す（ほかのスライドはそのまま）">🔄 ToDo・色付け・ワッペンを更新</button>` : ""}
         ${m.ready ? `<button class="btn" data-dpunbadge="${esc(m.id)}" title="資料に貼った黄色のワッペン（更新済み・要対応）をすべて外す。会議の前に">🧽 ワッペンを外す</button>` : ""}
         <span class="cal-legend" style="margin:0">${m.source ? `コピー元: ${esc(m.source)} → ${esc(m.target.replaceAll("-", ""))}` : "コピー元のフォルダがありません"}・作成は毎週${esc(m.prep_day)}曜の想定</span></div>
-      <div class="cal-legend">前回のフォルダをコピーして日付を直し、パワポは 2 週前以前のセクションを削除 → EOF 以降を Appendix へ → 前回のセクションを複製（前が今週・後ろが過去断面）→ 表紙の日付を更新 → 前回の議事メモから ToDo スライドを更新（Claude・数円）。
+      <div class="cal-legend">前回のフォルダをコピーして日付を直し、パワポは 2 週前以前のセクションを削除 → EOF 以降を Appendix へ → 前回のセクションを複製（前が今週・後ろが過去断面）→ 表紙の日付を更新 → 前回の議事メモから ToDo スライドを更新（Claude・数円）→ 実施時期が今回の行に色付け。
         変えたスライドには黄色の「更新済み」、手作業が残るスライドには「要対応」のワッペンを貼ります（会議の前に 🧽 で外す）。議事メモはテンプレートから作り直します。</div>
       ${res}${files}</div>
     <div class="split"><div class="card"><h2>残りの手作業</h2>${checks}${todo}</div>

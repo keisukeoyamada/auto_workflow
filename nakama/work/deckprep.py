@@ -11,6 +11,8 @@ Flow (per meeting in fleet.yaml `deck_prep:`):
        the original becomes this week's section (new date), its cover date is rewritten.
   4. the ToDo slide of this week's section: its table (rectangles in rows: # / ToDo / 期限 / 担当 / 備考) is
      rewritten from last week's minutes (Claude reads the discussion and the new ToDo; text only).
+  4b. tables with a "実施時期" column (e.g. 毎月最終週 / 奇数月第1週 / 毎月第2・4週 / 毎年3月 / 適宜): the rows due at
+     this meeting are coloured, the others are cleared (`highlight_header:` in fleet.yaml, "" = off).
   5. yellow badges: "更新済み" on slides changed here, "要対応" on slides that still need hand work
      (`badges:` in fleet.yaml, e.g. the WBS from another meeting). "🧽 ワッペンを外す" removes them all.
   6. a checklist of the hand work, last week's ToDo (from the minutes) and the Teams post text.
@@ -39,6 +41,7 @@ import os
 import re
 import shutil
 import threading
+import unicodedata
 import zipfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -195,6 +198,75 @@ def check(spec_id: str, index: int, done: bool) -> dict[str, Any]:
         st["done"] = sorted(marks)
         _save_state(data)
     return {"ok": True}
+
+
+# ---------- rows due at this meeting (実施時期) ----------
+
+def schedule_hit(text: str, d: date) -> bool:
+    """Is a 実施時期 like 毎月最終週 / 奇数月第1週 / 毎月第2・4週 / 偶数月第2週 / 毎年3月 due at the meeting on `d`?
+    The week = the n-th meeting weekday of the month; 最終週 = the last one. 適宜 (as needed) never is."""
+    import calendar
+
+    s = unicodedata.normalize("NFKC", str(text)).replace("\n", "").replace(" ", "")
+    if not s or "適宜" in s or not re.search(r"毎月|奇数月|偶数月|毎年|毎週", s):
+        return False
+    month_ok = True
+    if "奇数月" in s:
+        month_ok = d.month % 2 == 1
+    elif "偶数月" in s:
+        month_ok = d.month % 2 == 0
+    m = re.search(r"毎年([\d・,、]+)月", s)
+    if m:
+        month_ok = d.month in {int(x) for x in re.findall(r"\d+", m.group(1))}
+    if not month_ok:
+        return False
+    if "毎週" in s:
+        return True
+    if "最終週" in s:
+        return d.day + 7 > calendar.monthrange(d.year, d.month)[1]
+    w = re.search(r"第([\d・,、]+)週", s)
+    if w:
+        return (d.day - 1) // 7 + 1 in {int(x) for x in re.findall(r"\d+", w.group(1))}
+    return True  # 毎月 / 毎年3月 with no week: every meeting of that month
+
+
+def _highlight_rows(pres, slide_range: range, d: date, s: dict[str, Any]) -> list[tuple[Any, list[str]]]:
+    """Colour the rows of tables with the 実施時期 column that are due at this meeting; clear the rest.
+    The colours are taken from the table itself (a highlighted row / a plain row), else peach / white."""
+    header = str(s.get("highlight_header", "実施時期"))
+    if not header:
+        return []
+    out = []
+    for i in slide_range:
+        slide = pres.Slides(i)
+        for sh in slide.Shapes:
+            if not sh.HasTable:
+                continue
+            tb = sh.Table
+            cols = [unicodedata.normalize("NFKC", tb.Cell(1, c).Shape.TextFrame.TextRange.Text).strip() for c in range(1, tb.Columns.Count + 1)]
+            col = next((c + 1 for c, x in enumerate(cols) if header in x), None)
+            if not col:
+                continue
+            fills = [(bool(tb.Cell(r, 1).Shape.Fill.Visible), tb.Cell(r, 1).Shape.Fill.ForeColor.RGB) for r in range(2, tb.Rows.Count + 1)]
+            plain = max(set(fills), key=fills.count) if fills else (True, 0xFFFFFF)  # the most common = not highlighted
+            marked = [f[1] for f in fills if f != plain and f[0]]
+            mark = int(s.get("highlight_rgb_bgr") or (marked[0] if marked else 0xD6E4FC))  # BGR; default peach (252, 228, 214)
+            title_col = next((c + 1 for c, x in enumerate(cols) if "タイトル" in x or "項目" in x), 2)
+            hits = []
+            for r in range(2, tb.Rows.Count + 1):
+                due = schedule_hit(tb.Cell(r, col).Shape.TextFrame.TextRange.Text, d)
+                for c in range(1, tb.Columns.Count + 1):
+                    fill = tb.Cell(r, c).Shape.Fill
+                    if due or plain[0]:
+                        fill.Visible = True
+                        fill.Solid()
+                        fill.ForeColor.RGB = mark if due else plain[1]
+                    else:
+                        fill.Visible = False  # the plain rows have no fill
+                if due:
+                    hits.append(tb.Cell(r, title_col).Shape.TextFrame.TextRange.Text.strip())
+            out.append((slide, hits))
+    return out
 
 
 # ---------- the ToDo slide ----------
@@ -529,6 +601,10 @@ def _finish(pres, s: dict[str, Any], new: str, todo: dict[str, Any] | None, badg
     # 7. badges for the hand work left (fleet.yaml `badges:`), counted inside this week's section
     cur = names().index(new) + 1
     first, count = sp.FirstSlide(cur), sp.SlidesCount(cur)
+    # 6b. rows due at this meeting (実施時期)
+    for slide, hits in _highlight_rows(pres, range(first, first + count), new_date, s):
+        steps.append(f"🖍 実施時期が今回の行に色付け: {len(hits)} 行" + (f"（{'、'.join(hits)[:120]}）" if hits else "（該当なし・前回の色は外した）"))
+        badges.append((slide, f"更新済み: ハイライト行（実施時期から {len(hits)} 行）"))
     for b in s.get("badges") or []:
         if not isinstance(b, dict) or not b.get("text"):
             continue
