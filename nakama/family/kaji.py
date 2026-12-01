@@ -45,7 +45,7 @@ DEFAULT_TASKS = ["ゴミ(燃える)", "ゴミ(ビン・カン)", "ゴミ(ペッ�
 DEFAULT_MODEL = "claude-opus-5-5"  # handwriting on a photo: the stronger model misreads less
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_TASKS, MAX_ITEMS, MAX_MINUTES = 40, 400, 600
-BOARD_KEYS = ("tasks", "entries", "plans", "done_magnets", "minutes_total", "unfinished", "notes")
+BOARD_KEYS = ("tasks", "once", "entries", "plans", "done_magnets", "minutes_total", "unfinished", "notes")
 SUGGEST_WEEKS = 4  # suggestions look at this many weeks before the one shown
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
@@ -207,7 +207,8 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     if len(gone) == 1 and len(added) == 1:
         out.append(f"📝 家事名を変更 {gone[0]} → {added[0]}")
     else:
-        out += [f"📝 家事を追加 {t}" for t in added] + [f"📝 家事を削除 {t}" for t in gone]
+        once = set(new.get("once") or [])
+        out += [f"📝 家事を追加 {t}{'（今週だけ）' if t in once else ''}" for t in added] + [f"📝 家事を削除 {t}" for t in gone]
     for k in names:
         a, b = (old.get("done_magnets") or {}).get(k) or [], (new.get("done_magnets") or {}).get(k) or []
         if sorted(a) != sorted(b):
@@ -236,6 +237,7 @@ def aggregate(w: dict[str, Any]) -> dict[str, Any]:
     minutes: dict[str, int] = defaultdict(int)
     by_task: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     by_day: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    task_minutes: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for e in w.get("entries", []):
         people = _people(e.get("person", ""))
         for p in people:
@@ -246,6 +248,7 @@ def aggregate(w: dict[str, Any]) -> dict[str, Any]:
             share, rest = divmod(int(e["minutes"]), len(people))
             for j, p in enumerate(people):
                 minutes[p] += share + (1 if j < rest else 0)  # 35 min for two -> 18 + 17, none lost
+                task_minutes[e.get("task", "")][p] += share + (1 if j < rest else 0)
     done = w.get("done_magnets") or {}
     if any(done.get(k) for k in done):
         for k, v in done.items():
@@ -257,6 +260,7 @@ def aggregate(w: dict[str, Any]) -> dict[str, Any]:
     plans_open = len(w.get("plans") or [])
     return {"counts": dict(counts), "minutes": dict(minutes),
             "by_task": {k: dict(v) for k, v in by_task.items()}, "by_day": {k: dict(v) for k, v in by_day.items()},
+            "task_minutes": {k: dict(v) for k, v in task_minutes.items()},
             "plans_done": plans_done, "plans_open": plans_open,
             "unfinished": plans_open + len(w.get("unfinished") or [])}
 
@@ -371,7 +375,8 @@ def _new(ws: str) -> dict[str, Any]:
     d = date.fromisoformat(ws)
     prev = _previous_week(ws)
     return {"week_start": ws, "week_end": (d + timedelta(days=6)).isoformat(),
-            "tasks": list((prev or {}).get("tasks") or DEFAULT_TASKS), "entries": [], "plans": [],
+            "tasks": [x for x in (prev or {}).get("tasks") or DEFAULT_TASKS if x not in set((prev or {}).get("once") or [])],
+            "entries": [], "plans": [],
             "done_magnets": {"K": [], "Y": []}, "unfinished": [], "notes": "", "updated": ""}
 
 
@@ -396,10 +401,11 @@ def new_week(ws: str, who: dict[str, Any] | None = None, carry: str = "rest") ->
         prev = _previous_week(ws)
         src: list[dict[str, Any]] = []
         if prev and carry != "none":
-            src = [p for p in prev.get("plans") or []]
+            src = [p for p in prev.get("plans") or [] if p.get("task") not in set(prev.get("once") or [])]
             if carry == "all":
                 src += [{"task": e["task"], "day": e["plan"].get("day", e["day"]), "person": e["plan"].get("person", e["person"]),
-                         "minutes": e["plan"].get("minutes")} for e in prev.get("entries") or [] if e.get("plan")]
+                         "minutes": e["plan"].get("minutes")} for e in prev.get("entries") or []
+                        if e.get("plan") and e["task"] not in set(prev.get("once") or [])]
         now = _now()
         for p in src:
             item = {"id": _new_id(), "day": p["day"], "task": p["task"], "person": p["person"], "at": now, "by": name,
@@ -482,6 +488,8 @@ def _clean(payload: dict[str, Any]) -> dict[str, Any]:
             unfinished.append({"task": t, "note": _clean_text(u.get("note"), 300)})
     out = {"tasks": tasks, "entries": entries, "plans": plans, "done_magnets": done, "unfinished": unfinished,
            "notes": _clean_text(payload.get("notes"), 4000)}
+    if "once" in payload:  # chores added for this week only: not carried over to the next week
+        out["once"] = [x for x in tasks if x in {_clean_text(v, 40) for v in payload.get("once") or []}]
     if "dismissed" in payload:  # suggested cells the couple did not want this week ("chore|day")
         out["dismissed"] = sorted({_clean_text(x, 50) for x in (payload.get("dismissed") or [])[:MAX_ITEMS] if _clean_text(x, 50)})
     if "minutes_total" in payload:  # older weeks: only the per-person total was kept
