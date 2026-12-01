@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.parse import quote as url_quote
 from zoneinfo import ZoneInfo
 
-from .config import AGENTS_DIR, KNOWLEDGE_DIR, LOGS_DIR, ROOT, SAMPLES_DIR, TEMPLATES_DIR, WORKSPACE_DIR, ConfigError, load_fleet
+from .config import AGENTS_DIR, KNOWLEDGE_DIR, LOGS_DIR, ROOT, SAMPLES_DIR, TEMPLATES_DIR, WORKSPACE_DIR, ConfigError, load_fleet, load_team
 from . import chat, cronja, spaces
 from .todo_note import NoteError
 from .vault import VaultError
@@ -799,18 +799,22 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
         planner = my_tasks(include_done=True)
         if planner.get("error"):
             errors.append(planner["error"])
+        closed_here = _load_json_map(PLANNER_DONE_FILE)
         for t in planner["tasks"]:
+            key = routines.planner_key(t.get("link") or t["title"])
+            if key in closed_here and t["status"] != "done":  # closed in this app; Planner not updated (yet)
+                t = {**t, "status": "done", "closed_here": closed_here[key]}
             due = t.get("due") or ""
             in_month = due.startswith(month) or (current and (not due or due < month) and t["status"] != "done")
             if t["status"] == "stale" or not in_month or (t["status"] == "done" and not include_done):
                 continue
-            key = routines.planner_key(t.get("link") or t["title"])
             planner_due = due
             due = _load_planner_due().get(key) or due
             in_month = due.startswith(month) or (current and (not due or due < month) and t["status"] != "done")
             if not in_month:
                 continue
             rows.append({"source": "planner", "title": t["title"], "due": due, "planner_due": planner_due, "status": t["status"], "link": t.get("link", ""),
+                         "closed_here": t.get("closed_here", ""),
                          "priority": t.get("priority", ""), "memo": t.get("memo", ""), "key": key,
                          "notes": routines.note_count(key)})
 
@@ -845,7 +849,9 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
 
     stars = _load_stars()
     related = _wbs_link_index()
+    assignees = _load_json_map(ASSIGNEES_FILE)
     for r in rows:  # business-day label of the due date (e.g. "18営")
+        r["assignee"] = assignees.get(r.get("key", ""), "")
         try:
             d = date.fromisoformat(r["due"]) if r.get("due") else None
         except ValueError:
@@ -862,7 +868,47 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
     return {"tasks": rows, "error": " / ".join(errors) or None, "today": today.isoformat(), "month": month,
             "current": current, "bd": idx, "bd_total": len(bizdays.business_days_of_month(today.year, today.month)),
             "holiday": bizdays.holidays().get(today.isoformat(), {}).get("name", ""),
-            "note_configured": note.get("configured", False) or bool(todo_note.note_path())}
+            "note_configured": note.get("configured", False) or bool(todo_note.note_path()),
+            "members": _member_names()}
+
+
+def _member_names() -> list[str]:
+    """People a task can be handed to (team.yaml, without me: "me" is the default)."""
+    return [str(m.get("name")) for m in load_team().get("members") or [] if isinstance(m, dict) and m.get("name") and not m.get("me")]
+
+
+ASSIGNEES_FILE = WORKSPACE_DIR / "tasks" / "assignees.json"   # {task key: name} set from the task list
+PLANNER_DONE_FILE = WORKSPACE_DIR / "tasks" / "planner_done.json"  # {task key: date} Planner cards closed in this app
+
+
+def _load_json_map(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_json_map(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def assign_task(body: dict) -> dict:
+    """Who is in charge of a task (any source). Empty = me (the default). Kept in this app only."""
+    key = str(body.get("key", "")).strip()
+    if not key:
+        raise ValueError("key がありません")
+    name = str(body.get("name", "")).strip()[:40]
+    data = _load_json_map(ASSIGNEES_FILE)
+    if name:
+        data[key] = name
+    else:
+        data.pop(key, None)
+    _save_json_map(ASSIGNEES_FILE, data)
+    return {"key": key, "assignee": name}
 
 
 def _nest_note_rows(rows: list[dict]) -> list[dict]:
@@ -1038,7 +1084,18 @@ def complete_task(body: dict) -> dict:
             return todo_note.set_done(int(body.get("line", -1)), str(body.get("raw", "")), done)
         except todo_note.NoteError as exc:
             raise ValueError(str(exc)) from exc
-    raise ValueError("Planner のタスクは Planner 側で完了にしてください（次の planner_state で反映）")
+    if source == "planner":
+        key = str(body.get("key", "")).strip()
+        if not key:
+            raise ValueError("key がありません")
+        data = _load_json_map(PLANNER_DONE_FILE)
+        if done:
+            data[key] = datetime.now(ZoneInfo(load_fleet().timezone)).date().isoformat()
+        else:
+            data.pop(key, None)
+        _save_json_map(PLANNER_DONE_FILE, data)
+        return {"ok": True, "note": "このアプリ上で完了にしました。Planner 側も完了にしてください" if done else "未完了に戻しました"}
+    raise ValueError(f"この出典のタスクは完了にできません: {source}")
 
 
 def delete_task(body: dict) -> dict:
@@ -2057,7 +2114,8 @@ def _plan_cost(plan: dict, usage: float) -> tuple[float | None, str]:
     return round(gross - funding, 2), f"基本 ${base:.0f} + 追加 ${extra:.2f} − 会社負担 ${funding:.0f}"
 
 
-def costs_summary() -> dict:
+def costs_summary(month: str = "") -> dict:
+    """Usage of one month (default: this one). A past month shows its final total instead of a forecast."""
     import calendar
 
     from .state import COSTS_FILE
@@ -2065,7 +2123,11 @@ def costs_summary() -> dict:
     fleet = load_fleet()
     tz = ZoneInfo(fleet.timezone)
     today = datetime.now(tz).date()
-    month = today.strftime("%Y-%m")
+    current = today.strftime("%Y-%m")
+    month = month if re.fullmatch(r"\d{4}-\d{2}", month or "") and month <= current else current
+    year, mon = (int(x) for x in month.split("-"))
+    past = month != current
+    seen = {current}
     per_day: dict[str, float] = {}
     by_agent: dict[str, float] = {}
     runs_by_agent: dict[str, int] = {}
@@ -2079,6 +2141,7 @@ def costs_summary() -> dict:
             d = datetime.fromisoformat(row["ts"]).astimezone(tz).date()
         except (json.JSONDecodeError, KeyError, ValueError):
             continue
+        seen.add(d.strftime("%Y-%m"))
         if d.strftime("%Y-%m") != month:
             continue
         usd = float(row.get("cost_usd") or 0)
@@ -2087,20 +2150,22 @@ def costs_summary() -> dict:
         by_agent[agent] = by_agent.get(agent, 0.0) + usd
         runs_by_agent[agent] = runs_by_agent.get(agent, 0) + 1
     total = sum(per_day.values())
-    days_in_month = calendar.monthrange(today.year, today.month)[1]
+    days_in_month = calendar.monthrange(year, mon)[1]
     # Average over the days since the first recorded run this month (a fleet started mid-month
     # would otherwise look nearly free), then scale to the whole month.
     first = min((int(k[-2:]) for k in per_day), default=today.day)
     span = max(1, today.day - first + 1)
-    forecast = total / span * days_in_month
+    forecast = total if past else total / span * days_in_month
     plans = []
     for plan in fleet.cost_plans or []:
         if isinstance(plan, dict):
             monthly, formula = _plan_cost(plan, forecast)
             plans.append({"name": str(plan.get("name") or "plan"), "monthly": monthly, "formula": formula,
                           "note": str(plan.get("note") or "")})
-    days = [{"date": f"{month}-{d:02d}", "total": round(per_day.get(f"{month}-{d:02d}", 0.0), 4)} for d in range(1, today.day + 1)]
-    return {"month": month, "month_total": round(total, 4), "month_forecast": round(forecast, 2),
+    last_day = days_in_month if past else today.day
+    days = [{"date": f"{month}-{d:02d}", "total": round(per_day.get(f"{month}-{d:02d}", 0.0), 4)} for d in range(1, last_day + 1)]
+    return {"month": month, "past": past, "months": sorted(seen, reverse=True),
+            "month_total": round(total, 4), "month_forecast": round(forecast, 2),
             "today": round(per_day.get(today.isoformat(), 0.0), 4), "month_runs": sum(runs_by_agent.values()),
             "days": days, "by_agent": {k: round(v, 4) for k, v in by_agent.items()}, "runs_by_agent": runs_by_agent,
             "plans": plans, "plans_help": PLANS_HELP}
@@ -2834,7 +2899,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/kihyo/job":
             self._dispatch(lambda: manual_job(q.get("job", "")))
         elif url.path == "/api/costs":
-            self._dispatch(costs_summary)
+            self._dispatch(lambda: costs_summary(str(q.get("month", ""))[:7]))
         elif url.path == "/api/schedule":
             self._dispatch(schedule_today)
         elif url.path == "/api/notifications":
@@ -3030,6 +3095,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: star_task(body))
         elif url.path == "/api/tasks/done":
             self._dispatch(lambda: complete_task(body))
+        elif url.path == "/api/tasks/assign":
+            self._dispatch(lambda: assign_task(body))
         elif url.path == "/api/tasks/delete":
             self._dispatch(lambda: delete_task(body))
         elif url.path == "/api/devreq/add":
