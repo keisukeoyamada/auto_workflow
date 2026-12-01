@@ -1761,6 +1761,17 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
                        f"{'（その日はまだ取り込んでいません）' if not g['on_sheet'] else ''}。勤務表の休暇のチャージコードに入れて、"
                        "スクショを 勤怠 > 勤務表 に取り込み直すとこの通知は消えます。",
                 draft=f"{g['date']} {g['kind']}: 休暇 {g['hours']:g} 時間を勤務表に登録")
+        from .work import deckprep
+
+        try:
+            preps = _ttl(("deckprep", today.isoformat()), 120, deckprep.due_reminders)
+        except Exception:  # noqa: BLE001 - an unreachable share must not break the feed
+            log.exception("deck prep reminder failed")
+            preps = []
+        for d in preps:
+            add("deckprep", f"{d['name']}の資料を用意してください（{int(d['target'][5:7])}/{int(d['target'][8:])} 開催）",
+                key=f"deckprep-{d['id']}-{d['target']}", when=d["target"], tab="deckprep", group="リマインド",
+                detail="定例 > 定例資料 の「📁 資料を作成」で、前回のフォルダから今週分を用意します（PowerPoint で 1 分ほど）。")
     for r in reminders.due(today):
         when = "今日が期限" if r["date"] == today.isoformat() else ("期限切れ " + r["date"] if r["date"] < today.isoformat() else "期限 " + r["date"])
         add("reminder", f"{r['title']}（{when}）", key=f"reminder-{r['id']}-{r['date']}", when=r["date"], group="リマインド",
@@ -2863,6 +2874,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, path.read_bytes(), devreq.ATTACH_MIME[path.suffix[1:]])
         elif url.path == "/api/cron/help":
             self._dispatch(lambda: {"help": cronja.HELP})
+        elif url.path == "/api/deckprep":
+            from .work import deckprep
+            self._dispatch(deckprep.status)
         elif url.path == "/api/timesheet":
             from .work import timesheet
             self._dispatch(lambda: timesheet.overview(str(q.get("month", ""))[:7]))
@@ -3067,6 +3081,13 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/timesheet/import":  # blocking: Claude reads the screenshot (20-60 s)
             from .work import timesheet
             self._dispatch(lambda: timesheet.import_image(str(body.get("image", "")), str(body.get("type") or "image/jpeg")))
+        elif url.path == "/api/deckprep/prepare":  # blocking: PowerPoint edits the deck (20-90 s)
+            from .work import deckprep
+            _ttl_cache.pop(("deckprep", datetime.now().date().isoformat()), None)
+            self._dispatch(lambda: deckprep.prepare(str(body.get("id", ""))))
+        elif url.path == "/api/deckprep/check":
+            from .work import deckprep
+            self._dispatch(lambda: deckprep.check(str(body.get("id", "")), int(body.get("index", -1)), bool(body.get("done"))))
         elif url.path == "/api/timesheet/undo":
             from .work import timesheet
             self._dispatch(timesheet.undo_last)

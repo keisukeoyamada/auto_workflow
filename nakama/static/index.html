@@ -820,6 +820,7 @@ const TABS = [
   { id: "knowledge", label: "ナレッジ", desc: "全エージェントが読むルール・文体。ここを直すのが一番効く。", kind: "knowledge" },
   { id: "devreq", label: "要望", desc: "このシステムへの改善要望と対応状況。" },
   { id: "decks", label: "資料", desc: "定例資料のテンプレ保管と添削（Tensaku）。" },
+  { id: "deckprep", label: "定例資料", desc: "前回のフォルダから今週の定例資料を用意（日付・セクション・Appendix）。残りの手作業と Teams 投稿の文面も。" },
   { id: "prompts", label: "議事メモプロンプト", desc: "朝会・夕会の後に Copilot へ貼る議事メモ用プロンプト（Obsidian のノートをそのまま表示・編集）。" },
   { id: "agenda", label: "持ち越し課題", desc: "定例の持ち越し課題。次回触れるものを一覧に。" },
   { id: "completed", label: "完了済み", desc: "完了したものを一か所に。押すと保存場所へ。" },
@@ -859,7 +860,7 @@ const GROUPS = [
   { id: "g-work", label: "タスク", tabs: ["tasks", "completed", "wbs", "note", "vault", "routine", "kihyo"] },
   { id: "g-inbox", label: "対応", tabs: ["action_items", "drafts", "inbox", "memos", "requests"] },
   { id: "g-team", label: "勤怠", tabs: ["attendance", "overtime", "timesheet"] },
-  { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks"] },
+  { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks", "deckprep"] },
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
   { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
   // Personal / Family: a group whose tabs are all off (fleet.yaml) is not shown at all.
@@ -4243,6 +4244,50 @@ async function openJob(job) {
 }
 
 // ---------- Cost page ----------
+// ---------- 定例資料の準備: last week's folder -> this week's deck, then the hand work and the post text ----------
+async function renderDeckprep() {
+  const main = document.getElementById("main");
+  let d;
+  try { d = await api("/api/deckprep"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (state.tab !== "deckprep") return;
+  if (!d.meetings.length) {
+    main.innerHTML = `<div class="card"><h2>定例資料の準備</h2><div class="empty">fleet.yaml の <code>deck_prep:</code> に定例を書くと使えます（使い方の「定例資料の準備」）。</div></div>`;
+    return;
+  }
+  main.innerHTML = d.meetings.map(m => {
+    const res = m.result ? `<div class="cal-legend" style="margin-top:8px">${esc(m.result.at.replace("T", " "))} に作成:</div>
+      <ul style="margin:4px 0 0 18px;padding:0">${m.result.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ul>` : "";
+    const files = m.ready ? `<div class="cal-legend" style="margin-top:6px">📁 ${esc(m.folder)}<br>${m.files.map(esc).join("<br>")}</div>` : "";
+    const checks = m.checklist.map((c, i) => `<label style="display:block;margin:4px 0;cursor:pointer"><input type="checkbox" data-dpcheck="${esc(m.id)}|${i}" ${c.done ? "checked" : ""}> ${esc(c.text)}</label>`).join("");
+    const todo = m.todo.length ? `<details open style="margin-top:8px"><summary class="cal-legend" style="cursor:pointer">前回（${esc(m.source)}）の議事メモの ToDo</summary>
+      <ul style="margin:4px 0 0 18px;padding:0">${m.todo.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>` : "";
+    return `<div class="card"><h2>${esc(m.name)}　${esc(m.target_label)} 開催分
+        <span class="right">${m.ready ? pill("用意済み", "done") : pill("未作成", "waiting")}</span></h2>
+      <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
+        <button class="btn primary" data-dpmake="${esc(m.id)}" ${m.ready || !m.source ? "disabled" : ""}>📁 資料を作成</button>
+        <span class="cal-legend" style="margin:0">${m.source ? `コピー元: ${esc(m.source)} → ${esc(m.target.replaceAll("-", ""))}` : "コピー元のフォルダがありません"}・作成は毎週${esc(m.prep_day)}曜の想定</span></div>
+      <div class="cal-legend">前回のフォルダをコピーして日付を直し、パワポは 2 週前以前のセクションを削除 → EOF 以降を Appendix へ → 前回のセクションを複製（前が今週・後ろが過去断面）→ 表紙の日付を更新。議事メモはテンプレートから作り直します。</div>
+      ${res}${files}</div>
+    <div class="split"><div class="card"><h2>残りの手作業</h2>${checks}${todo}</div>
+      <div class="card"><h2>Teams 投稿の文面<span class="right"><button class="btn" data-dpcopy="${esc(m.id)}">📋 コピー</button></span></h2>
+        <pre style="white-space:pre-wrap;margin:0" id="dp-text-${esc(m.id)}">${esc(m.teams_text)}</pre>
+        <div class="cal-legend">投稿は自分で（この画面からは送りません）。文面は fleet.yaml の <code>teams_text</code> で変えられます。</div></div></div>`;
+  }).join("");
+  main.querySelectorAll("[data-dpmake]").forEach(b => b.addEventListener("click", async () => {
+    b.disabled = true; b.textContent = "⏳ PowerPoint で作成中…（1 分ほど）";
+    try { const r = await api("/api/deckprep/prepare", { id: b.dataset.dpmake }); toast(`作成しました: ${r.folder}`); }
+    catch (e) { toast(e.message); }
+    if (state.tab === "deckprep") renderDeckprep();
+  }));
+  main.querySelectorAll("[data-dpcheck]").forEach(c => c.addEventListener("change", async () => {
+    const [id, i] = c.dataset.dpcheck.split("|");
+    try { await api("/api/deckprep/check", { id, index: Number(i), done: c.checked }); } catch (e) { toast(e.message); c.checked = !c.checked; }
+  }));
+  main.querySelectorAll("[data-dpcopy]").forEach(b => b.addEventListener("click", async () => {
+    const m = d.meetings.find(x => x.id === b.dataset.dpcopy);
+    try { await navigator.clipboard.writeText(m.teams_text); toast("投稿の文面をコピーしました"); } catch { toast("コピーできませんでした（選択してコピーしてください）"); }
+  }));
+}
 async function renderCosts() {
   const main = document.getElementById("main");
   main.innerHTML = '<div class="empty">読み込み中…</div>';
@@ -4441,6 +4486,7 @@ async function render() {
   else if (tab.id === "wbs") renderWbs();
   else if (tab.id === "completed") renderCompleted();
   else if (tab.id === "decks") renderDecks();
+  else if (tab.id === "deckprep") renderDeckprep();
   else if (tab.id === "agenda") renderAgenda();
   else if (tab.id === "devreq") renderDevreq();
   else if (tab.id === "overtime") renderOvertime();

@@ -177,6 +177,30 @@ timesheet:
   daily_hours: 8
 ```
 
+### 定例資料の準備（定例 > 定例資料）
+
+毎週の定例資料を、前回のフォルダから **「📁 資料を作成」1 回**で用意します（Windows + PowerPoint。1 分ほど）。
+
+1. `<dir>/YYYYMMDD`（前回）を今週の開催日の名前でコピーし、ファイル名の日付も直す
+2. 毎回新しく作るファイル（議事メモなど）はテンプレートから作り直す
+3. パワポ: 2 週前以前の日付セクションを削除 → 前回セクションの EOF 以降を Appendix へ → 前回セクションを複製（前が今週・後ろが過去断面）→ 表紙の「YYYY年M月D日」を更新。埋め込みオブジェクトも壊さないよう PowerPoint 本体で操作します
+4. 画面に残りの手作業のチェックリスト、前回の議事メモの ToDo、Teams 投稿の文面（📋 コピー）。**投稿はしません**（自分で）
+
+用意する曜日（`prep_weekday`）から開催日まで、まだ作っていなければダッシュボードのリマインドに出ます。
+
+```yaml
+# config/fleet.yaml
+deck_prep:
+  - id: weekly
+    name: "定例"
+    dir: "C:/path/to/meeting decks"     # 開催日ごとの YYYYMMDD フォルダが並ぶ場所
+    meeting_weekday: 4                  # 0=月 … 4=金
+    prep_weekday: 1                     # 用意する曜日（リマインド）
+    fresh_from_template: {"議事メモ": "YYYYMMDD_議事メモ_テンプレート.docx"}  # 名前の一部 → dir にあるテンプレート
+    checklist: ["WBS を貼り替える", "前回 ToDo を更新する"]
+    teams_text: ["【{name}】{date_jp}分の資料を格納しました。", "格納先: {folder}"]  # 1 行ずつ
+```
+
 ### Planner 起票パイプライン（Kihyo・任意）
 
 議事メモから Planner のタスクを起票する仕組みを、Claude アプリを立ち上げずに Nakama のサブスクトークンで回せます。
