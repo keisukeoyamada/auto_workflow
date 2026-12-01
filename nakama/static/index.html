@@ -351,6 +351,10 @@ __NAKAMA_ICON_HEAD__
   .kj-board .kj-task, .kj-board .kj-corner { position: sticky; left: 0; z-index: 2; background: #fdfdfb; background-clip: padding-box; }  /* chore names stay while scrolling sideways */
   .kj-board .kj-task { text-align: left; font-weight: 500; font-size: 14px; white-space: normal; overflow-wrap: anywhere; word-break: break-all; cursor: pointer; min-width: 110px; max-width: 180px; }
   .kj-board .kj-cell { text-align: center; cursor: pointer; min-width: 44px; }
+  .kj-board .kj-once { font-size: 10px; margin-left: 4px; padding: 0 4px; border: 1px dashed #8a8f99; border-radius: 4px; color: #5d636e; font-weight: 400; white-space: nowrap; }
+  .kj-board tr.kj-addrow th { font-weight: 400; background: #fdfdfb; }
+  .kj-board tr.kj-addrow input[type=text], .kj-board #kj-newtask { width: min(260px, 60vw); padding: 4px 8px; border: 1px dashed #b9bec7; border-radius: 6px; background: transparent; font: inherit; }
+  .kj-board tr.kj-addrow label { margin: 0 8px; font-size: 13px; white-space: nowrap; }
   .kj-board .kj-cell:hover { background: rgba(47,111,222,.07); } .kj-board .kj-task:hover { background: #eef3fc; }
   .kj-board .kj-done { vertical-align: top; min-width: 86px; border-right: none; cursor: pointer; padding: 4px; }
   .kj-l { font-size: 20px; font-weight: 700; margin: 0 1px; cursor: pointer; }
@@ -3104,11 +3108,15 @@ function kjTable(d) {
     const sum = (d.agg.minutes || {})[m.key] || 0;
     return `<div>${fromPlans.concat(looseMags, old).join("")}<div class="kj-donesum" style="color:${kjInk(m.key)}">${sum ? sum + "分" : ""}</div></div>`;
   }).join("");
-  const rows = d.tasks.map((t, ri) => `<tr><th class="kj-task" data-kjtask="${ri}">${esc(t)}${left.has(t) ? '<span class="kj-mag left">残</span>' : ""}</th>${
+  const once = new Set(d.once || []);
+  const rows = d.tasks.map((t, ri) => `<tr><th class="kj-task" data-kjtask="${ri}">${esc(t)}${once.has(t) ? '<span class="kj-once" title="今週だけの家事（次の週には持ち越さない）">今週だけ</span>' : ""}${left.has(t) ? '<span class="kj-mag left">残</span>' : ""}</th>${
     days.map(day => `<td class="kj-cell" data-kjcell="${ri}|${day}">${(cells[key(t, day)] || []).map(mark).join("")}${(plans[key(t, day)] || []).map(plan).join("")}${(sugs[key(t, day)] || []).map(sug).join("")}</td>`).join("")}${
     ri === 0 ? `<td class="kj-done" rowspan="${d.tasks.length}" data-kjdone="1"><div class="kj-donecols">${doneCol}</div></td>` : ""}</tr>`).join("");
   return `<table data-filtered="1"><thead><tr><th class="kj-corner">${kjShort(d.week_start)}w</th>${days.map(x => `<th>${day_label[x]}</th>`).join("")}<th>Done</th></tr></thead>
-    <tbody>${rows || `<tr><td colspan="${days.length + 2}" class="empty">「＋ 家事」で行を追加</td></tr>`}</tbody></table>`;
+    <tbody>${rows}<tr class="kj-addrow"><th class="kj-task" colspan="${days.length + 2}">
+      <input id="kj-newtask" maxlength="40" placeholder="＋ 家事を追加（名前を入れて Enter）" aria-label="追加する家事の名前">
+      <label title="次の週には持ち越さない（一回きりの家事）"><input type="checkbox" id="kj-newonce"> 今週だけ</label>
+      <button class="btn" id="kj-newadd">追加</button></th></tr></tbody></table>`;
 }
 
 // Magnets and minutes per person as planned (open plans + plans already done, as they were planned), and with
@@ -3192,10 +3200,10 @@ function kjHistory(d) {
 // Totals for this week and since the first week, as plain CSS bars (one colour per person).
 function kjStats(d) {
   const ov = state.kj.ov, ms = ov.config.members, a = d.agg;
-  const split = (vals, unit = "") => {
+  const split = (vals, unit = "", extra = "") => {
     const sum = ms.reduce((s, m) => s + (vals[m.key] || 0), 0);
     return `<div class="kj-bar">${ms.map(m => `<span style="width:${sum ? (vals[m.key] || 0) / sum * 100 : 0}%;background:${kjFill(m.key)}"></span>`).join("")}</div>
-      <span>${ms.map(m => `<span style="color:${kjInk(m.key)}">${vals[m.key] || 0}${unit}</span>`).join(" / ")}</span>`;
+      <span>${ms.map(m => `<span style="color:${kjInk(m.key)}">${vals[m.key] || 0}${unit}</span>`).join(" / ")}${extra}</span>`;
   };
   const stat = (vals, unit) => ms.map(m => `<span class="kj-stat"><span class="kj-dot" style="--c:${kjFill(m.key)}"></span>${esc(m.label)} <b>${vals[m.key] || 0}</b>${unit}</span>`).join("");
   const tasks = Object.entries(a.by_task).sort((x, y) => Object.values(y[1]).reduce((s, v) => s + v, 0) - Object.values(x[1]).reduce((s, v) => s + v, 0));
@@ -3206,7 +3214,8 @@ function kjStats(d) {
       ${planned ? `<div style="margin-bottom:6px">計画の達成: <b>${a.plans_done}</b> / ${planned}（${Math.round(a.plans_done / planned * 100)}%）${a.plans_open ? `・残り ${a.plans_open} 個の磁石` : ""}</div>` : ""}
       <div style="margin-bottom:6px">回数: ${stat(a.counts, "回")}</div>
       <div style="margin-bottom:10px">時間: ${stat(a.minutes, "分")} <span class="cal-legend" style="margin:0">（Done 列の磁石の合計）</span></div>
-      <div class="kj-bars">${tasks.map(([t, v]) => `<span>${esc(t)}</span>${split(v)}`).join("") || '<span class="cal-legend">まだ記入がありません</span>'}</div></div>
+      <div class="kj-bars">${tasks.map(([t, v]) => { const tm = (a.task_minutes || {})[t];
+        return `<span>${esc(t)}${(d.once || []).includes(t) ? " <small>（今週だけ）</small>" : ""}</span>${split(v, "", tm ? ` <span class="cal-legend" style="margin:0">（${ms.map(m => `${tm[m.key] || 0}分`).join(" / ")}）</span>` : "")}`; }).join("") || '<span class="cal-legend">まだ記入がありません</span>'}</div></div>
     <div class="card"><h2>累計（${ov.weeks.length} 週）</h2>
       <div style="margin-bottom:6px">回数: ${stat(ov.total.counts, "回")}</div>
       <div style="margin-bottom:10px">時間: ${stat(ov.total.minutes, "分")}</div>
@@ -3239,11 +3248,20 @@ function kjBind() {
     if (!confirm(`${k.week} の週のボードと写真を削除します。元に戻せません（更新履歴は残ります）。よろしいですか？`)) return;
     try { await api("/api/kaji/delete", { week: k.week }); delete k.photos[k.week]; k.week = ""; renderKaji(); } catch (e) { toast(e.message); }
   });
-  on("kj-addtask", "click", () => {
-    const name = (prompt("追加する家事の名前") || "").trim();
-    if (!name) return;
+  on("kj-addtask", "click", () => { const i = document.getElementById("kj-newtask"); if (i) { i.scrollIntoView({ block: "center" }); i.focus(); } });
+  const addTask = () => {
+    const input = document.getElementById("kj-newtask"), name = (input.value || "").trim();
+    if (!name) { input.focus(); return; }
     if (k.data.tasks.includes(name)) { toast("同じ名前の家事があります"); return; }
-    k.data.tasks.push(name); kjChanged();
+    k.data.tasks.push(name);
+    if (document.getElementById("kj-newonce").checked) k.data.once = [...(k.data.once || []), name];
+    kjChanged();
+    const again = document.getElementById("kj-newtask"); if (again) again.focus();  // add the next one right away
+  };
+  on("kj-newadd", "click", addTask);
+  on("kj-newtask", "keydown", e => {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); addTask(); }
+    else if (e.key === "Escape") { e.target.value = ""; e.target.blur(); }
   });
   on("kj-notes", "change", e => { k.data.notes = e.target.value; kjChanged(false); });
   on("kj-sug-toggle", "click", () => { k.hideSug = !k.hideSug; kjPaint(); });
@@ -3442,7 +3460,7 @@ async function kjSave() {
   k.saving = true;
   const rev = k.rev;
   const hasMags = Object.values(d.done_magnets || {}).some(v => v && v.length);
-  const board = { tasks: d.tasks, entries: d.entries, plans: d.plans, done_magnets: d.done_magnets || {}, unfinished: d.unfinished, notes: d.notes || "",
+  const board = { tasks: d.tasks, once: (d.once || []).filter(x => d.tasks.includes(x)), entries: d.entries, plans: d.plans, done_magnets: d.done_magnets || {}, unfinished: d.unfinished, notes: d.notes || "",
     dismissed: d.dismissed || [] };
   if (d.minutes_total && !hasMags) board.minutes_total = d.minutes_total;
   try {
