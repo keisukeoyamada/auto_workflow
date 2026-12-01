@@ -48,7 +48,7 @@ def test_triage_writes_spec_and_asks_back(env):
 
     devtriage.run(ask=ask2)
     row = devreq.load()[0]
-    assert row["status"] == "open" and row["triage"]["questions"] == []
+    assert row["status"] == "ready" and row["triage"]["questions"] == []  # answered -> auto 実装OK
     assert devtriage.state()["at"] and devtriage.state()["pending"] == 0
 
 
@@ -64,7 +64,7 @@ def test_no_ask_policy_only_for_marked_requests(env):
     devtriage.run(ask=ask)
     assert "仮置き" in prompts["a"] and "進め方の方針" not in prompts["b"]
     rows = {r["id"]: r for r in devreq.load()}
-    assert rows[a["id"]]["status"] == "open" and rows[a["id"]]["triage"]["questions"] == []  # not 要相談
+    assert rows[a["id"]]["status"] == "ready" and rows[a["id"]]["triage"]["questions"] == []  # not 要相談
     devreq.update(b["id"], instruction="仮置きで進めて")
     assert devtriage.no_ask(devreq.load()[1])
 
@@ -113,7 +113,7 @@ def test_turns_append_and_old_rows_read_as_turn_1(env):
         devreq.answer_turn(row["id"], 1, ["変更"])  # only the latest turn
     prompt = devtriage._prompt(devreq.load()[0], "")
     assert "ターン 1" in prompt and "ターン 2" in prompt and "4人" in prompt
-    assert devtriage.pending()  # the new answer triggers another triage
+    assert devreq.load()[0]["status"] == "ready"  # all answered -> auto 実装OK, so no further triage
 
 
 def test_no_questions_no_turns(env):

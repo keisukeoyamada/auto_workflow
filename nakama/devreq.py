@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import re
 import secrets
@@ -178,6 +179,44 @@ def with_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [r | {"turns": turns(r)} if turns(r) else r for r in rows]
 
 
+AUTO_READY_FROM = ("open", "consult")  # 要件定義待ち／回答待ち. Anything further along (or hold/dropped) is never touched.
+AUTO_READY_NOTE = "要件定義完了により自動で実装OK"
+
+
+def requirements_done(row: dict[str, Any]) -> bool:
+    """The latest triage has no open questions: none asked, or every question of every turn is answered."""
+    triage = row.get("triage")
+    if not isinstance(triage, dict) or not (triage.get("summary") or triage.get("spec")):
+        return False
+    if not triage.get("questions"):
+        return True
+    ts = turns(row)
+    return bool(ts) and all(
+        t.get("questions") and len(t.get("answers") or []) >= len(t["questions"])
+        and all(str(a).strip() for a in t["answers"][:len(t["questions"])]) for t in ts)
+
+
+def _answer_state(row: dict[str, Any]) -> str:
+    """Identifies the current answered state, so the same one never auto-promotes twice."""
+    ts = turns(row)
+    said = "\n".join(str(a) for t in ts for a in (t.get("answers") or []))
+    digest = hashlib.sha256(said.encode()).hexdigest()[:12]
+    return f"{(row.get('triage') or {}).get('at', '')}#{len(ts)}#{digest}"
+
+
+def _auto_ready(row: dict[str, Any]) -> bool:
+    """Move a finished-requirements request to 着手OK (ready), once per answered state. Caller saves."""
+    if row.get("status") not in AUTO_READY_FROM or not requirements_done(row):
+        return False
+    state = _answer_state(row)
+    if row.get("auto_ready") == state:
+        return False
+    row["auto_ready"] = state
+    row["status"] = "ready"
+    row.setdefault("history", []).append({"at": datetime.now().isoformat(timespec="minutes"), "text": AUTO_READY_NOTE})
+    return True
+
+
 def answer_turn(rid: str, n: int, answers: list[str]) -> dict[str, Any]:
     """Save the answers (one per question) to turn n. Only the latest turn can be answered; older ones stay as they were."""
     rows = load()
@@ -193,6 +232,7 @@ def answer_turn(rid: str, n: int, answers: list[str]) -> dict[str, Any]:
     last["answers"] = cleaned + [""] * (size - len(cleaned))
     last["answered"] = datetime.now().isoformat(timespec="minutes") if any(cleaned) else ""
     row["turns"] = ts
+    _auto_ready(row)
     row["updated"] = datetime.now().isoformat(timespec="minutes")
     _save(rows)
     return row
@@ -217,6 +257,7 @@ def set_triage(rid: str, triage: dict[str, Any]) -> dict[str, Any]:
         row["status"] = "consult"
     elif not triage.get("questions") and row.get("status") == "consult":
         row["status"] = "open"
+    _auto_ready(row)
     row["updated"] = datetime.now().isoformat(timespec="minutes")
     _save(rows)
     return row

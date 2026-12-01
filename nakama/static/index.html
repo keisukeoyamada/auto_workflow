@@ -2141,7 +2141,7 @@ async function refreshAfterTaskChange() {
 }
 
 // ---------- requests to Nakama itself ----------
-const DQ = { open: ["オープン", "open"], ready: ["着手OK", "ok"], working: ["実装中", "waiting"], review: ["レビュー待ち", "open"], partial: ["一部対応", "waiting"], consult: ["要相談", "off"], done: ["完了", "done"], hold: ["保留", "off"], dropped: ["取り下げ", "off"] };
+const DQ = { open: ["オープン", "open"], ready: ["実装OK", "ok"], working: ["実装中", "waiting"], review: ["レビュー待ち", "open"], partial: ["一部対応", "waiting"], consult: ["要相談", "off"], done: ["完了", "done"], hold: ["保留", "off"], dropped: ["取り下げ", "off"] };
 const DQ_BG = { ready: "", working: "var(--partial)", review: "var(--accent-soft)", open: "var(--accent-soft)", partial: "var(--partial)", consult: "var(--off)", hold: "var(--code)", done: "", dropped: "" };
 // "#17, #18" or pull-request URLs -> links (the repository comes from the build, see Dockerfile)
 function dqPrLinks(pr, repo) {
@@ -2206,7 +2206,7 @@ function dqImplLine(r) {
   const box = !b.at ? '<span style="color:var(--bad)">devbox がまだ動いていません（docs/GUIDE.md「要望の実装」）</span>'
     : !g.alive ? `<span style="color:var(--bad)">devbox の応答がありません（最終 ${esc(b.at.slice(5, 16).replace("T", " "))}）</span>`
     : b.current ? `devbox: ${esc(b.current)} を${esc(b.phase || "作業")}中` : "devbox: 待機中";
-  return `<div class="cal-legend" style="margin:-4px 0 8px">実装（devbox）: ${esc(g.schedule_ja || g.schedule)}に「着手OK」を実装して下書き PR を作ります（行の「実装する」ですぐにも）。${box}${(g.queued || []).length ? `・順番待ち ${g.queued.length} 件` : ""}</div>`;
+  return `<div class="cal-legend" style="margin:-4px 0 8px">実装（devbox）: ${esc(g.schedule_ja || g.schedule)}に「実装OK」を実装して下書き PR を作ります（行の「実装する」ですぐにも）。${box}${(g.queued || []).length ? `・順番待ち ${g.queued.length} 件` : ""}</div>`;
 }
 function dqBulkLine(r) {
   const g = r.implement || {};
