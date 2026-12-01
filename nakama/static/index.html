@@ -327,6 +327,9 @@ __NAKAMA_ICON_HEAD__
   .rg-fav.cur { background: var(--accent-soft); margin: 0 -14px; padding: 10px 14px; }
   .rg-fav-text { font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Noto Serif JP", serif; font-size: 16px; margin: 4px 0; }
   @media (max-width: 760px) { .rg-text { font-size: 19px; } .rg-book { grid-template-columns: 4.5em 1fr; } .rg-book .cnt { display: none; } }
+  .kj-histbox > summary { cursor: pointer; }
+  .kj-histbox > summary::marker { content: "▸ "; }
+  .kj-histbox[open] > summary::marker { content: "▾ "; }
   /* kaji: the chore whiteboard (rows = chores, columns = Mon..Sun + Done), drawn like the real board */
   .kj-top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; align-items: start; }
   @media (max-width: 1000px) { .kj-top { grid-template-columns: minmax(0, 1fr); } }
@@ -3076,7 +3079,7 @@ function kjPaint() {
   const photo = `<div class="card kj-photo"><h2>写真</h2><div id="kj-photo">${d.photo ? '<div class="empty">読み込み中…</div>'
     : '<div class="empty" style="text-align:left">この週の写真はありません（任意）。実物のボードを撮ったときは「📷 写真」から。</div>'}</div></div>`;
   const oldBoard = document.querySelector("#kj .kj-board"), sx = oldBoard ? oldBoard.scrollLeft : 0, sy = window.scrollY;
-  document.getElementById("main").innerHTML = `<div id="kj">${head}<div class="kj-top"><div>${board}</div><div>${photo}${kjHistory(d)}</div></div>${kjStats(d)}${kjDialog(d)}</div>`;
+  document.getElementById("main").innerHTML = `<div id="kj">${head}<div class="kj-top"><div>${board}</div><div>${photo}</div></div>${kjStats(d)}${kjHistory(d)}${kjDialog(d)}</div>`;
   if (k.photos[k.week]) document.getElementById("kj-photo").innerHTML = `<img src="${k.photos[k.week]}" alt="ボードの写真" data-kjzoom="1">`;
   const nb = document.querySelector("#kj .kj-board");  // a repaint must not throw the scroll position back
   if (nb && sx) nb.scrollLeft = sx;
@@ -3213,10 +3216,12 @@ function kjDialog(d) {
 
 function kjHistory(d) {
   const rows = d.history || [];
-  return `<div class="card" style="margin-top:14px"><h2>更新履歴 <span class="cal-legend" style="font-weight:400;margin:0">（誰が・いつ・何を）</span></h2>
+  const was = document.querySelector("#kj details.kj-histbox");  // a repaint keeps it as the user left it
+  const last = rows.length ? ` ・最終 ${esc(String(rows[0].at).slice(0, 10))}` : "";
+  return `<details class="card kj-histbox" style="margin-top:14px"${was && was.open ? " open" : ""}><summary><b>更新履歴</b> <span class="cal-legend" style="font-weight:400;margin:0">（誰が・いつ・何を）${rows.length}件${last}</span></summary>
     <div class="kj-hist">${rows.length ? rows.map(h => `<div><span class="cal-legend" style="margin:0">${esc(String(h.at).slice(5, 16).replace("T", " "))}</span>
       <b>${esc(h.by)}</b> ${esc(h.action)}${h.changes && h.changes.length ? `<ul>${h.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}</div>`).join("")
-      : '<div class="empty" style="text-align:left">まだ履歴はありません（この機能より前の変更は残っていません）。</div>'}</div></div>`;
+      : '<div class="empty" style="text-align:left">まだ履歴はありません（この機能より前の変更は残っていません）。</div>'}</div></details>`;
 }
 
 // Totals for this week and since the first week, as plain CSS bars (one colour per person).
