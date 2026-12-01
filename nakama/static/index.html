@@ -513,8 +513,28 @@ __NAKAMA_ICON_HEAD__
   #qmemo { position: fixed; left: 16px; bottom: 70px; z-index: 40; width: min(380px, calc(100vw - 32px)); background: var(--panel);
            border: 1px solid var(--line); border-radius: 12px; padding: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.16); display: none; }
   #qmemo.open { display: block; } #qmemo textarea { width: 100%; min-height: 110px; box-sizing: border-box; }
-  body.guest #chat-toggle, body.guest .chatbtn, body.guest #qmemo-btn, body.guest #qmemo, body.guest footer { display: none !important; }
-  body.only:not(.guest) #nav, body.only:not(.guest) header, body.only #desc, body.only #chatpanel, body.only #qmemo-btn, body.only #sysinfo,body.only #wbs-shareopen { display: none !important; }
+  body.guest #chatpanel, body.guest #qmemo, body.guest footer { display: none !important; }
+  body:not(.guest) #gchat, body:not(.guest) #gmemo { display: none !important; }
+  body.only:not(.guest) #nav, body.only:not(.guest) header, body.only #desc, body.only #chatpanel, body.only #sysinfo,body.only #wbs-shareopen { display: none !important; }
+  body.only:not(.guest) .fbtn { display: none !important; }
+  /* floating buttons: always on top, draggable and flickable (left/top set by script) */
+  .fbtn { position: fixed; left: 0; top: 0; z-index: 2147483000; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%;
+          display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; user-select: none;
+          -webkit-user-select: none; font-size: 24px; line-height: 1; background: var(--panel); color: var(--text);
+          box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+  .fbtn.dragging { cursor: grabbing; }
+  .fbtn svg { width: 30px; height: 30px; pointer-events: none; }
+  #fl-reload { background: transparent; box-shadow: none; border: 0; font-size: 26px; }  /* skeleton: icon only */
+  #fl-reload.busy { opacity: .5; pointer-events: none; }
+  #fl-chat { background: #faf3ec; } #fl-memo { background: var(--panel); }
+  .gpanel { position: fixed; right: 12px; bottom: 76px; z-index: 2147482000; width: min(380px, calc(100vw - 24px)); max-height: 70vh;
+            background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: none; flex-direction: column;
+            gap: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+  .gpanel.open { display: flex; } .gpanel textarea { width: 100%; min-height: 64px; box-sizing: border-box; }
+  .gpanel .glist { overflow: auto; flex: 1; min-height: 80px; font-size: 13.5px; }
+  .gpanel .gu { background: var(--accent-soft); border-radius: 10px; padding: 6px 9px; margin: 6px 0 4px auto; width: fit-content; max-width: 90%; white-space: pre-wrap; }
+  .gpanel .ga { margin: 4px 0; white-space: pre-wrap; } .gpanel .gnote { border-bottom: 1px solid var(--line); padding: 5px 0; white-space: pre-wrap; }
+  .gpanel .gx { cursor: pointer; color: var(--muted); font-size: 11px; margin-left: 6px; }
   /* --- q067: quieter look: more whitespace, soft shadows instead of borders, fewer colours --- */
   :root { --radius: 14px; }
   body { font-size: 14.5px; letter-spacing: .01em; -webkit-font-smoothing: antialiased; }
@@ -749,10 +769,31 @@ __NAKAMA_ICON_HEAD__
 <div id="sbar" role="status" aria-live="polite"></div>
 <header>
   <span id="me-badge"></span>
-  <button class="btn" id="reload-btn" title="最新の状態に読み込み直す">🔄</button>
-  <button class="btn chatbtn" id="chat-toggle" title="Claude に相談（読み取り専用）">💬</button>
 </header>
-<button id="fab-reload" type="button" aria-label="更新" title="最新の状態に読み込み直す"><span>🔄</span></button>
+<!-- floating buttons: reload / chat / memo (draggable, flickable; see "floating buttons" script) -->
+<button class="fbtn" id="fl-reload" type="button" aria-label="更新" title="最新の状態に読み込み直す"><span>🔄</span></button>
+<button class="fbtn" id="fl-chat" type="button" aria-label="チャット" title="Claude に相談">
+  <svg viewBox="0 0 32 32" aria-hidden="true"><g fill="#d97757" transform="translate(16 16)">
+    <rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6"/><rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6" transform="rotate(40)"/>
+    <rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6" transform="rotate(80)"/><rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6" transform="rotate(120)"/>
+    <rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6" transform="rotate(160)"/><rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6" transform="rotate(200)"/>
+    <rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6" transform="rotate(240)"/><rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6" transform="rotate(280)"/>
+    <rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6" transform="rotate(320)"/></g></svg></button>
+<button class="fbtn" id="fl-memo" type="button" aria-label="メモ" title="メモ">📝</button>
+<div class="gpanel" id="gchat" aria-label="チャット">
+  <div class="row" style="justify-content:space-between"><strong>チャット</strong><span><button class="btn" id="gchat-clear" type="button" title="会話をすべて削除">全削除</button> <button class="btn" id="gchat-close" type="button">✕</button></span></div>
+  <div class="glist" id="gchat-list"></div>
+  <textarea id="gchat-text" maxlength="1000" placeholder="使い方や、ふつうの相談をどうぞ（Ctrl+Enter で送信）"></textarea>
+  <div class="row"><span class="cal-legend" id="gchat-left" style="margin:0"></span><span style="margin-left:auto"></span><button class="btn primary" id="gchat-send" type="button">送信</button></div>
+  <div class="cal-legend" style="margin:0">会話は本人だけが見られ、暗号化して保存し、90 日で消えます。ゲストの履歴は、この端末のブラウザ（Cookie）に紐づきます。Cookie やサイトデータを消すと元の履歴には戻れません（家族ログインの履歴はログインに紐づきます）。</div>
+</div>
+<div class="gpanel" id="gmemo" aria-label="メモ">
+  <div class="row" style="justify-content:space-between"><strong>📝 メモ</strong><button class="btn" id="gmemo-close" type="button">✕</button></div>
+  <textarea id="gmemo-text" maxlength="2000" placeholder="走り書き（自分だけが見られます）"></textarea>
+  <div class="row"><button class="btn primary" id="gmemo-save" type="button">保存</button><button class="btn" id="gmemo-cancel" type="button" style="display:none">編集をやめる</button></div>
+  <div class="glist" id="gmemo-list"></div>
+  <div class="cal-legend" style="margin:0">暗号化して保存し、90 日で消えます。</div>
+</div>
 <div id="qbar"></div>
 <div id="qsheet"></div>
 <div id="spacebar"></div>
@@ -766,7 +807,6 @@ __NAKAMA_ICON_HEAD__
 <div id="moresheet"></div>
 <div id="bnav"></div>
 <div id="restarting"><div><b>🔄 新しい版に入れ替え中です</b><br>数十秒で戻ります。戻ったら自動で読み直します。<br><span class="cal-legend" id="restarting-n"></span></div></div>
-<button id="qmemo-btn" title="メモ（どの画面からでも）">📝</button>
 <div id="qmemo"><div class="row" style="justify-content:space-between;margin-bottom:6px"><strong>📝 メモ</strong>
   <span class="cal-legend" style="margin:0">Ctrl+Enter で保存</span></div>
   <textarea id="qmemo-text" placeholder="気づいたこと・フィードバック（今の画面名が先頭に付きます）"></textarea>
@@ -789,6 +829,9 @@ __NAKAMA_ICON_HEAD__
 const TOKEN = "__NAKAMA_TOKEN__";
 // Guest login (NAKAMA_UI_GUEST_PASSWORD): the server fills in the tabs this login may use and refuses every other API.
 const GUEST_TABS = "__NAKAMA_GUEST_TABS__".split(",").filter(t => t && !t.startsWith("__"));
+// Visitor (/guest, no login): the server sets VISITOR and this device's id; only the three floating buttons are shown.
+const VISITOR = "__NAKAMA_VISITOR__" === "1";
+const GUEST_ID = VISITOR ? "__NAKAMA_GUEST_ID__" : "";
 // 共通ヒント部品: data-tip を持つ要素にホバー(PC)・タップ(タッチ)・フォーカスで説明を表示。同時に 1 つだけ。
 const tipi = text => `<span class="tipi" tabindex="0" role="img" aria-label="説明" data-tip="${String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}">ⓘ</span>`;
 (function () {
@@ -845,11 +888,11 @@ addEventListener("DOMContentLoaded", () => {
     if (reloading) return;
     if (!confirm("再読み込みします。保存していない入力は消えます")) return;
     reloading = true;
-    const f = document.getElementById("fab-reload"); if (f) f.classList.add("busy");
+    const f = document.getElementById("fl-reload"); if (f) f.classList.add("busy");
     if (state && state.tab && !GUEST_TABS.length && !ONLY) location.hash = state.tab;
     location.reload();
   };
-  for (const id of ["reload-btn", "fab-reload"]) {
+  for (const id of ["fl-reload"]) {
     const b = document.getElementById(id);
     if (b) b.addEventListener("click", doReload);
   }
@@ -5577,10 +5620,165 @@ document.addEventListener("click", async ev => {
   }
   if (t.id === "logreload") renderLog();
 });
-window.addEventListener("hashchange", () => { state.tab = location.hash.slice(1) || "home"; render(); });
+window.addEventListener("hashchange", () => { if (VISITOR) return; state.tab = location.hash.slice(1) || "home"; render(); });
 
-refreshOverview().then(render);
-setInterval(refreshOverview, 15000);  // keep agent status / counts fresh
+if (!VISITOR) {
+  refreshOverview().then(render);
+  setInterval(refreshOverview, 15000);  // keep agent status / counts fresh
+}
+</script>
+<script>
+// ---------- floating buttons (reload / chat / memo): draggable, flickable, bounce off the edges ----------
+(() => {
+  const SIZE = 48, KEY = "nkFab", TAP_PX = 6, TAP_MS = 600, FRICTION = 0.003, MIN_V = 0.02, FLING_V = 0.15;
+  const btns = [...document.querySelectorAll(".fbtn")];
+  if (!btns.length) return;
+  const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const W = () => document.documentElement.clientWidth, H = () => window.innerHeight;
+  const clampX = x => Math.min(Math.max(0, x), Math.max(0, W() - SIZE)), clampY = y => Math.min(Math.max(0, y), Math.max(0, H() - SIZE));
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch {}
+  const pos = {};
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(pos)); } catch {} };
+  const place = b => { b.style.transform = `translate(${pos[b.id].x}px, ${pos[b.id].y}px)`; };
+  btns.forEach((b, i) => {  // first position: bottom right, above the bottom nav (phones) / footer
+    const s = saved[b.id], ok = s && Number.isFinite(s.x) && Number.isFinite(s.y);
+    pos[b.id] = ok ? { x: clampX(s.x), y: clampY(s.y) } : { x: clampX(W() - 12 - SIZE * (btns.length - i) - 8 * (btns.length - 1 - i)), y: clampY(H() - 84 - SIZE) };
+    b.style.left = "0"; b.style.top = "0"; place(b);
+  });
+  const fit = () => { btns.forEach(b => { pos[b.id] = { x: clampX(pos[b.id].x), y: clampY(pos[b.id].y) }; place(b); }); save(); };
+  addEventListener("resize", fit); addEventListener("orientationchange", fit);
+  let swallow = false;
+  document.addEventListener("click", ev => {  // the click that ends a drag is not a tap
+    if (swallow && ev.target.closest && ev.target.closest(".fbtn")) { ev.stopImmediatePropagation(); ev.preventDefault(); }
+  }, true);
+  const anim = {};
+  btns.forEach(b => {
+    let d = null;
+    b.addEventListener("pointerdown", ev => {
+      if (ev.button > 0) return;
+      cancelAnimationFrame(anim[b.id]);
+      d = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, ox: pos[b.id].x, oy: pos[b.id].y, t0: performance.now(), moved: false, s: [] };
+      try { b.setPointerCapture(ev.pointerId); } catch {}
+    });
+    b.addEventListener("pointermove", ev => {
+      if (!d || ev.pointerId !== d.id) return;
+      const dx = ev.clientX - d.sx, dy = ev.clientY - d.sy;
+      if (!d.moved && Math.hypot(dx, dy) < TAP_PX) return;
+      if (!d.moved) { d.moved = true; b.classList.add("dragging"); }
+      pos[b.id] = { x: clampX(d.ox + dx), y: clampY(d.oy + dy) }; place(b);
+      const now = performance.now(); d.s.push({ x: ev.clientX, y: ev.clientY, t: now });
+      d.s = d.s.filter(p => now - p.t < 120);
+    });
+    const end = ev => {
+      if (!d || ev.pointerId !== d.id) return;
+      const was = d; d = null; b.classList.remove("dragging");
+      if (!was.moved) return;  // a tap: the click event runs the button's own action
+      swallow = true; setTimeout(() => { swallow = false; }, 60);
+      const s = was.s, now = performance.now();
+      let vx = 0, vy = 0;
+      if (ev.type === "pointerup" && s.length >= 2 && now - s[s.length - 1].t < 80) {
+        const a = s[0], z = s[s.length - 1], dt = Math.max(1, z.t - a.t);
+        vx = (z.x - a.x) / dt; vy = (z.y - a.y) / dt;
+      }
+      if (Math.hypot(vx, vy) < FLING_V) { save(); return; }
+      let last = performance.now();
+      const step = t => {
+        const dt = Math.min(48, t - last); last = t;
+        let p = pos[b.id], x = p.x + vx * dt, y = p.y + vy * dt;
+        const maxX = Math.max(0, W() - SIZE), maxY = Math.max(0, H() - SIZE);
+        if (x < 0 || x > maxX) { x = clampX(x); vx = reduced() ? 0 : -vx; }  // reduced motion: stop at the wall, no bounce
+        if (y < 0 || y > maxY) { y = clampY(y); vy = reduced() ? 0 : -vy; }
+        const f = Math.exp(-FRICTION * dt); vx *= f; vy *= f;
+        pos[b.id] = { x, y }; place(b);
+        if (Math.hypot(vx, vy) < MIN_V) { save(); return; }
+        anim[b.id] = requestAnimationFrame(step);
+      };
+      anim[b.id] = requestAnimationFrame(step);
+    };
+    b.addEventListener("pointerup", end); b.addEventListener("pointercancel", end);
+  });
+
+  // ----- what the buttons do -----
+  const family = GUEST_TABS.length > 0 || VISITOR;
+  const $ = id => document.getElementById(id);
+  if (VISITOR) {
+    // only the three buttons, panels and a one-line note are shown; nothing of the dashboard
+    document.title = "ゲスト";
+    [...document.body.children].forEach(el => { if (!el.matches(".fbtn, .gpanel, script, #tip")) el.style.display = "none"; });
+    const note = document.createElement("p"); note.className = "cal-legend"; note.style.cssText = "padding:24px;max-width:520px";
+    note.textContent = "ゲスト画面です。右下のボタンから、使い方の質問やメモができます。";
+    document.body.prepend(note);
+    // keep a copy of this device's id in localStorage; if the cookie was lost but the copy remains, take it back
+    try {
+      const saved = localStorage.getItem("nkGuestId");
+      if (!saved) localStorage.setItem("nkGuestId", GUEST_ID);
+      else if (saved !== GUEST_ID && !sessionStorage.getItem("nkGuestRestore")) {
+        sessionStorage.setItem("nkGuestRestore", "1");
+        api("/api/guest/restore", { id: saved }).then(() => location.reload()).catch(() => localStorage.setItem("nkGuestId", GUEST_ID));
+      }
+    } catch (e) { /* storage blocked: the cookie alone identifies this device */ }
+  }
+  const toggle = id => { const p = $(id), open = !p.classList.contains("open"); document.querySelectorAll(".gpanel.open").forEach(x => x.classList.remove("open")); p.classList.toggle("open", open); return open; };
+  $("fl-chat").addEventListener("click", () => {
+    if (!family) { chatOpen(!document.body.classList.contains("chat-open")); return; }
+    if (toggle("gchat")) loadGChat();
+  });
+  $("fl-memo").addEventListener("click", () => {
+    if (!family) { const p = $("qmemo"); p.classList.toggle("open"); if (p.classList.contains("open")) $("qmemo-text").focus(); return; }
+    if (toggle("gmemo")) loadGMemo();
+  });
+  if (!family) return;
+  // ----- family chat and notes: the server keys them to the login, the page never sends an id -----
+  const fmtD = t => new Date(t * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const drawChat = r => {
+    $("gchat-list").innerHTML = r.messages.length ? r.messages.map(m =>
+      `<div class="${m.role === "user" ? "gu" : "ga"}">${esc(m.text)}<span class="gx" data-gdel="${esc(m.id)}" title="この発言を削除">削除</span></div>`).join("")
+      : '<div class="cal-legend">ダッシュボードの使い方や、ふつうの相談を聞けます。</div>';
+    $("gchat-left").textContent = `今日あと ${Math.max(0, r.limit - r.used)} 回`;
+    $("gchat-list").scrollTop = 1e9;
+  };
+  async function loadGChat() { try { drawChat(await api("/api/me/chat")); } catch (e) { toast(e.message); } }
+  let editing = "";
+  const drawMemo = r => {
+    $("gmemo-list").innerHTML = r.notes.length ? r.notes.map(n =>
+      `<div class="gnote">${esc(n.text)}<div class="cal-legend" style="margin:2px 0 0">${esc(fmtD(n.t))}
+        <span class="gx" data-gedit="${esc(n.id)}">編集</span><span class="gx" data-gdelnote="${esc(n.id)}">削除</span></div></div>`).join("")
+      : '<div class="cal-legend">まだメモはありません。</div>';
+  };
+  async function loadGMemo() { try { drawMemo(await api("/api/me/memo")); } catch (e) { toast(e.message); } }
+  const stopEdit = () => { editing = ""; $("gmemo-text").value = ""; $("gmemo-cancel").style.display = "none"; };
+  async function sendG() {
+    const el = $("gchat-text"), text = el.value.trim(); if (!text) return;
+    const btn = $("gchat-send"); btn.disabled = true; btn.textContent = "回答中…";
+    try { drawChat(await api("/api/me/chat/send", { text })); el.value = ""; } catch (e) { toast(e.message); }
+    btn.disabled = false; btn.textContent = "送信"; loadGChat();
+  }
+  $("gchat-send").addEventListener("click", sendG);
+  $("gchat-text").addEventListener("keydown", ev => { if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); sendG(); } });
+  $("gchat-close").addEventListener("click", () => $("gchat").classList.remove("open"));
+  $("gmemo-close").addEventListener("click", () => $("gmemo").classList.remove("open"));
+  $("gchat-clear").addEventListener("click", async () => {
+    if (!confirm("このチャットの会話をすべて削除します")) return;
+    try { drawChat(await api("/api/me/chat/delete", { all: true })); } catch (e) { toast(e.message); }
+  });
+  $("gchat-list").addEventListener("click", async ev => {
+    const id = ev.target.dataset && ev.target.dataset.gdel; if (!id) return;
+    try { drawChat(await api("/api/me/chat/delete", { id })); } catch (e) { toast(e.message); }
+  });
+  $("gmemo-save").addEventListener("click", async () => {
+    const text = $("gmemo-text").value.trim(); if (!text) return;
+    try { drawMemo(await api("/api/me/memo/save", { text, id: editing })); stopEdit(); } catch (e) { toast(e.message); }
+  });
+  $("gmemo-cancel").addEventListener("click", stopEdit);
+  $("gmemo-list").addEventListener("click", async ev => {
+    const d = ev.target.dataset || {};
+    if (d.gdelnote) { try { drawMemo(await api("/api/me/memo/delete", { id: d.gdelnote })); if (editing === d.gdelnote) stopEdit(); } catch (e) { toast(e.message); } }
+    else if (d.gedit) {
+      const row = ev.target.closest(".gnote"); editing = d.gedit;
+      $("gmemo-text").value = row.firstChild.textContent; $("gmemo-cancel").style.display = ""; $("gmemo-text").focus();
+    }
+  });
+})();
 </script>
 </body>
 </html>
