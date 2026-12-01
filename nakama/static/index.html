@@ -229,19 +229,38 @@ __NAKAMA_ICON_HEAD__
   table.rgrid td.nm { cursor: pointer; } table.rgrid tr.sel td.nm { color: var(--accent); font-weight: 600; }
   .src { font-size: 14px; } .notebox { margin-top: 6px; } .notebox .n { border-left: 2px solid var(--line); padding: 2px 8px; margin: 4px 0; font-size: 12.5px; white-space: pre-wrap; }
   .notebox .n .when { color: var(--muted); font-size: 11px; display: block; }
-  /* timesheet: month bars (actual = solid, forecast = light + dashed) */
+  /* timesheet: stacked month bars (in-hours + overtime; actual = solid, forecast = light + dashed) */
   .ts-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 8px 0 12px; }
   .ts-tiles .t { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
   .ts-tiles .t .v { font-size: 22px; font-weight: 700; } .ts-tiles .t .s { font-size: 12px; color: var(--muted); }
-  .ts-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  @media (max-width: 760px) { .ts-charts { grid-template-columns: 1fr; } }
-  .ts-chart svg { width: 100%; height: auto; display: block; }
-  .ts-chart .bar-a { fill: var(--accent); } .ts-chart .bar-f { fill: color-mix(in srgb, var(--accent) 28%, transparent); stroke: var(--accent); stroke-dasharray: 3 2; stroke-width: 1; }
-  .ts-chart .hit { fill: transparent; cursor: pointer; } .ts-chart .hit:hover { fill: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .ts-chart { overflow-x: auto; margin: 6px 0; --ts-base: #2f6fde; --ts-ot: #c2410c; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ts-chart, :root:not([data-theme="light"]) .ts-legend { --ts-base: #5b8def; --ts-ot: #e07a3c; } }
+  :root[data-theme="dark"] .ts-chart, :root[data-theme="dark"] .ts-legend { --ts-base: #5b8def; --ts-ot: #e07a3c; }
+  .ts-legend { --ts-base: #2f6fde; --ts-ot: #c2410c; }
+  .ts-chart svg { display: block; }
+  .ts-chart .seg.base { fill: var(--ts-base); } .ts-chart .seg.ot { fill: var(--ts-ot); }
+  .ts-chart .seg.fc { fill-opacity: .22; stroke-width: 1; stroke-dasharray: 3 2; }
+  .ts-chart .seg.base.fc { stroke: var(--ts-base); } .ts-chart .seg.ot.fc { stroke: var(--ts-ot); }
+  .ts-chart .hit { fill: transparent; cursor: pointer; } .ts-chart .hit:hover { fill: color-mix(in srgb, var(--accent) 8%, transparent); }
   .ts-chart .sel { fill: color-mix(in srgb, var(--accent) 8%, transparent); }
   .ts-chart text { fill: var(--muted); font-size: 10px; } .ts-chart .grid { stroke: var(--line); stroke-width: 1; }
-  .ts-legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin: 4px 0; }
+  .ts-chart text.in { fill: var(--text); font-size: 10px; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+  .ts-chart text.tot { fill: var(--text); font-weight: 600; font-size: 11px; } .ts-chart text.miss { fill: var(--bad); font-size: 10px; }
+  .ts-chart .lvl { fill: none; stroke-width: 1.5; stroke-dasharray: 4 3; pointer-events: none; }
+  .ts-chart .lvl.base { stroke: var(--ts-base); } .ts-chart .lvl.ot { stroke: var(--ts-ot); }
+  .ts-codes .bar { display: inline-block; height: 8px; border-radius: 2px; background: var(--ts-base); vertical-align: middle; }
+  .ts-codes .bar.fc { opacity: .3; outline: 1px dashed var(--ts-base); }
+  .ts-codes { --ts-base: #2f6fde; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ts-codes { --ts-base: #5b8def; } }
+  :root[data-theme="dark"] .ts-codes { --ts-base: #5b8def; }
+  .ts-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin: 4px 0; }
   .ts-legend i { display: inline-block; width: 12px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .ts-legend i.base { background: var(--ts-base); } .ts-legend i.ot { background: var(--ts-ot); }
+  .ts-legend i.fc { opacity: .35; outline: 1px dashed var(--muted); margin-right: 2px; }
+  .ts-report { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
+  .ts-report code { font-size: 14px; padding: 4px 8px; }
+  .ts-basis summary { cursor: pointer; font-size: 12px; color: var(--muted); } .ts-basis pre { white-space: pre-wrap; font-size: 12px; margin: 6px 0; }
+  table.ts-days tr.p2 td { border-top: 2px solid var(--line); }
   .ts-drop { border: 2px dashed var(--line); border-radius: 12px; padding: 14px; text-align: center; color: var(--muted); }
   .ts-drop.busy { opacity: .6; }
   table.ts-days td.off, table.ts-days tr.off td { color: var(--muted); }
@@ -858,7 +877,8 @@ const TABS = [
   { id: "vault", label: "Vault", desc: "Obsidian Vault の閲覧・編集。🔒 は Claude に渡さない。" },
   { id: "note", label: "ノート", desc: "手書き ToDo ノート。Tab で入れ子、Ctrl+S で保存。" },
   { id: "overtime", label: "残業", desc: "残業の記録と申請文。" },
-  { id: "timesheet", label: "勤務表", desc: "勤務表のスクショ（半月分）を貼ると、実働・残業を月ごとに集計。営業日から先の月の予測と残業代の見込みも出す。Excel にも出力。" },
+  { id: "timesheet", label: "勤務表", desc: "勤務表のスクショ（半月分）を貼ると、実働・残業を月ごとに集計。営業日から先の月の予測（15P / 30P 別も）。報告用の 1 行と Excel 出力。" },
+  { id: "pay", label: "給与", desc: "勤務表の残業から、残業代の見込み（実績分・予測込み）を月ごとに。" },
   { id: "personal", label: "概要", desc: "個人用の機能の置き場所。fleet.yaml で有効にした機能がここに並ぶ。" },
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
   { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。磁石を置いて計画し、やったら Done 列へずらして K / Y を記入。誰がいつ更新したかは更新履歴に残る（fleet.yaml の kaji で有効化）。" },
@@ -1709,63 +1729,131 @@ async function renderGuide() {
 // ---------- 勤務表 (timesheet): screenshots -> hours per day, months with forecast, overtime pay ----------
 const tsH = v => v === null || v === undefined || v === "" ? "—" : (Math.round(Number(v) * 10) / 10).toFixed(1);
 const tsYen = v => v === null || v === undefined ? "—" : "¥" + Number(v).toLocaleString("ja-JP");
-// One chart per measure (never two scales on one axis): a bar per month, actual at the bottom, forecast on top.
-function tsChart(months, key, title, sel) {
-  const W = 600, H = 190, L = 34, B = 22, T = 10, n = months.length || 1, bw = (W - L - 8) / n;
-  const max = Math.max(1, ...months.map(m => m.total[key])) * 1.1, y = v => T + (H - T - B) * (1 - v / max);
-  const step = [1, 2, 5, 10, 20, 50, 100][[1, 2, 5, 10, 20, 50, 100].findIndex(s => max / s <= 5)] || 100;
+const tsMd = s => `${Number(s.slice(5, 7))}/${Number(s.slice(8))}`;
+const TS_MISS = { missing: "未取り込み", partial: "一部のみ" };
+// How the forecast was made, in words (hover title on desktop, the 計算根拠 fold on a phone).
+function tsBasis(m) {
+  const b = m.basis || {}, f = m.forecast;
+  if (!b.forecast_days) return `${m.month}: 全日が勤務表の実績（予測なし）`;
+  const src = b.months && b.months.length
+    ? `${b.months.map(k => Number(k.slice(5)) + "月").join("・")}（直近 ${b.months.length} か月・データのある月）の残業 ${tsH(b.overtime)}h ÷ 出勤 ${b.days} 日`
+    : "過去のデータがないため 0";
+  const lv = (b.leave_days || []).filter(x => !x.on_sheet);
+  return `予測 ${b.forecast_days} 日分（勤務表に入っていない営業日）\n`
+    + `勤務 ${tsH(f.schedule)}h = ${b.daily}h × ${b.forecast_days} 日${lv.length ? ` − Kintai の休み ${lv.map(x => `${tsMd(x.date)} ${x.kind} ${tsH(x.hours)}h`).join("、")}` : ""}\n`
+    + `残業 ${tsH(f.overtime)}h = 1 日 ${tsH(b.avg)}h × 勤務する日\n  1 日 ${tsH(b.avg)}h = ${src}`;
+}
+// Stacked bars: in-hours (working − overtime) at the bottom, overtime on top; actual solid, forecast light and dashed.
+// Dashed lines join each band's top edge bar to bar (the level). One bar per month, or two (15P / 30P).
+function tsChart(d, sel, halves) {
+  const items = [];
+  d.months.forEach(m => (halves ? m.halves.map(h => ({ ...h, month: m.month, label: h.name, basis: m })) : [{ ...m, label: "", basis: m }])
+    .forEach(x => items.push({ month: x.month, label: x.label, a: x.actual, t: x.total, status: x.status || "", basis: x.basis,
+      miss: x.status ? (x.status in TS_MISS && x.month >= d.first_month) : (x.halves || []).some(h => h.status in TS_MISS) && x.month >= d.first_month })));
+  const slot = halves ? 34 : 52, gap = halves ? 10 : 0, L = 36, B = 30, T = 26, H = 240;
+  const xs = []; let x0 = L + 4;
+  items.forEach((it, i) => { if (i && halves && it.month !== items[i - 1].month) x0 += gap; xs.push(x0); x0 += slot; });
+  const W = Math.max(600, x0 + 8);
+  const max = Math.max(1, ...items.map(it => it.t.working)) * 1.08, y = v => T + (H - T - B) * (1 - v / max);
+  const step = [5, 10, 20, 50, 100][[5, 10, 20, 50, 100].findIndex(s => max / s <= 6)] || 100;
   const grid = []; for (let v = 0; v <= max; v += step) grid.push(`<line class="grid" x1="${L}" x2="${W - 4}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${v}</text>`);
-  const bars = months.map((m, i) => {
-    const w = Math.max(2, Math.min(36, bw - 4)), x = L + i * bw + (bw - w) / 2, a = m.actual[key], f = m.total[key] - a;  // thin bars, >= 2px gap
-    const r = Math.min(4, w / 2), top = y(a + f);
-    const tip = `${m.month}  ${title}: 実績 ${tsH(a)} / 予測込み ${tsH(m.total[key])} 時間`;
-    return `${m.month === sel ? `<rect class="sel" x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}"/>` : ""}
-      ${f > 0.05 ? `<rect class="bar-f" x="${x}" y="${top}" width="${w}" height="${Math.max(0, y(a) - top)}" rx="${a > 0.05 ? 0 : r}"/>` : ""}
-      ${a > 0.05 ? `<path class="bar-a" d="M${x},${H - B} V${y(a) + (f > 0.05 ? 0 : r)} ${f > 0.05 ? "" : `q0,-${r} ${r},-${r} h${w - 2 * r} q${r},0 ${r},${r}`} ${f > 0.05 ? `h${w}` : ""} V${H - B} Z"/>` : ""}
-      <text x="${x + w / 2}" y="${H - 8}" text-anchor="middle">${Number(m.month.slice(5))}月</text>
-      <rect class="hit" data-tsmonth="${m.month}" x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T}"><title>${esc(tip)}</title></rect>`;
+  const w = slot - (halves ? 6 : 14), tops = [];
+  const bars = items.map((it, i) => {
+    const bx = xs[i] + (slot - w) / 2, cx = bx + w / 2;
+    const baseA = Math.max(0, it.a.working - it.a.overtime), baseT = Math.max(0, it.t.working - it.t.overtime);
+    // bottom -> top: in-hours actual, in-hours forecast, overtime actual, overtime forecast
+    const segs = [["base", baseA, false], ["base", baseT - baseA, true], ["ot", it.a.overtime, false], ["ot", it.t.overtime - it.a.overtime, true]];
+    let acc = 0; const rects = [];
+    segs.forEach(([kind, v, fc]) => { if (v <= 0.05) return;
+      const top = y(acc + v), bot = y(acc); acc += v;
+      rects.push(`<rect class="seg ${kind}${fc ? " fc" : ""}" x="${bx}" y="${top}" width="${w}" height="${Math.max(0, bot - top - 2)}" rx="2"/>`); });
+    const lab = (v, lo, hi) => (y(lo) - y(hi) >= 14 && v > 0.05) ? `<text class="in" x="${cx}" y="${(y(lo) + y(hi)) / 2 + 3.5}" text-anchor="middle">${tsH(v)}</text>` : "";
+    const top = y(it.t.working); tops.push([cx, top, y(baseT), bx, bx + w]);
+    const yr = it.month.endsWith("-01") || i === 0;
+    const axis = !halves ? `<text x="${cx}" y="${H - 16}" text-anchor="middle">${Number(it.month.slice(5))}月</text>${yr ? `<text x="${cx}" y="${H - 4}" text-anchor="middle">${it.month.slice(0, 4)}</text>` : ""}`
+      : `<text x="${cx}" y="${H - 18}" text-anchor="middle">${it.label}</text>${it.label === "15P" ? `<text x="${cx + slot / 2}" y="${H - 5}" text-anchor="middle">${yr ? it.month.slice(2, 4) + "/" : ""}${Number(it.month.slice(5))}月</text>` : ""}`;
+    const tip = `${it.month}${it.label ? " " + it.label : ""}  実働 ${tsH(it.t.working)}h（勤務 ${tsH(baseT)}h＋残業 ${tsH(it.t.overtime)}h）`
+      + `\n実績 ${tsH(it.a.working)}h（残業 ${tsH(it.a.overtime)}h）${it.miss ? "\n⚠ 未取り込みのピリオドあり" : ""}`
+      + (it.t.working - it.a.working > 0.05 ? "\n\n" + tsBasis(it.basis) : "");
+    return `${it.month === sel ? `<rect class="sel" x="${xs[i]}" y="${T - 20}" width="${slot}" height="${H - T - B + 20}"/>` : ""}${rects.join("")}
+      ${lab(baseT, 0, baseT)}${lab(it.t.overtime, baseT, it.t.working)}
+      <text class="tot" x="${cx}" y="${top - 6}" text-anchor="middle">${tsH(it.t.working)}</text>
+      ${it.miss ? `<text class="miss" x="${cx}" y="${top - 20}" text-anchor="middle">⚠未</text>` : ""}${axis}
+      <rect class="hit" data-tsmonth="${it.month}" x="${xs[i]}" y="${T - 20}" width="${slot}" height="${H - T + 20}"><title>${esc(tip)}</title></rect>`;
   }).join("");
-  return `<div class="ts-chart"><div style="font-weight:600;font-size:13px">${esc(title)}（時間）</div>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}の月別（実績と予測）">${grid.join("")}${bars}</svg></div>`;
+  // Water level: each band's top edge, end of one bar to the start of the next (in-hours band and overtime band)
+  const lvl = (k, cls) => tops.length > 1 ? `<polyline class="lvl ${cls}" points="${tops.map(p => `${p[3]},${p[k]} ${p[4]},${p[k]}`).join(" ")}"/>` : "";
+  const line = lvl(2, "base") + lvl(1, "ot");
+  return `<div class="ts-chart" id="ts-chart"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="月別の実働（勤務と残業の積み上げ・実績と予測）">${grid.join("")}${bars}${line}</svg></div>`;
+}
+// Hours per charge code for the selected month: actual from the sheet + forecast split by the recent share
+function tsCodes(m) {
+  const c = m.codes || { rows: [] }, max = Math.max(1, ...c.rows.map(r => r.total));
+  const note = [c.unread_days && `この月の ${c.unread_days} 日分は、コード別の読み取りを始める前の取り込みです（その月のスクショを取り込み直すとコード別が出ます）`,
+    c.forecast_unsplit && `予測 ${tsH(c.forecast_unsplit)}h は、直近 3 か月にコード別のデータがないため振り分けていません`,
+    c.rows.some(r => r.forecast) && `予測の振り分け = 予測の実働 ${tsH(c.forecast_hours)}h × 各コードの比率（${c.window.map(k => Number(k.slice(5)) + "月").join("・")} の勤務コードの時間で計算）`].filter(Boolean);
+  const rows = c.rows.map(r => `<tr${r.kind !== "work" ? ' class="muted"' : ""}><td><code>${esc(r.code)}</code></td><td>${esc(r.name)}${r.kind === "leave" ? "（休暇）" : r.kind === "holiday" ? "（祝日）" : ""}</td>
+      <td>${tsH(r.actual)}</td><td>${r.forecast ? `<span class="muted">${tsH(r.forecast)}</span>` : "—"}</td><td><b>${tsH(r.total)}</b></td><td>${r.share ? Math.round(r.share * 100) + "%" : "—"}</td>
+      <td style="min-width:120px"><span class="bar" style="width:${Math.round(r.actual / max * 110)}px"></span><span class="bar fc" style="width:${Math.round(r.forecast / max * 110)}px"></span></td></tr>`).join("");
+  return `<div class="card ts-codes"><h2>${esc(m.month)} のチャージコード別</h2>${c.rows.length
+    ? `<div class="tablewrap"><table><tr><th>コード</th><th>名前</th><th>実績</th><th>予測</th><th>合計</th><th>直近の比率</th><th></th></tr>${rows}</table></div>`
+    : `<div class="empty">この月はコード別のデータがありません。</div>`}${note.map(n => `<div class="cal-legend">ℹ ${n}</div>`).join("")}</div>`;
+}
+async function tsData() {
+  return api("/api/timesheet?month=" + encodeURIComponent(state.tsMonth || ""));
 }
 async function renderTimesheet() {
   const main = document.getElementById("main");
   let d;
-  try { d = await api("/api/timesheet?month=" + encodeURIComponent(state.tsMonth || "")); }
+  try { d = await tsData(); }
   catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (state.tab !== "timesheet") return;
-  const m = d.selected, s = d.settings;
+  const m = d.selected, s = d.settings, halves = !!state.tsHalves;
   state.tsMonth = m.month;
-  const gaps = d.gaps.length ? `<div class="attn" style="margin:8px 0">🌴 Kintai で休みの日に、勤務表の休暇がまだ入っていません: ${d.gaps.map(g => `<b>${Number(g.date.slice(5, 7))}/${Number(g.date.slice(8))}</b>（${esc(g.kind)}・${g.hours} 時間${g.on_sheet ? "" : "・未取込"}）`).join("、")}。勤務表に入れたらスクショを取り込み直してください。</div>` : "";
-  const notes = [!s.salary && "残業代の予測は、fleet.yaml の <code>timesheet.monthly_salary</code>（月給）を書くと出ます",
-                 !s.names && "Kintai の休みを拾うには fleet.yaml の <code>timesheet.member</code> に勤怠カレンダーでの自分の名前を書いてください"].filter(Boolean);
-  const imp = d.imports.length ? `<div class="cal-legend" style="margin-top:6px">最近の取り込み: ${d.imports.map(i => `${esc(i.at.slice(5, 16).replace("T", " "))}（${esc(i.from.slice(5))}〜${esc(i.to.slice(5))}・${i.days} 日）`).join(" / ")}
+  const gaps = d.gaps.length ? `<div class="attn" style="margin:8px 0">🌴 Kintai で休みの日に、勤務表の休暇がまだ入っていません: ${d.gaps.map(g => `<b>${tsMd(g.date)}</b>（${esc(g.kind)}・${tsH(g.hours)} 時間${g.on_sheet ? "" : "・未取込"}）`).join("、")}。勤務表に入れたらスクショを取り込み直してください。</div>` : "";
+  const miss = (d.missing_periods || []).length ? `<div class="attn" style="margin:8px 0">⚠ まだ取り込んでいないピリオド: ${d.missing_periods.map(p => `<a href="#" data-tsmonth="${p.month}"><b>${esc(p.month)} ${p.name}</b></a>（${tsMd(p.from)}〜${tsMd(p.to)}・${TS_MISS[p.status]}${p.status === "partial" ? ` ${p.on_sheet}/${p.business_days} 日` : ""}）`).join("、")}。その期間は予測で埋めています。</div>` : "";
+  const notes = [!s.names && "Kintai の休みを拾うには fleet.yaml の <code>timesheet.member</code> に勤怠カレンダーでの自分の名前を書いてください"].filter(Boolean);
+  const imp = d.imports.length ? `<div class="cal-legend" style="margin-top:6px">最近の取り込み: ${d.imports.slice(0, 3).map(i => `${esc(i.at.slice(5, 16).replace("T", " "))}（${esc(i.from.slice(5))}〜${esc(i.to.slice(5))}・${i.days} 日）`).join(" / ")}
       <button class="btn" id="ts-undo" style="margin-left:6px">↩ 最後の取り込みを取り消す</button></div>${d.imports[0].notes ? `<div class="cal-legend">読み取りメモ: ${esc(d.imports[0].notes)}</div>` : ""}` : "";
-  const t = m.total, a = m.actual;
+  const t = m.total, a = m.actual, basis = tsBasis(m);
+  const half = h => `${h.name} ${tsH(h.total.working)}h${h.status in TS_MISS && m.month >= d.first_month ? " ⚠" : ""}`;
   const tiles = `<div class="ts-tiles">
-    <div class="t"><div class="s">${esc(m.month)} 実働（予測込み）</div><div class="v">${tsH(t.working)}</div><div class="s">実績 ${tsH(a.working)} / 所定 ${tsH(t.schedule)}</div></div>
-    <div class="t"><div class="s">残業（予測込み）</div><div class="v">${tsH(t.overtime)}</div><div class="s">実績 ${tsH(a.overtime)}・残り営業日は 1 日 ${tsH(m.avg_overtime)} 時間で予測</div></div>
-    <div class="t"><div class="s">残業代の見込み</div><div class="v">${tsYen((m.pay || {}).amount)}</div><div class="s">${m.pay ? `実績分 ${tsYen((m.pay_actual || {}).amount)}・時給換算 ${tsYen(m.pay.hourly)}` : "月給が未設定"}</div></div>
+    <div class="t" title="${esc(basis)}"><div class="s">${esc(m.month)} 実働（予測込み）</div><div class="v">${tsH(t.working)}</div><div class="s">勤務 ${tsH(t.working - t.overtime)} ＋ 残業 ${tsH(t.overtime)}・実績 ${tsH(a.working)}</div></div>
+    <div class="t" title="${esc(basis)}"><div class="s">残業（予測込み）</div><div class="v">${tsH(t.overtime)}</div><div class="s">実績 ${tsH(a.overtime)}・予測は 1 日 ${tsH(m.avg_overtime)} 時間</div></div>
+    <div class="t"><div class="s">15P / 30P の実働</div><div class="v" style="font-size:17px">${m.halves.map(half).join(" / ")}</div><div class="s">残業 ${m.halves.map(h => tsH(h.total.overtime)).join(" / ")}</div></div>
     <div class="t"><div class="s">勤務表に入っている日</div><div class="v">${m.on_sheet}</div><div class="s">営業日 ${m.business_days}${m.missing_past ? `・過去の未取込 ${m.missing_past} 日` : ""}</div></div></div>`;
-  const legend = `<div class="ts-legend"><span><i style="background:var(--accent)"></i>実績（勤務表）</span><span><i style="background:color-mix(in srgb, var(--accent) 28%, transparent);border:1px dashed var(--accent)"></i>予測（営業日 × 所定＋平均残業）</span><span>棒を押すとその月の日別</span></div>`;
-  const rowsM = d.months.map(x => `<tr data-tsmonth="${x.month}" style="cursor:pointer${x.month === m.month ? ";background:var(--accent-soft)" : ""}"><td>${esc(x.month)}</td><td>${x.business_days}</td>
-      <td>${tsH(x.total.schedule)}</td><td>${tsH(x.actual.working)}</td><td>${tsH(x.total.working)}</td><td>${tsH(x.actual.overtime)}</td><td><b>${tsH(x.total.overtime)}</b></td><td>${tsYen((x.pay || {}).amount)}</td></tr>`).join("");
+  const report = `<div class="ts-report"><span class="muted" style="font-size:12px">報告用（${esc(m.month)}）</span><code id="ts-report">${esc(m.report)}</code><button class="btn" id="ts-report-copy">📋 コピー</button></div>`;
+  const legend = `<div class="ts-legend"><span><i class="base"></i>勤務（実働 − 残業）</span><span><i class="ot"></i>残業</span><span><i class="base fc"></i><i class="ot fc"></i>予測</span><span>┄ 点線 = 帯の水位（勤務・残業の上端）</span><span>⚠未 = 未取り込みのピリオドあり</span></div>`;
+  const rowsM = d.months.map(x => { const hs = x.halves.map(h => `${tsH(h.total.working)}${h.status in TS_MISS && x.month >= d.first_month ? " ⚠" : ""}`).join(" / ");
+    return `<tr data-tsmonth="${x.month}" style="cursor:pointer${x.month === m.month ? ";background:var(--accent-soft)" : ""}" title="${esc(tsBasis(x))}"><td>${esc(x.month)}</td><td>${x.business_days}</td>
+      <td>${tsH(x.total.schedule)}</td><td>${tsH(x.actual.working)}</td><td>${tsH(x.total.working)}</td><td>${tsH(x.actual.overtime)}</td><td><b>${tsH(x.total.overtime)}</b></td><td>${hs}</td></tr>`; }).join("");
   const rowsD = m.days.map(r => { const x = r.actual || r.forecast || {}, off = !r.business && !r.actual;
-    const note = [r.holiday && `祝日（${esc(r.holiday)}）`, r.leave && `🌴 休み予定（${esc(r.leave.kind)}）`, r.forecast && (r.forecast.past ? "未取込（予測）" : "予測"),
+    const note = [r.holiday && `祝日（${esc(r.holiday)}）`, r.leave && `🌴 休み予定（${esc(r.leave.kind)}${r.leave.hours && r.leave.hours !== "終日" ? " " + esc(r.leave.hours) : ""}）`, r.forecast && (r.forecast.past ? "未取込（予測）" : "予測"),
                   r.actual && r.actual.leave && `休暇 ${tsH(r.actual.leave)}`].filter(Boolean).join("・");
-    return `<tr class="${off ? "off" : ""}"><td>${Number(r.date.slice(5, 7))}/${Number(r.date.slice(8))}（${r.wd}）</td><td>${off ? "" : tsH(x.schedule)}</td><td>${off ? "" : (r.actual ? tsH(x.working) : `<span class="muted">${tsH(x.working)}</span>`)}</td>
+    return `<tr class="${off ? "off" : ""}${r.date.endsWith("-16") ? " p2" : ""}"><td>${tsMd(r.date)}（${r.wd}）</td><td>${off ? "" : tsH(x.schedule)}</td><td>${off ? "" : (r.actual ? tsH(x.working) : `<span class="muted">${tsH(x.working)}</span>`)}</td>
       <td>${off ? "" : (r.actual ? tsH(x.overtime) : `<span class="muted">${tsH(x.overtime)}</span>`)}</td><td class="muted">${note}</td></tr>`; }).join("");
+  const opts = d.months.slice().reverse().map(x => { const ms = x.halves.filter(h => h.status in TS_MISS && x.month >= d.first_month).map(h => h.name);
+    return `<option value="${x.month}"${x.month === m.month ? " selected" : ""}>${esc(x.month)}${x.month > d.today.slice(0, 7) ? "（予測）" : ""}${ms.length ? `（⚠ ${ms.join("・")} 未取り込み）` : ""}</option>`; }).join("");
   main.innerHTML = `<div class="card"><h2>勤務表の取り込み<span class="right"><button class="btn" id="ts-export">📊 Excel に出力</button></span></h2>
       <div class="ts-drop" id="ts-drop">勤務表のスクショを <b>Ctrl+V で貼り付け</b>、または <label style="color:var(--accent);cursor:pointer;text-decoration:underline">ファイルを選ぶ<input type="file" id="ts-file" accept="image/*" hidden></label>
-        <div class="cal-legend" style="margin-top:4px">半月分ずつで OK。Claude が集計行（Working Hours・Work Schedule・Daily Overtime・休暇・祝日）の数字だけを読みます（20〜60 秒。チャージコード名は保存しません）。同じ日をもう一度取り込むと新しい方で上書き。</div></div>
-      ${imp}${gaps}${notes.map(n => `<div class="cal-legend">ℹ ${n}</div>`).join("")}</div>
-    <div class="card"><h2>月別の実績と予測</h2>${tiles}${legend}
-      <div class="ts-charts">${tsChart(d.months, "working", "実働", m.month)}${tsChart(d.months, "overtime", "残業", m.month)}</div>
-      <div class="tablewrap" style="margin-top:10px"><table><tr><th>月</th><th>営業日</th><th>所定（予測込み）</th><th>実働 実績</th><th>実働 予測込み</th><th>残業 実績</th><th>残業 予測込み</th><th>残業代 見込み</th></tr>${rowsM}</table></div>
-      <div class="cal-legend">予測 = 勤務表に入っていない営業日 × ${s.daily_hours} 時間（Kintai の休みは 0、半休は半分）＋ 直近 3 か月の 1 日あたり平均残業。残業代 = 月給 ÷ ${s.standard_hours} 時間 × ${s.overtime_rate}（月 60 時間を超えた分は × ${s.over60_rate}）。</div></div>
-    <div class="card"><h2>${esc(m.month)} の日別</h2><div class="tablewrap"><table class="ts-days"><tr><th>日付</th><th>所定</th><th>実働</th><th>残業</th><th>メモ</th></tr>${rowsD}</table></div>
-      <div class="cal-legend">薄い数字は予測（まだ勤務表に入っていない日）。</div></div>`;
-  main.querySelectorAll("[data-tsmonth]").forEach(el => el.addEventListener("click", () => { state.tsMonth = el.dataset.tsmonth; renderTimesheet(); }));
+        <div class="cal-legend" style="margin-top:4px">半月分ずつで OK。Claude が集計行（Working Hours・Work Schedule・Daily Overtime・休暇・祝日）の数字だけを読みます（20〜60 秒。チャージコード名は保存しません）。同じ日をもう一度取り込むと新しい方で上書き（二重には数えません）。</div></div>
+      ${imp}${miss}${gaps}${notes.map(n => `<div class="cal-legend">ℹ ${n}</div>`).join("")}</div>
+    <div class="card"><h2>月別の実績と予測<span class="right"><button class="btn" id="ts-halves">${halves ? "月ごとに表示" : "15P / 30P に分けて表示"}</button></span></h2>${report}${tiles}${legend}
+      ${tsChart(d, m.month, halves)}
+      <details class="ts-basis"><summary>${esc(m.month)} の予測の計算根拠</summary><pre>${esc(basis)}</pre></details>
+      <div class="tablewrap" style="margin-top:10px"><table><tr><th>月</th><th>営業日</th><th>所定（予測込み）</th><th>実働 実績</th><th>実働 予測込み</th><th>残業 実績</th><th>残業 予測込み</th><th>15P / 30P 実働</th></tr>${rowsM}</table></div>
+      <div class="cal-legend">予測 = 勤務表に入っていない営業日 × ${s.daily_hours} 時間（Kintai の休みは終日 0・半休は半分・時間休はその時間を引く）＋ 直近 3 か月の 1 日あたり平均残業。行・棒にカーソルを当てると計算根拠。残業代は「給与」タブ。</div></div>
+    <div class="card"><h2>日別<span class="right"><select id="ts-month" aria-label="月を選ぶ">${opts}</select></span></h2><div class="tablewrap"><table class="ts-days"><tr><th>日付</th><th>所定</th><th>実働</th><th>残業</th><th>メモ</th></tr>${rowsD}</table></div>
+      <div class="cal-legend">薄い数字は予測（まだ勤務表に入っていない日）。16 日の上の線から 30P。</div></div>
+    ${tsCodes(m)}`;
+  const chart = document.getElementById("ts-chart"), selBar = chart.querySelector(".sel");
+  if (selBar) chart.scrollLeft = Math.max(0, Number(selBar.getAttribute("x")) - chart.clientWidth / 2);  // keep the selected month in view
+  main.querySelectorAll("[data-tsmonth]").forEach(el => el.addEventListener("click", ev => { ev.preventDefault(); state.tsMonth = el.dataset.tsmonth; renderTimesheet(); }));
+  document.getElementById("ts-month").addEventListener("change", e => { state.tsMonth = e.target.value; renderTimesheet(); });
+  document.getElementById("ts-halves").addEventListener("click", () => { state.tsHalves = !halves; renderTimesheet(); });
+  document.getElementById("ts-report-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(m.report); toast("報告用の行をコピーしました"); } catch { toast("コピーできませんでした（選択してコピーしてください）"); }
+  });
   document.getElementById("ts-file").addEventListener("change", e => { const f = e.target.files[0]; if (f) tsImport(f); });
   document.getElementById("ts-export").addEventListener("click", async () => {
     try { const r = await api("/api/timesheet/export", {}); toast(`Excel に出力しました: ${r.path}`); } catch (e) { toast(e.message); }
@@ -1776,6 +1864,29 @@ async function renderTimesheet() {
     try { const r = await api("/api/timesheet/undo", {}); toast(`取り消しました（${r.undone}）`); renderTimesheet(); } catch (e) { toast(e.message); }
   });
 }
+// 給与: overtime pay from the same numbers (kept apart from 勤務表 so it can get its own lock later)
+async function renderPay() {
+  const main = document.getElementById("main");
+  let d;
+  try { d = await tsData(); }
+  catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (state.tab !== "pay") return;
+  const m = d.selected, s = d.settings;
+  if (!s.salary) {
+    main.innerHTML = `<div class="card"><h2>給与（残業代の見込み）</h2><div class="empty">fleet.yaml の <code>timesheet.monthly_salary</code>（月給）を書くと、残業代の見込みが出ます。<br>
+      時給 = 月給 ÷ ${s.standard_hours} 時間、残業代 = 時給 × ${s.overtime_rate}（月 60 時間を超えた分は × ${s.over60_rate}）</div></div>`;
+    return;
+  }
+  const rows = d.months.map(x => `<tr data-paymonth="${x.month}" style="cursor:pointer${x.month === m.month ? ";background:var(--accent-soft)" : ""}"><td>${esc(x.month)}</td><td>${tsH(x.actual.overtime)}</td><td>${tsH(x.total.overtime)}${x.total.overtime > 60 ? " ⚠" : ""}</td>
+      <td>${tsYen((x.pay_actual || {}).amount)}</td><td><b>${tsYen((x.pay || {}).amount)}</b></td></tr>`).join("");
+  main.innerHTML = `<div class="card"><h2>給与（残業代の見込み）</h2><div class="ts-tiles">
+      <div class="t"><div class="s">${esc(m.month)} 残業代（予測込み）</div><div class="v">${tsYen((m.pay || {}).amount)}</div><div class="s">残業 ${tsH(m.total.overtime)} 時間${m.total.overtime > 60 ? "・60 時間超の分は × " + s.over60_rate : ""}</div></div>
+      <div class="t"><div class="s">実績分</div><div class="v">${tsYen((m.pay_actual || {}).amount)}</div><div class="s">残業 ${tsH(m.actual.overtime)} 時間（勤務表）</div></div>
+      <div class="t"><div class="s">時給換算</div><div class="v">${tsYen(m.pay.hourly)}</div><div class="s">月給 ÷ ${s.standard_hours} 時間</div></div></div>
+    <div class="tablewrap"><table><tr><th>月</th><th>残業 実績</th><th>残業 予測込み</th><th>残業代 実績分</th><th>残業代 見込み</th></tr>${rows}</table></div>
+    <div class="cal-legend">残業代 = 時給 × ${s.overtime_rate}（月 60 時間を超えた分は × ${s.over60_rate}、労働基準法 37 条）。残業の予測は「勤務表」タブと同じ数字。手当・控除は含みません。</div></div>`;
+  main.querySelectorAll("[data-paymonth]").forEach(el => el.addEventListener("click", () => { state.tsMonth = el.dataset.paymonth; renderPay(); }));
+}
 async function tsImport(file) {
   const drop = document.getElementById("ts-drop");
   if (drop) { drop.classList.add("busy"); drop.innerHTML = "⏳ Claude が勤務表を読んでいます（20〜60 秒）…"; }
@@ -1785,7 +1896,7 @@ async function tsImport(file) {
       ? await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(file); })
       : await kjShrink(file);
     const r = await api("/api/timesheet/import", { image: data, type: file.size <= 4 * 1024 * 1024 ? (file.type || "image/png") : "image/jpeg" });
-    toast(`${r.from.slice(5)}〜${r.to.slice(5)} の ${Object.keys(r.days).length} 日分を取り込みました`);
+    toast(`${r.from.slice(5)}〜${r.to.slice(5)} の ${Object.keys(r.days).length} 日分を取り込みました（チャージコード ${r.codes || 0} 件）`);
     state.tsMonth = r.to.slice(0, 7);
   } catch (e) { toast(e.message); }
   if (state.tab === "timesheet") renderTimesheet();
@@ -4584,6 +4695,7 @@ async function render() {
   else if (tab.id === "devreq") renderDevreq();
   else if (tab.id === "overtime") renderOvertime();
   else if (tab.id === "timesheet") renderTimesheet();
+  else if (tab.id === "pay") renderPay();
   else if (tab.id === "personal") renderPersonal();
   else if (tab.id === "credit") renderCredit();
   else if (tab.id === "kaji") renderKaji();
