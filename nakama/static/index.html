@@ -3249,10 +3249,11 @@ function kjTable(d) {
     days.map(day => `<td class="kj-cell" data-kjcell="${ri}|${day}">${(cells[key(t, day)] || []).map(mark).join("")}${(plans[key(t, day)] || []).map(plan).join("")}${(sugs[key(t, day)] || []).map(sug).join("")}</td>`).join("")}${
     ri === 0 ? `<td class="kj-done" rowspan="${d.tasks.length}" data-kjdone="1"><div class="kj-donecols">${doneCol}</div></td>` : ""}</tr>`).join("");
   return `<table data-filtered="1"><thead><tr><th class="kj-corner">${kjShort(d.week_start)}w</th>${days.map(x => `<th>${day_label[x]}</th>`).join("")}<th>Done</th></tr></thead>
-    <tbody>${rows}<tr class="kj-addrow"><th class="kj-task" colspan="${days.length + 2}">
+    <tbody>${rows}</tbody>
+    <tfoot><tr class="kj-addrow"><th class="kj-task" colspan="${days.length + 2}">
       <input id="kj-newtask" maxlength="40" placeholder="＋ 家事を追加（名前を入れて Enter）" aria-label="追加する家事の名前">
       <label title="次の週には持ち越さない（一回きりの家事）"><input type="checkbox" id="kj-newonce"> 今週だけ</label>
-      <button class="btn" id="kj-newadd">追加</button></th></tr></tbody></table>`;
+      <button class="btn" id="kj-newadd">追加</button></th></tr></tfoot></table>`;
 }
 
 // Magnets and minutes per person as planned (open plans + plans already done, as they were planned), and with

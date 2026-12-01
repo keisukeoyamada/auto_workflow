@@ -55,3 +55,10 @@ def test_repaint_keeps_scroll_position():
     i = HTML.index("function kjPaint()")
     body = HTML[i : HTML.index("function kjStatusLine", i)]
     assert "scrollLeft" in body and "window.scrollTo" in body
+
+
+def test_add_row_is_single_and_last_row_of_the_table():
+    i = HTML.index("function kjTable(d)")
+    body = HTML[i : HTML.index("function kjPlanned", i)]
+    assert body.count('class="kj-addrow"') == 1
+    assert body.index("${rows}") < body.index("</tbody>") < body.index('<tfoot><tr class="kj-addrow">') < body.index("</tfoot></table>")
