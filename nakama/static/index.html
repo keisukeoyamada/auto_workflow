@@ -99,6 +99,7 @@ __NAKAMA_ICON_HEAD__
   .dqflow .step.run:disabled .cta { background: var(--line); color: var(--muted); box-shadow: none; }
   .dqflow .step.link .cta { border: 1px solid var(--accent); color: var(--accent); }
   /* phone: 2 x 2 grid (the ①-④ numbers carry the order), arrows dropped */
+  @media (max-width: 640px) { .dq-mflow { margin: 0 0 12px; } .dq-mflow #dq-bulk { min-height: 44px; padding: 8px 14px !important; margin-top: 6px; } }
   @media (max-width: 640px) { .dqflow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .dqflow .arrow { display: none; } .dqflow .step { min-height: 56px; padding: 8px 6px; } }
   @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
   .answerbox .row { display: flex; gap: 8px; margin: 8px 0; }
@@ -2370,7 +2371,8 @@ async function renderDevreq() {
         ${x.triage ? `<div class="muted">${esc(x.triage.summary || "")}</div>` : x.note ? `<div class="muted">${esc(x.note)}</div>` : ""}
         ${dqEditor(x, r)}</div>` : ""}</div>`).join("") || '<div class="empty">該当する要望はありません 🎉</div>';
   if (mob && !dqSt) {  // phone top level: small square tiles, icon + count only (names only in aria-label / title)
-    main.innerHTML = `<div class="dq-sq">${Object.entries(DQ).map(([k, [l]]) => { const n = count(k);
+    main.innerHTML = (r.guest ? "" : `<div class="dq-mflow">${dqFlow(r)}${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}</div>`)
+      + `<div class="dq-sq">${Object.entries(DQ).map(([k, [l]]) => { const n = count(k);
       return `<button class="dq-sqt" data-dqst="${k}" aria-label="${l} ${n}件" title="${l}" ${n ? "" : "disabled"}><span class="ic" aria-hidden="true">${DQ_ICON[k] || "📋"}</span><span class="n">${n}</span></button>`; }).join("")}</div>
       <div class="row" style="margin:12px 0 8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:0"><button class="btn primary" id="dq-add">追加</button></div>${viewBtn}`;
     return;
