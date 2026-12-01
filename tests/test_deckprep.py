@@ -41,7 +41,7 @@ def test_status_targets_this_friday_and_reads_last_todo(meeting):
 
 def test_prepare_copies_renames_and_refuses_twice(meeting):
     seen = []
-    r = dp.prepare("w", edit=lambda path, old, new, s: seen.append((path.name, old, new)) or ["edited"])
+    r = dp.prepare("w", edit=lambda path, old, new, s, todo: seen.append((path.name, old, new)) or ["edited"])
     new = meeting / "20261204"
     assert sorted(p.name for p in new.iterdir()) == ["20261204_r1.0_deck.pptx", "20261204_r1.0_minutes.docx"]
     assert zipfile.ZipFile(new / "20261204_r1.0_minutes.docx").read("word/document.xml").count(b"template") == 1  # fresh
@@ -57,3 +57,23 @@ def test_target_date_wraps_to_next_week():
     s = {"meeting_weekday": 4}
     assert dp.target_date(s, date(2026, 12, 4)) == date(2026, 12, 4)   # the meeting day itself
     assert dp.target_date(s, date(2026, 12, 5)) == date(2026, 12, 11)  # Saturday -> next Friday
+
+
+def test_plan_todo_asks_claude_with_last_rows_and_minutes(meeting, monkeypatch):
+    table = {"slide_no": 4, "slide_id": 260, "head_top": 0, "cols": {},
+             "rows": [{"top": 1, "cells": {"todo": {"id": 8, "text": "Task A"}, "due": {"id": 9, "text": "11/27(金)"},
+                                            "owner": {"id": 10, "text": "Sample"}, "note": {"id": 11, "text": "進行中"}}}]}
+    monkeypatch.setattr(dp, "read_todo_table", lambda *a: table)
+    asked = {}
+
+    async def ask(prompt, system):
+        asked["prompt"] = prompt
+        return '{"rows": [{"todo": "Task A", "due": "12/4(金)", "owner": "Sample", "note": "Close", "status": "close", "from": "carried"},'                ' {"todo": "Task B", "due": "12/11(金)", "owner": "Other", "note": "", "status": "open", "from": "new"}], "notes": ""}', 0.01
+    monkeypatch.setattr("nakama.state.record_cost", lambda *a, **k: None)
+    minutes = dp.minutes_text(meeting / "20261127")
+    assert "Report A（Sample）" in minutes
+    plan = dp.plan_todo(meeting / "20261127" / "20261127_r1.0_deck.pptx", "20261127", {}, minutes, ask)
+    assert "Task A" in asked["prompt"] and "Report A" in asked["prompt"]  # last rows + the minutes go to Claude
+    assert [r["todo"] for r in plan["rows"]] == ["Task A", "Task B"] and plan["rows"][0]["status"] == "close"
+    monkeypatch.setattr(dp, "read_todo_table", lambda *a: None)
+    assert "見つかりません" in dp.plan_todo(meeting / "x.pptx", "20261127", {}, minutes, ask)["error"]

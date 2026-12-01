@@ -9,7 +9,11 @@ Flow (per meeting in fleet.yaml `deck_prep:`):
      - slides after the EOF slide of last week's section move to the Appendix section,
      - last week's section is duplicated: the copy stays behind as the past snapshot (old date),
        the original becomes this week's section (new date), its cover date is rewritten.
-  4. a checklist of the hand work, last week's ToDo (from the minutes) and the Teams post text.
+  4. the ToDo slide of this week's section: its table (rectangles in rows: # / ToDo / 期限 / 担当 / 備考) is
+     rewritten from last week's minutes (Claude reads the discussion and the new ToDo; text only).
+  5. yellow badges: "更新済み" on slides changed here, "要対応" on slides that still need hand work
+     (`badges:` in fleet.yaml, e.g. the WBS from another meeting). "🧽 ワッペンを外す" removes them all.
+  6. a checklist of the hand work, last week's ToDo (from the minutes) and the Teams post text.
 Nothing is posted anywhere: the owner posts the text.
 
 fleet.yaml (git-ignored):
@@ -22,6 +26,11 @@ fleet.yaml (git-ignored):
       fresh_from_template: {"議事メモ": "YYYYMMDD_minutes_template.docx"}  # name part -> template in dir
       checklist: ["WBS を貼り替える", "前回 ToDo を更新する"]
       teams_text: ["【{name}】{date_jp} の資料を格納しました。", "{folder}"]   # one line each
+      todo_slide_title: "前回のTODO確認"   # the ToDo slide to rewrite ("" = off)
+      badges:                             # hand work left, as a badge on the slide (slide = number in the section)
+        - {slide: 2, text: "要対応: WBS を貼り替え"}
+        - {title: "別定例", text: "要確認: 別定例の ToDo"}
+      wbs_source: {dir: "C:/path/to/other meeting", slide_title: "WBS", after_slide: 2}  # optional
 """
 from __future__ import annotations
 
@@ -44,6 +53,21 @@ JP_DATE = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日")
 WD = "月火水木金土日"
 DEFAULT_CHECKLIST = ["リーダー定例の WBS を貼り替え、今日の線をずらす", "前回 ToDo の状況を更新する（下の前回 ToDo を参照）",
                      "会議の 2 日前に ToDo をリマインドする", "当日: 会議室を確認して連携する"]
+BADGE = "auto-badge"  # shape-name prefix of the badges (so they can be found and removed)
+TODO_COLS = (("no", ("＃", "#", "No", "NO")), ("todo", ("ToDo", "TODO", "Todo")), ("due", ("期限", "期日")),
+             ("owner", ("担当",)), ("note", ("備考", "状況")))
+TODO_SYSTEM = (
+    "あなたは定例資料の『前回の ToDo 確認』の表を、先週の議事メモから今週版に更新する係です。JSON だけを返します。\n"
+    "入力: 先週のスライドの表（行ごとに todo / due / owner / note）と、先週の議事メモの全文。\n"
+    "ルール:\n"
+    "- 先週のスライドの note で既に Close・クローズ済みの行は外す。\n"
+    "- 議事メモの『前回の ToDo 確認』で Close と合意した行は残し、note に「Close」と書き status を close にする。\n"
+    "- それ以外の先週の行は残し、note を議事メモの議論から 1〜2 行（各 40 字以内）に更新する。議論が無ければ先週の note のまま。\n"
+    "- 議事メモの『■ToDo』の新しい ToDo は from を new として末尾に足す（note は空）。先週の行と同じ ToDo なら 1 行にまとめ、期限・担当を新しい方にする。\n"
+    "- due は「12/4(金)」の形、owner は苗字（複数なら「・」でつなぐ）。書かれていないことを推測で埋めない。\n"
+    '返す形: {"rows": [{"todo": "...", "due": "...", "owner": "...", "note": "...", "status": "open|close", "from": "carried|new"}], '
+    '"notes": "判断に迷った点（短く）"}'
+)
 DEFAULT_TEAMS = "【{name}】{date_jp}分の資料を格納しました。\n格納先: {folder}\nご確認のほど、よろしくお願いいたします。"
 _lock = threading.Lock()
 
@@ -143,7 +167,7 @@ def status(spec_id: str = "") -> dict[str, Any]:
         out.append({"id": sid, "name": str(s.get("name") or "定例"), "target": target.isoformat(), "target_label": md,
                     "prep_day": WD[int(s.get("prep_weekday", 1))], "source": src.name if src else "", "folder": str(dst),
                     "ready": dst.is_dir(), "files": sorted(p.name for p in dst.iterdir()) if dst.is_dir() else [],
-                    "result": st.get("result"), "checklist": [{"text": c, "done": i in (st.get("done") or [])} for i, c in enumerate(checklist)],
+                    "result": st.get("result"), "todo_update": st.get("todo_update"), "checklist": [{"text": c, "done": i in (st.get("done") or [])} for i, c in enumerate(checklist)],
                     "todo": last_todo(src), "teams_text": text})
     return {"today": today.isoformat(), "meetings": out}
 
@@ -173,11 +197,107 @@ def check(spec_id: str, index: int, done: bool) -> dict[str, Any]:
     return {"ok": True}
 
 
+# ---------- the ToDo slide ----------
+
+def minutes_text(folder: Path | None, limit: int = 15000) -> str:
+    """Last week's minutes (.docx) as plain text, one paragraph per line."""
+    for f in sorted(folder.glob("*.docx")) if folder else []:
+        try:
+            xml = zipfile.ZipFile(f).read("word/document.xml").decode("utf-8")
+        except (OSError, KeyError, zipfile.BadZipFile):
+            continue
+        paras = ["".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", m)) for m in re.findall(r"<w:p[ >].*?</w:p>", xml, re.S)]
+        return "\n".join(p.strip() for p in paras if p.strip())[:limit]
+    return ""
+
+
+def _section_slides(path: Path) -> dict[str, list[int]]:
+    """{section name: [slide ids]} from the deck's XML."""
+    x = zipfile.ZipFile(path).read("ppt/presentation.xml").decode("utf-8")
+    return {name: [int(i) for i in re.findall(r'<p14:sldId id="(\d+)"', body)]
+            for name, body in re.findall(r'<p14:section name="([^"]*)"[^>]*>(.*?)</p14:section>', x, re.S)}
+
+
+def read_todo_table(path: Path, section: str, title: str) -> dict[str, Any] | None:
+    """The ToDo slide of `section`: header cells and the data rows (rectangles grouped by their top edge)."""
+    from pptx import Presentation
+
+    prs = Presentation(str(path))
+    ids = set(_section_slides(path).get(section) or [])
+    for no, slide in enumerate(prs.slides, 1):
+        head = slide.shapes.title
+        if slide.slide_id not in ids or not head or head.text_frame.text.strip() != title:
+            continue
+        cols: dict[str, Any] = {}
+        for sh in slide.shapes:
+            if sh.has_text_frame and not sh.is_placeholder:
+                txt = sh.text_frame.text.strip()
+                for key, labels in TODO_COLS:
+                    if key not in cols and any(txt.startswith(lb) for lb in labels):
+                        cols[key] = sh
+        if len(cols) < 3 or "todo" not in cols:
+            return None
+        head_top = min(c.top for c in cols.values())
+        head_bottom = max(c.top + c.height for c in cols.values())
+        cells = [sh for sh in slide.shapes if sh.has_text_frame and not sh.is_placeholder and sh not in cols.values()
+                 and sh.top >= head_bottom - 36000 and sh.name != "" and not sh.name.startswith(BADGE)]
+        rows: list[dict[str, Any]] = []
+        for sh in sorted(cells, key=lambda s: s.top):
+            col = min(cols, key=lambda k: abs(cols[k].left - sh.left))
+            if abs(cols[col].left - sh.left) > 360000:  # not under a header (a note on top): skip
+                continue
+            row = next((r for r in rows if abs(r["top"] - sh.top) < 150000), None)
+            if row is None:
+                row = {"top": sh.top, "cells": {}}
+                rows.append(row)
+            if col in row["cells"]:  # two shapes in one cell (a note box on top): keep the text, drop the shape later
+                row["cells"][col]["text"] += "\n" + sh.text_frame.text.strip()
+                row.setdefault("extra", []).append(sh.shape_id)
+            else:
+                row["cells"][col] = {"id": sh.shape_id, "text": sh.text_frame.text.strip()}
+        rows = [r for r in rows if r["cells"].get("todo")]
+        return {"slide_no": no, "slide_id": slide.slide_id, "head_top": head_top,
+                "cols": {k: v.shape_id for k, v in cols.items()}, "rows": rows} if rows else None
+    return None
+
+
+def plan_todo(deck: Path, section: str, s: dict[str, Any], minutes: str, ask=None) -> dict[str, Any] | None:
+    """Read the ToDo table of last week's section and ask Claude for this week's rows."""
+    import asyncio
+
+    from ..vision import ask_text, parse_json_reply
+
+    title = str(s.get("todo_slide_title") or "前回のTODO確認")
+    try:
+        table = read_todo_table(deck, section, title)
+    except Exception as exc:  # noqa: BLE001 - a deck we cannot parse: leave the slide to the owner
+        return {"error": f"ToDo スライドを読めませんでした（{exc}）"}
+    if not table:
+        return {"error": f"「{title}」のスライド（表）が見つかりませんでした"}
+    if not minutes:
+        return {"error": "前回の議事メモが見つかりませんでした", "table": table}
+    last = [{k: r["cells"].get(k, {}).get("text", "") for k in ("todo", "due", "owner", "note")} for r in table["rows"]]
+    prompt = ("先週のスライドの表:\n" + json.dumps(last, ensure_ascii=False, indent=1) + "\n\n先週の議事メモ:\n" + minutes)
+    try:
+        text, cost = asyncio.run(ask(prompt, TODO_SYSTEM)) if ask else asyncio.run(ask_text(prompt, TODO_SYSTEM, str(s.get("model") or "")))
+        from ..state import record_cost
+
+        record_cost("deckprep", datetime.now(ZoneInfo(load_fleet().timezone)), cost, 1, False)
+        data = parse_json_reply(text)
+    except Exception as exc:  # noqa: BLE001 - Claude down / odd reply: the rest of the prep still runs
+        return {"error": f"Claude に聞けませんでした（{exc}）", "table": table}
+    rows = [{k: str(r.get(k) or "").strip()[:200] for k in ("todo", "due", "owner", "note", "status", "from")}
+            for r in data.get("rows") or [] if isinstance(r, dict) and str(r.get("todo") or "").strip()]
+    if not rows:
+        return {"error": "ToDo の行が返ってきませんでした", "table": table}
+    return {"table": table, "rows": rows[:12], "notes": str(data.get("notes") or "")[:300], "last": last}
+
+
 # ---------- prepare ----------
 
-def prepare(spec_id: str, edit=None) -> dict[str, Any]:
-    """Blocking (20-90 s with PowerPoint): copy last week's folder to this week's date and fix the deck.
-    `edit(path, old, new, spec)` = the deck editor (tests pass a fake; default drives PowerPoint)."""
+def prepare(spec_id: str, edit=None, ask=None) -> dict[str, Any]:
+    """Blocking (1-2 min with PowerPoint + Claude): copy last week's folder to this week's date and fix the deck.
+    `edit(path, old, new, spec, todo)` = the deck editor, `ask(prompt, system)` = Claude (tests pass fakes)."""
     s = spec(spec_id)
     target = target_date(s)
     src = source_folder(s, target)
@@ -203,8 +323,12 @@ def prepare(spec_id: str, edit=None) -> dict[str, Any]:
                     shutil.copyfile(tpath, f)
                     steps.append(f"📄 {f.name} はテンプレートから作り直し")
         decks = [f for f in dst.iterdir() if f.suffix.lower() == ".pptx" and not f.name.startswith("~$")]
+        minutes = minutes_text(src)
         for d in decks:
-            steps += (edit or edit_deck)(d, old, new, s)
+            todo = plan_todo(d, old, s, minutes, ask) if s.get("todo_slide_title", "前回のTODO確認") else None
+            if todo and todo.get("error"):
+                steps.append(f"⚠ ToDo の自動更新はできませんでした: {todo['error']}")
+            steps += (edit or edit_deck)(d, old, new, s, todo)
     result = {"at": datetime.now(ZoneInfo(load_fleet().timezone)).isoformat(timespec="minutes"), "folder": str(dst), "steps": steps}
     with _lock:
         data = _load_state()
@@ -213,7 +337,218 @@ def prepare(spec_id: str, edit=None) -> dict[str, Any]:
     return result
 
 
-def edit_deck(path: Path, old: str, new: str, s: dict[str, Any]) -> list[str]:
+def _shape(slide, shape_id: int):
+    for sh in slide.Shapes:
+        if sh.Id == shape_id:
+            return sh
+    return None
+
+
+def _badge(pres, slide, text: str, n: int) -> None:
+    """A yellow seal at the top right of the slide (named BADGE-* so it can be removed)."""
+    w, h = 190, 44
+    sh = slide.Shapes.AddShape(5, pres.PageSetup.SlideWidth - w - 14 - (n % 3) * 6, 10 + n * (h + 6), w, h)  # 5 = rounded rectangle
+    sh.Name = f"{BADGE}-{n}"
+    sh.Fill.ForeColor.RGB = 0x00D7FF  # BGR: (255, 215, 0) yellow
+    sh.Line.ForeColor.RGB = 0x0090C0
+    sh.Line.Weight = 1.5
+    sh.Rotation = -4
+    tr = sh.TextFrame.TextRange
+    tr.Text = text
+    tr.Font.Size = 11
+    tr.Font.Bold = True
+    tr.Font.Color.RGB = 0x202020
+    sh.TextFrame.WordWrap = True
+
+
+def _write_todo(pres, slide, todo: dict[str, Any]) -> int:
+    """Rewrite the data rows: the first row's rectangles are the pattern, one copy per new row."""
+    table, rows = todo["table"], todo["rows"]
+    first = table["rows"][0]["cells"]
+    pattern = {k: _shape(slide, c["id"]) for k, c in first.items()}
+    pattern = {k: v for k, v in pattern.items() if v is not None}
+    if "todo" not in pattern:
+        raise DeckPrepError("ToDo の行の図形が見つかりませんでした")
+    tops = sorted({_shape(slide, r["cells"]["todo"]["id"]).Top for r in table["rows"] if _shape(slide, r["cells"]["todo"]["id"])})
+    h = pattern["todo"].Height
+    gap = max(2.0, (tops[1] - tops[0] - h)) if len(tops) > 1 else 6.0
+    top0 = tops[0]
+    room = pres.PageSetup.SlideHeight - 24 - top0
+    if len(rows) * (h + gap) > room:  # more rows than fit: make them lower
+        h = max(18.0, room / len(rows) - gap)
+    values = lambda i, r: {"no": str(i + 1), "todo": r["todo"], "due": r["due"], "owner": r["owner"], "note": r["note"]}  # noqa: E731
+    for i, r in enumerate(rows):
+        for key, src in pattern.items():
+            dup = src.Duplicate().Item(1)
+            dup.Left, dup.Top, dup.Height = src.Left, top0 + i * (h + gap), h
+            dup.Name = f"todo-{i + 1}-{key}"
+            dup.TextFrame.TextRange.Text = values(i, r).get(key, "").replace("\n", "\r")
+    for r in table["rows"]:  # the old rows go
+        for sid in [c["id"] for c in r["cells"].values()] + list(r.get("extra") or []):
+            sh = _shape(slide, sid)
+            if sh is not None:
+                sh.Delete()
+    return len(rows)
+
+
+def _wbs_source(s: dict[str, Any], target: date) -> tuple[Path, int] | None:
+    """The other meeting's latest deck (within the last 7 days) and the number of its WBS slide."""
+    from pptx import Presentation
+
+    ws = s.get("wbs_source") or {}
+    base = Path(os.path.expanduser(str(ws.get("dir") or "")))
+    if not ws.get("dir") or not base.is_dir():
+        return None
+    dated = sorted((p for p in base.iterdir() if p.is_dir() and re.match(r"\d{8}", p.name) and p.name[:8] <= target.strftime("%Y%m%d")),
+                   key=lambda p: p.name)
+    if not dated or datetime.strptime(dated[-1].name[:8], "%Y%m%d").date() < target - timedelta(days=7):
+        return None
+    for f in sorted(dated[-1].glob("*.pptx")):
+        try:
+            for no, slide in enumerate(Presentation(str(f)).slides, 1):
+                if slide.shapes.title and str(ws.get("slide_title") or "WBS") in slide.shapes.title.text_frame.text:
+                    return f, no
+        except Exception:  # noqa: BLE001 - an unreadable deck: try the next one
+            continue
+    return None
+
+
+def _this_week_deck(s: dict[str, Any]) -> list[Path]:
+    folder = Path(os.path.expanduser(str(s["dir"]))) / target_date(s).strftime("%Y%m%d")
+    decks = [f for f in folder.glob("*.pptx") if not f.name.startswith("~$")] if folder.is_dir() else []
+    if not decks:
+        raise DeckPrepError("今週の資料がまだありません")
+    return decks
+
+
+def update_todo(spec_id: str, ask=None) -> dict[str, Any]:
+    """🔄 on a deck already made this week: rewrite the ToDo slide from last week's minutes and put the
+    badges again (the old badges are removed first). Other slides are left as they are."""
+    import pythoncom
+    import win32com.client
+
+    s = spec(spec_id)
+    target = target_date(s)
+    new = target.strftime("%Y%m%d")
+    src = source_folder(s, target)
+    minutes = minutes_text(src)
+    steps: list[str] = []
+    for d in _this_week_deck(s):
+        todo = plan_todo(d, new, s, minutes, ask)
+        if todo and todo.get("error"):
+            steps.append(f"⚠ ToDo の自動更新はできませんでした: {todo['error']}")
+        with _lock:
+            pythoncom.CoInitialize()
+            app = win32com.client.Dispatch("PowerPoint.Application")
+            already = next((p for p in app.Presentations if Path(p.FullName) == d), None)
+            pres = already or app.Presentations.Open(str(d), False, False, False)
+            try:
+                for slide in pres.Slides:
+                    for i in range(slide.Shapes.Count, 0, -1):
+                        if slide.Shapes(i).Name.startswith(BADGE):
+                            slide.Shapes(i).Delete()
+                _finish(pres, s, new, todo, [], steps, with_wbs=False)
+                pres.Save()
+            finally:
+                if not already:
+                    pres.Close()
+                if app.Presentations.Count == 0:
+                    app.Quit()
+                pythoncom.CoUninitialize()
+    result = {"at": datetime.now(ZoneInfo(load_fleet().timezone)).isoformat(timespec="minutes"), "steps": steps}
+    with _lock:
+        data = _load_state()
+        data.setdefault(spec_id, {}).setdefault(target.isoformat(), {})["todo_update"] = result
+        _save_state(data)
+    return result
+
+
+def remove_badges(spec_id: str) -> dict[str, Any]:
+    """🧽: take every badge off this week's deck (before the meeting)."""
+    import pythoncom
+    import win32com.client
+
+    decks = _this_week_deck(spec(spec_id))
+    removed = 0
+    with _lock:
+        pythoncom.CoInitialize()
+        app = win32com.client.Dispatch("PowerPoint.Application")
+        try:
+            for d in decks:
+                already = next((p for p in app.Presentations if Path(p.FullName) == d), None)
+                pres = already or app.Presentations.Open(str(d), False, False, False)
+                for slide in pres.Slides:
+                    for i in range(slide.Shapes.Count, 0, -1):
+                        if slide.Shapes(i).Name.startswith(BADGE):
+                            slide.Shapes(i).Delete()
+                            removed += 1
+                pres.Save()
+                if not already:
+                    pres.Close()
+        finally:
+            if app.Presentations.Count == 0:
+                app.Quit()
+            pythoncom.CoUninitialize()
+    return {"removed": removed}
+
+
+def _finish(pres, s: dict[str, Any], new: str, todo: dict[str, Any] | None, badges: list, steps: list[str],
+            with_wbs: bool = True) -> None:
+    """Steps 5-7 on an open deck: the ToDo rows, the WBS slide, the badges (this week's section = `new`)."""
+    sp = pres.SectionProperties
+    names = lambda: [sp.Name(i) for i in range(1, sp.Count + 1)]  # noqa: E731
+    new_date = datetime.strptime(new, "%Y%m%d").date()
+    first = sp.FirstSlide(names().index(new) + 1)
+    # 5. the ToDo slide: same slide id as in last week's section (the original became this week's)
+    if todo and todo.get("table"):
+        slide = next((sl for sl in pres.Slides if sl.SlideID == todo["table"]["slide_id"]), None)
+        if slide is not None and todo.get("rows"):
+            try:
+                n = _write_todo(pres, slide, todo)
+                carried = sum(1 for r in todo["rows"] if r.get("from") != "new")
+                closed = sum(1 for r in todo["rows"] if r.get("status") == "close")
+                steps.append(f"✅ ToDo スライドを更新: {n} 行（前回から {carried}・新規 {n - carried}・Close {closed}）")
+                badges.append((slide, "更新済み: ToDo（議事メモから・要確認）"))
+            except Exception as exc:  # noqa: BLE001 - leave the slide as it was, say so
+                steps.append(f"⚠ ToDo スライドを書き換えられませんでした: {exc}")
+                badges.append((slide, "要対応: ToDo を手で更新"))
+        elif slide is not None:
+            badges.append((slide, "要対応: ToDo を手で更新"))
+    # 6. the WBS slide from the other meeting, when its deck is there
+    ws = s.get("wbs_source") or {}
+    if ws and with_wbs:
+        found = _wbs_source(s, new_date)
+        after = first + int(ws.get("after_slide", 2)) - 1
+        if found:
+            pres.Slides.InsertFromFile(str(found[0]), after, found[1], found[1])
+            badges.append((pres.Slides(after + 1), f"更新済み: {found[0].parent.name} から取り込み（前の WBS と差し替え・線をずらす）"))
+            steps.append(f"🧩 {found[0].name} の {found[1]} 枚目を取り込み")
+        else:
+            badges.append((pres.Slides(after), "要対応: WBS を貼り替え（取り込み元が見つからない）"))
+            steps.append("⚠ WBS の取り込み元（直近 7 日の資料）が見つかりませんでした")
+    # 7. badges for the hand work left (fleet.yaml `badges:`), counted inside this week's section
+    cur = names().index(new) + 1
+    first, count = sp.FirstSlide(cur), sp.SlidesCount(cur)
+    for b in s.get("badges") or []:
+        if not isinstance(b, dict) or not b.get("text"):
+            continue
+        hit = None
+        if b.get("slide") and 1 <= int(b["slide"]) <= count:
+            hit = pres.Slides(first + int(b["slide"]) - 1)
+        elif b.get("title"):
+            hit = next((pres.Slides(i) for i in range(first, first + count)
+                        if pres.Slides(i).Shapes.HasTitle and str(b["title"]) in pres.Slides(i).Shapes.Title.TextFrame.TextRange.Text), None)
+        if hit is not None:
+            badges.append((hit, str(b["text"])))
+    per_slide: dict[int, int] = {}
+    for sl, text in badges:
+        k = per_slide.get(sl.SlideID, 0)
+        _badge(pres, sl, text, k)
+        per_slide[sl.SlideID] = k + 1
+    if badges:
+        steps.append(f"🟨 ワッペンを {len(badges)} 枚（更新済み {sum(1 for _, x in badges if x.startswith('更新済み'))}・要対応 {sum(1 for _, x in badges if not x.startswith('更新済み'))}）")
+
+def edit_deck(path: Path, old: str, new: str, s: dict[str, Any], todo: dict[str, Any] | None = None) -> list[str]:
     """PowerPoint (COM): sections, Appendix, duplicate last week's section, cover date. Windows + PowerPoint only."""
     try:
         import pythoncom
@@ -266,6 +601,8 @@ def edit_deck(path: Path, old: str, new: str, s: dict[str, Any]) -> list[str]:
                     tr.Replace(m, _jp(new_date))
                     fixed += 1
         steps.append(f"📅 表紙の日付 → {_jp(new_date)}" if fixed else "⚠ 表紙に「YYYY年M月D日」の日付が見つかりませんでした")
+        badges: list[tuple[Any, str]] = [(cover, "更新済み: 日付")] if fixed else []
+        _finish(pres, s, new, todo, badges, steps)
         pres.Save()
     finally:
         pres.Close()

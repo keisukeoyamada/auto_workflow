@@ -44,6 +44,31 @@ async def ask_image(image: bytes, media_type: str, prompt: str, system: str, mod
     return text, cost
 
 
+async def ask_text(prompt: str, system: str, model: str = "") -> tuple[str, float]:
+    """One text-only question (no tools). Returns (reply text, cost in USD)."""
+    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
+
+    from .runner import resolve_auth
+
+    resolve_auth(load_fleet())
+    options = ClaudeAgentOptions(
+        system_prompt=system, model=model or DEFAULT_MODEL,
+        tools=[], allowed_tools=[], permission_mode="dontAsk", max_turns=1, cwd=str(ROOT),
+        setting_sources=[], extra_args={"no-session-persistence": None},
+    )
+    text, cost = "", 0.0
+    async for message in query(prompt=prompt, options=options):
+        if isinstance(message, AssistantMessage):
+            parts = [b.text for b in message.content if isinstance(b, TextBlock)]
+            if parts:
+                text = "\n".join(parts)
+        elif isinstance(message, ResultMessage):
+            cost = message.total_cost_usd or 0.0
+            if message.is_error:
+                raise RuntimeError(f"Claude がエラーを返しました: {message.subtype}")
+    return text, cost
+
+
 def parse_json_reply(text: str) -> dict[str, Any]:
     """The JSON object in Claude's reply (tolerates a ```json fence)."""
     m = re.search(r"\{.*\}", text, re.S)

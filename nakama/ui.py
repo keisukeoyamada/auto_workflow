@@ -3085,6 +3085,12 @@ class _Handler(BaseHTTPRequestHandler):
             from .work import deckprep
             _ttl_cache.pop(("deckprep", datetime.now().date().isoformat()), None)
             self._dispatch(lambda: deckprep.prepare(str(body.get("id", ""))))
+        elif url.path == "/api/deckprep/todo":  # blocking: Claude + PowerPoint on this week's deck
+            from .work import deckprep
+            self._dispatch(lambda: deckprep.update_todo(str(body.get("id", ""))))
+        elif url.path == "/api/deckprep/unbadge":  # blocking: PowerPoint removes the badges
+            from .work import deckprep
+            self._dispatch(lambda: deckprep.remove_badges(str(body.get("id", ""))))
         elif url.path == "/api/deckprep/check":
             from .work import deckprep
             self._dispatch(lambda: deckprep.check(str(body.get("id", "")), int(body.get("index", -1)), bool(body.get("done"))))

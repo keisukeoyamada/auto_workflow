@@ -4255,8 +4255,9 @@ async function renderDeckprep() {
     return;
   }
   main.innerHTML = d.meetings.map(m => {
-    const res = m.result ? `<div class="cal-legend" style="margin-top:8px">${esc(m.result.at.replace("T", " "))} に作成:</div>
-      <ul style="margin:4px 0 0 18px;padding:0">${m.result.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ul>` : "";
+    const log = (x, what) => x ? `<div class="cal-legend" style="margin-top:8px">${esc(x.at.replace("T", " "))} に${what}:</div>
+      <ul style="margin:4px 0 0 18px;padding:0">${x.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ul>` : "";
+    const res = log(m.result, "作成") + log(m.todo_update, "ToDo とワッペンを更新");
     const files = m.ready ? `<div class="cal-legend" style="margin-top:6px">📁 ${esc(m.folder)}<br>${m.files.map(esc).join("<br>")}</div>` : "";
     const checks = m.checklist.map((c, i) => `<label style="display:block;margin:4px 0;cursor:pointer"><input type="checkbox" data-dpcheck="${esc(m.id)}|${i}" ${c.done ? "checked" : ""}> ${esc(c.text)}</label>`).join("");
     const todo = m.todo.length ? `<details open style="margin-top:8px"><summary class="cal-legend" style="cursor:pointer">前回（${esc(m.source)}）の議事メモの ToDo</summary>
@@ -4265,8 +4266,11 @@ async function renderDeckprep() {
         <span class="right">${m.ready ? pill("用意済み", "done") : pill("未作成", "waiting")}</span></h2>
       <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
         <button class="btn primary" data-dpmake="${esc(m.id)}" ${m.ready || !m.source ? "disabled" : ""}>📁 資料を作成</button>
+        ${m.ready ? `<button class="btn" data-dptodo="${esc(m.id)}" title="作成済みの今週の資料に、前回の議事メモから ToDo スライドを書き直し、ワッペンを貼り直す（ほかのスライドはそのまま）">🔄 ToDo とワッペンを更新</button>` : ""}
+        ${m.ready ? `<button class="btn" data-dpunbadge="${esc(m.id)}" title="資料に貼った黄色のワッペン（更新済み・要対応）をすべて外す。会議の前に">🧽 ワッペンを外す</button>` : ""}
         <span class="cal-legend" style="margin:0">${m.source ? `コピー元: ${esc(m.source)} → ${esc(m.target.replaceAll("-", ""))}` : "コピー元のフォルダがありません"}・作成は毎週${esc(m.prep_day)}曜の想定</span></div>
-      <div class="cal-legend">前回のフォルダをコピーして日付を直し、パワポは 2 週前以前のセクションを削除 → EOF 以降を Appendix へ → 前回のセクションを複製（前が今週・後ろが過去断面）→ 表紙の日付を更新。議事メモはテンプレートから作り直します。</div>
+      <div class="cal-legend">前回のフォルダをコピーして日付を直し、パワポは 2 週前以前のセクションを削除 → EOF 以降を Appendix へ → 前回のセクションを複製（前が今週・後ろが過去断面）→ 表紙の日付を更新 → 前回の議事メモから ToDo スライドを更新（Claude・数円）。
+        変えたスライドには黄色の「更新済み」、手作業が残るスライドには「要対応」のワッペンを貼ります（会議の前に 🧽 で外す）。議事メモはテンプレートから作り直します。</div>
       ${res}${files}</div>
     <div class="split"><div class="card"><h2>残りの手作業</h2>${checks}${todo}</div>
       <div class="card"><h2>Teams 投稿の文面<span class="right"><button class="btn" data-dpcopy="${esc(m.id)}">📋 コピー</button></span></h2>
@@ -4274,10 +4278,24 @@ async function renderDeckprep() {
         <div class="cal-legend">投稿は自分で（この画面からは送りません）。文面は fleet.yaml の <code>teams_text</code> で変えられます。</div></div></div>`;
   }).join("");
   main.querySelectorAll("[data-dpmake]").forEach(b => b.addEventListener("click", async () => {
-    b.disabled = true; b.textContent = "⏳ PowerPoint で作成中…（1 分ほど）";
+    b.disabled = true; b.textContent = "⏳ PowerPoint で作成中…（1〜2 分）";
     try { const r = await api("/api/deckprep/prepare", { id: b.dataset.dpmake }); toast(`作成しました: ${r.folder}`); }
     catch (e) { toast(e.message); }
     if (state.tab === "deckprep") renderDeckprep();
+  }));
+  main.querySelectorAll("[data-dptodo]").forEach(b => b.addEventListener("click", async () => {
+    if (!confirm("今週の資料の「前回の ToDo 確認」スライドを、前回の議事メモから書き直します（手で直した内容は上書きされます）。ワッペンも貼り直します")) return;
+    b.disabled = true; b.textContent = "⏳ 更新中…（1 分ほど）";
+    try { const r = await api("/api/deckprep/todo", { id: b.dataset.dptodo }); toast(r.steps.join(" / ")); }
+    catch (e) { toast(e.message); }
+    if (state.tab === "deckprep") renderDeckprep();
+  }));
+  main.querySelectorAll("[data-dpunbadge]").forEach(b => b.addEventListener("click", async () => {
+    if (!confirm("今週の資料からワッペン（更新済み・要対応）をすべて外します")) return;
+    b.disabled = true;
+    try { const r = await api("/api/deckprep/unbadge", { id: b.dataset.dpunbadge }); toast(`ワッペンを ${r.removed} 枚外しました`); }
+    catch (e) { toast(e.message); }
+    b.disabled = false;
   }));
   main.querySelectorAll("[data-dpcheck]").forEach(c => c.addEventListener("change", async () => {
     const [id, i] = c.dataset.dpcheck.split("|");
