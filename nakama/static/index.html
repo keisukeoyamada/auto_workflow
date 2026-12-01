@@ -576,6 +576,7 @@ __NAKAMA_ICON_HEAD__
   }
   /* ===== phone UI (<= 640px): bottom nav, one-line tiles that expand on tap, reorderable home. PC / tablet untouched. ===== */
   #bnav, #moresheet { display: none; }
+  #fab-reload { display: none; }
   .pri-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .pri-row input { width: 24px; height: 24px; }
   @media (max-width: 640px) {
@@ -594,7 +595,17 @@ __NAKAMA_ICON_HEAD__
     body.mob #moresheet .mgb { display: flex; flex-wrap: wrap; gap: 8px; }
     body.mob #moresheet button { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 15px; }
     body.mob #moresheet button.active { background: var(--accent-soft); border-color: var(--accent); }
-    body.mob #main { padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+    body.mob #main { padding-bottom: calc(136px + env(safe-area-inset-bottom, 0px)); }
+    /* floating reload button (right thumb); sits above the bottom nav and the quick-memo button */
+    #fab-reload { display: flex; align-items: center; justify-content: center; position: fixed; right: 12px; z-index: 58;
+      bottom: calc(128px + env(safe-area-inset-bottom, 0px)); width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--line);
+      background: var(--accent); color: #fff; font-size: 22px; box-shadow: 0 3px 10px rgba(0,0,0,.3); cursor: pointer; padding: 0; }
+    body.hasq.mob #fab-reload { bottom: calc(176px + env(safe-area-inset-bottom, 0px)); }  /* above the quick-memo button (qbar screens) */
+    body.only:not(.guest) #fab-reload { display: none; }  /* owner single-view/embedded: no reload; guest only-view keeps it (header button is hidden on phones) */
+    #fab-reload.busy { opacity: .5; pointer-events: none; }
+    #fab-reload.busy span { display: inline-block; animation: fabspin .8s linear infinite; }
+    @keyframes fabspin { to { transform: rotate(360deg); } }
+    #reload-btn { display: none; }
     body.mob #toast { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
     body.mob #qmemo-btn { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); left: auto; right: 12px; }
     body.mob #qmemo { bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
@@ -688,7 +699,7 @@ __NAKAMA_ICON_HEAD__
     body.hasq.mob #qbar .qrow { gap: 2px; }
     body.hasq.mob #qbar .qrow button { flex: 1; min-width: 44px; min-height: 48px; padding: 0 2px; font-size: 12px; border-radius: 10px; overflow: hidden; text-overflow: ellipsis; }
     body.hasq.mob #bnav, body.hasq.mob #moresheet { display: none !important; }
-    body.hasq.mob #main { padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); }
+    body.hasq.mob #main { padding-bottom: calc(236px + env(safe-area-inset-bottom, 0px)); }
     body.hasq.mob.kbd #qbar { display: none; }
     body.hasq.mob #toast, body.hasq.mob #qmemo-btn { bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
     body.hasq.mob #qmemo { bottom: calc(170px + env(safe-area-inset-bottom, 0px)); }
@@ -711,6 +722,7 @@ __NAKAMA_ICON_HEAD__
   <button class="btn" id="reload-btn" title="最新の状態に読み込み直す">🔄</button>
   <button class="btn chatbtn" id="chat-toggle" title="Claude に相談（読み取り専用）">💬</button>
 </header>
+<button id="fab-reload" type="button" aria-label="更新" title="最新の状態に読み込み直す"><span>🔄</span></button>
 <div id="qbar"></div>
 <div id="qsheet"></div>
 <div id="spacebar"></div>
@@ -798,12 +810,19 @@ const pinNav = () => document.documentElement.style.setProperty("--hdr-h", "0px"
 addEventListener("resize", pinNav); addEventListener("load", pinNav);
 // Reload button: the tab lives in the URL hash, so a plain reload returns to the same tab.
 addEventListener("DOMContentLoaded", () => {
-  const b = document.getElementById("reload-btn");
-  if (b) b.addEventListener("click", () => {
+  let reloading = false;
+  const doReload = () => {
+    if (reloading) return;
     if (!confirm("再読み込みします。保存していない入力は消えます")) return;
+    reloading = true;
+    const f = document.getElementById("fab-reload"); if (f) f.classList.add("busy");
     if (state && state.tab && !GUEST_TABS.length && !ONLY) location.hash = state.tab;
     location.reload();
-  });
+  };
+  for (const id of ["reload-btn", "fab-reload"]) {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener("click", doReload);
+  }
 });
 const TABS = [
   { id: "home", label: "ダッシュボード", desc: "状態・タスク・不在をひと目で。" },
