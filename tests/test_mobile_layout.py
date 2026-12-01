@@ -21,6 +21,32 @@ def _mobile_block(html):
     raise AssertionError("unbalanced")
 
 
+def test_floating_reload_button():
+    html = _html()
+    assert 'id="fab-reload"' in html and 'aria-label="更新"' in html
+    assert "#fab-reload { display: none; }" in html  # hidden outside the phone media query
+    assert "position: fixed; right: 12px" in html and "safe-area-inset-bottom" in html
+    assert 'for (const id of ["reload-btn", "fab-reload"])' in html  # same handler as the header button
+    assert "if (reloading) return;" in html
+    # cancelling the confirm returns before `reloading`/busy are set, so the button can be pressed again
+    i = html.index("const doReload")
+    body = html[i : html.index("};", i)]
+    assert body.index("confirm(") < body.index("reloading = true") < body.index('classList.add("busy")')
+    assert "return;" in body[body.index("confirm(") : body.index("reloading = true")]
+
+
+def test_floating_reload_avoids_qbar_memo_and_only_mode():
+    html = _html()
+    m = re.search(r"body\.hasq\.mob #fab-reload \{ bottom: calc\((\d+)px", html)
+    q = re.search(r"body\.hasq\.mob #toast, body\.hasq\.mob #qmemo-btn \{ bottom: calc\((\d+)px", html)
+    assert m and q and int(m.group(1)) >= int(q.group(1)) + 44  # memo button is 44px high
+    pad = re.search(r"body\.hasq\.mob #main \{ padding-bottom: calc\((\d+)px", html)
+    assert int(pad.group(1)) >= int(m.group(1)) + 52
+    assert "body.only:not(.guest) #fab-reload { display: none; }" in html
+    assert "body.only #fab-reload" not in html  # guest ?only= view must keep a reload button on phones
+    assert html.index("#fab-reload { display: none; }") < html.index("position: fixed; right: 12px; z-index: 58")
+
+
 def test_viewport_meta():
     assert '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' in _html()
 
