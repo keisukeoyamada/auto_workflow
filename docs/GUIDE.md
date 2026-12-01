@@ -333,6 +333,7 @@ Nakama 側でやることは 2 つだけです。
     owner: {name: "自分の名前", color: blue}     # blue | pink | green | orange | purple | gray
     guest: {name: "相手の名前", color: pink}
   ```
+  Family に「要望」タブを出したいときだけ、`owner` に `family_devreq: true` を足します（書かないと Family には出ません）。
 - ゲスト用のパスワードがあるときは、クレジット精算の月を確定するのに、2 人とも「承認する」を押す必要があります。承認のあとで振り分けが変わると承認は外れるので、もう一度押してください。
 
 ### 自動テストと自動デプロイ（NAS・任意）

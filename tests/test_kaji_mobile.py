@@ -62,3 +62,18 @@ def test_add_row_is_single_and_last_row_of_the_table():
     body = HTML[i : HTML.index("function kjPlanned", i)]
     assert body.count('class="kj-addrow"') == 1
     assert body.index("${rows}") < body.index("</tbody>") < body.index('<tfoot><tr class="kj-addrow">') < body.index("</tfoot></table>")
+
+
+def test_chore_table_is_not_sortable_so_add_row_stays_last():
+    i = HTML.index("const NOSORT")
+    assert ".kj-board table" in HTML[i : HTML.index("\n", i)]
+
+
+def test_family_requests_tab_lives_in_family_group_and_is_opt_in():
+    i = HTML.index("function spaceGroups(")
+    body = HTML[i : HTML.index("\n}\n", i)]
+    assert "familyDevreq()" in body and 'concat("devreq")' in body
+    j = HTML.index("function syncSpace(")
+    assert 'state.tab === "devreq" && curSpace() === "family"' in HTML[j : j + 400]
+    ui = (Path(__file__).resolve().parents[1] / "nakama" / "ui.py").read_text(encoding="utf-8")
+    assert '"family_devreq": family_devreq()' in ui and 'cfg.get("family_devreq") is True' in ui

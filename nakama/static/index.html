@@ -931,7 +931,16 @@ const COMMON_GROUPS = ["g-sys"];  // settings / requests / guide: in every space
 const served = () => { const s = (state.overview || {}).spaces; return Array.isArray(s) && s.length ? s : SPACES.map(x => x.id); };
 const curSpace = () => served().includes(state.space) ? state.space : served()[0];
 const spaceOfGroup = id => (SPACES.find(s => s.groups.includes(id)) || {}).id || "";
-const spaceGroups = (sp = curSpace()) => GROUPS.filter(g => COMMON_GROUPS.includes(g.id) || spaceOfGroup(g.id) === sp);
+// Family: 要望 sits in the 家族 group (so 家事 / クレジット精算 stay in the sub menu while it is open), and only when
+// ui_users.owner.family_devreq is on (overview.family_devreq); otherwise Family has no 要望 tab at all.
+const familyDevreq = o => Boolean((o || state.overview || {}).family_devreq);
+const _sgCache = new Map();
+function spaceGroups(sp = curSpace()) {
+  const fd = sp === "family" && familyDevreq(), key = sp + (fd ? "+dq" : "");
+  if (!_sgCache.has(key)) _sgCache.set(key, GROUPS.filter(g => COMMON_GROUPS.includes(g.id) || spaceOfGroup(g.id) === sp).map(g =>
+    sp !== "family" ? g : g.id === "g-family" ? { ...g, tabs: fd ? g.tabs.concat("devreq") : g.tabs } : { ...g, tabs: g.tabs.filter(id => id !== "devreq") }));
+  return _sgCache.get(key);
+}
 const featOn = (t, o) => !t.feature || Boolean(((o || state.overview || {}).features || {})[t.feature]);  // optional tabs, off unless enabled
 // The tabs one space shows: enabled in fleet.yaml and listed in that space's groups
 function tabsById(o, sp = curSpace()) {
@@ -1164,6 +1173,9 @@ function renderHeader() {
 // A tab of another served space (link, badge, URL) switches to that space; a tab served nowhere here goes home.
 function syncSpace(o) {
   if (tabsById(o)[state.tab]) return false;
+  if (state.tab === "devreq" && curSpace() === "family") {  // 要望 not shown in Family for this member: back home, no space hop
+    state.tab = spaceHome(o); location.hash = state.tab; return true;
+  }
   const sp = served().find(s => tabsById(o, s)[state.tab]);
   if (sp) { state.space = sp; store.set("space", sp); return false; }
   state.tab = spaceHome(o);  // set now: a render already queued (start-up) must not draw the old tab first
@@ -2366,7 +2378,7 @@ document.addEventListener("change", async ev => {
 
 // ---------- sortable tables (all of them, one implementation) ----------
 // Tables whose columns are dates/time (calendars, grids) are left alone.
-const NOSORT = "table.cal, table.rgrid, .tl table, svg table";
+const NOSORT = "table.cal, table.rgrid, .tl table, svg table, .kj-board table";  // kj: sorting would move the add row (tfoot) into the middle
 state.sorts = state.sorts || {};
 function cellValue(td) {
   if (!td) return "";

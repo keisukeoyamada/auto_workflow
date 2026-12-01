@@ -350,6 +350,7 @@ def overview(samples: bool = True) -> dict:
                      "rongo": spaces.feature_on("rongo", fleet.rongo),
                      "kaji": spaces.feature_on("kaji", fleet.kaji)},
         **spaces.info(),
+        "family_devreq": family_devreq(),
         "queues": _queues(fleet, samples),
         "checks": _checks_nonblocking(datetime.now(tz).date()),
     }
@@ -2606,6 +2607,12 @@ def ui_user(role: str, name: str = "") -> dict:
     color = str(cfg.get("color") or ("blue" if role == "owner" else "pink"))
     return {"role": role, "name": _clean_name(name) or _latest_session_name(role) or _clean_name(cfg.get("name")) or default_name,
             "color": color if color in UI_COLORS else "gray"}
+
+
+def family_devreq() -> bool:
+    """Show the 要望 tab in Family? fleet.yaml `ui_users.owner.family_devreq` (off when unset; the guest never gets it this way)."""
+    cfg = (getattr(load_fleet(), "ui_users", None) or {}).get("owner")
+    return isinstance(cfg, dict) and cfg.get("family_devreq") is True
 
 
 def guest_overview(tabs: list[str]) -> dict:
