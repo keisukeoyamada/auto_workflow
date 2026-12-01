@@ -1,10 +1,13 @@
 """Timesheet (勤務表): half-month screenshots -> hours per day; monthly actuals, forecasts and overtime pay.
 
 Flow: paste a screenshot of the timesheet (half a month) in 勤怠 > 勤務表 -> Claude reads the totals rows
-(no tools) -> hours per day are stored. Only hours are kept: charge-code names (projects, clients) are never
-stored. Storage (git-ignored): workspace/attendance/timesheet.json
+(no tools) -> hours per day, and hours per charge code per day, are stored. Storage (git-ignored, local only):
+workspace/attendance/timesheet.json
   {"days": {"2026-11-16": {"working": 7.0, "schedule": 8.0, "overtime": 0.0, "leave": 1.0, "holiday": 0.0}},
-   "imports": [{"at", "from", "to", "days", "previous": {date: old row or null}}]}
+   "codes": {"2026-11-16": {"CODE-1": 7.0}}, "code_names": {"CODE-1": "name on the sheet"},
+   "imports": [{"at", "from", "to", "days", "previous": {date: old row or null}, "previous_codes": {...}}]}
+Per code: the month's actual hours from the sheet, and the forecast hours split by each code's share of the
+worked hours in the same last-3-months window as the overtime average.
 
 Forecast: business days not on the sheet yet count `daily_hours` (0 on a day off in the Kintai calendar,
 half on a half-day off) plus the average overtime per worked day of the last 3 months with data.
@@ -24,7 +27,9 @@ import asyncio
 import base64
 import json
 import os
+import re
 import threading
+import time
 from datetime import date, datetime, timedelta
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
@@ -37,6 +42,8 @@ XLSX = WORKSPACE_DIR / "attendance" / "勤務表.xlsx"
 FIELDS = ("working", "schedule", "overtime", "leave", "holiday")
 HALF_DAY = ("午前休", "午後休", "半休", "半日")
 AVG_MONTHS = 3
+TIME_RANGE = re.compile(r"(\d{1,2}):(\d{2})\s*[-~〜～–]\s*(\d{1,2}):(\d{2})")
+LUNCH = (12 * 60, 13 * 60)  # an hour-off range over lunch does not count the lunch hour
 _lock = threading.Lock()
 Ask = Callable[[bytes, str, str], Awaitable[tuple[str, float]]]
 
@@ -49,14 +56,23 @@ READ_SYSTEM = (
     "空欄は 0。\n"
     "返す形（これ以外は書かない）: {\"from\": \"YYYY-MM-DD\", \"to\": \"YYYY-MM-DD\", "
     "\"days\": [{\"date\": \"YYYY-MM-DD\", \"working\": 0, \"schedule\": 0, \"overtime\": 0, \"leave\": 0, \"holiday\": 0}], "
+    "\"codes\": [{\"code\": \"チャージコード（画面の表記どおり）\", \"name\": \"コードの説明（画面にあれば。無ければ空）\", "
+    "\"kind\": \"work か leave か holiday\", \"hours\": {\"YYYY-MM-DD\": 0}}], "
     "\"notes\": \"読み取りに自信がない箇所（日本語・短く）\"}\n"
-    "チャージコード名・案件名・会社名・人名は返さない（数字と日付だけ）。年は画面の日付表示や曜日から決める。"
+    "codes はチャージコードの行ごと（集計行は入れない）。hours は時間のある日だけ。人名は返さない。年は画面の日付表示や曜日から決める。"
     "読めない数字は推測せず 0 にして notes に書く。"
 )
 
 
+_cfg: tuple[float, dict[str, Any]] = (-1e9, {})
+
+
 def config() -> dict[str, Any]:
-    return dict(getattr(load_fleet(), "timesheet", None) or {})
+    """fleet.yaml `timesheet:`; kept 5 s (one page asks for it ~60 times, and parsing the YAML each time took seconds)."""
+    global _cfg
+    if time.monotonic() - _cfg[0] > 5:
+        _cfg = (time.monotonic(), dict(getattr(load_fleet(), "timesheet", None) or {}))
+    return dict(_cfg[1])
 
 
 def _num(v: Any, default: float = 0.0) -> float:
@@ -71,7 +87,8 @@ def load() -> dict[str, Any]:
         data = json.loads(FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         data = {}
-    return {"days": dict(data.get("days") or {}), "imports": list(data.get("imports") or [])}
+    return {"days": dict(data.get("days") or {}), "codes": dict(data.get("codes") or {}),
+            "code_names": dict(data.get("code_names") or {}), "imports": list(data.get("imports") or [])}
 
 
 def _save(data: dict[str, Any]) -> None:
@@ -101,6 +118,23 @@ def clean_read(data: dict[str, Any]) -> dict[str, dict[str, float]]:
     if not out:
         raise ValueError("日付ごとの時間を読み取れませんでした（勤務表の集計行が写っているか確認してください）")
     return out
+
+
+def clean_codes(data: dict[str, Any], days: dict[str, dict]) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, str]]]:
+    """Claude's codes -> ({date: {code: hours}} for the days read, {code: {name, kind}}); bad rows dropped."""
+    per_day: dict[str, dict[str, float]] = {d: {} for d in days}
+    info: dict[str, dict[str, str]] = {}
+    for c in data.get("codes") or []:
+        if not isinstance(c, dict) or not str(c.get("code") or "").strip() or not isinstance(c.get("hours"), dict):
+            continue
+        code = str(c["code"]).strip()[:60]
+        kind = c.get("kind") if c.get("kind") in ("work", "leave", "holiday") else "work"
+        info[code] = {"name": str(c.get("name") or "").strip()[:80], "kind": kind}
+        for d, h in c["hours"].items():
+            v = round(min(24.0, max(0.0, _num(h))), 1)
+            if str(d) in per_day and v > 0:
+                per_day[str(d)][code] = round(per_day[str(d)].get(code, 0.0) + v, 1)
+    return per_day, info
 
 
 async def _read(image: bytes, media_type: str, ask: Ask | None) -> tuple[dict[str, Any], float]:
@@ -134,15 +168,19 @@ def import_image(data_b64: str, media_type: str = "image/jpeg", ask: Ask | None 
     raw, cost = asyncio.run(_read(image, media_type, ask))
     record_cost("timesheet", now, cost, 1, False)
     days = clean_read(raw)
+    codes, info = clean_codes(raw, days)
     with _lock:
         data = load()
         previous = {d: data["days"].get(d) for d in days}
+        previous_codes = {d: data["codes"].get(d) for d in days}
         data["days"].update(days)
+        data["codes"].update(codes)  # a later screenshot replaces the day's codes as a whole
+        data["code_names"].update(info)
         data["imports"] = (data["imports"] + [{"at": now.isoformat(timespec="minutes"), "from": min(days), "to": max(days),
-                                               "days": len(days), "previous": previous,
+                                               "days": len(days), "previous": previous, "previous_codes": previous_codes,
                                                "notes": str(raw.get("notes") or "")[:300]}])[-30:]
         _save(data)
-    return {"from": min(days), "to": max(days), "days": days, "notes": str(raw.get("notes") or "")[:300],
+    return {"from": min(days), "to": max(days), "days": days, "codes": len(info), "notes": str(raw.get("notes") or "")[:300],
             "cost_usd": round(cost, 4)}
 
 
@@ -158,6 +196,11 @@ def undo_last() -> dict[str, Any]:
                 data["days"].pop(d, None)
             else:
                 data["days"][d] = old
+        for d, old in (last.get("previous_codes") or {}).items():
+            if old is None:
+                data["codes"].pop(d, None)
+            else:
+                data["codes"][d] = old
         _save(data)
     return {"undone": f"{last.get('from')}〜{last.get('to')}"}
 
@@ -193,7 +236,16 @@ def _leave_hours(leave: dict[str, str] | None, daily: float) -> float:
         return 0.0
     if leave.get("level") == "off":
         return daily
-    return daily / 2 if any(k in leave.get("kind", "") for k in HALF_DAY) else 0.0
+    kind = leave.get("kind", "")
+    if any(k in kind for k in HALF_DAY):
+        return daily / 2
+    m = TIME_RANGE.search(leave.get("hours", ""))
+    if m and "休" in kind:  # hourly leave such as 有休 16:00-19:00 (a 時間変更 is not time off)
+        h1, m1, h2, m2 = map(int, m.groups())
+        start, end = h1 * 60 + m1, h2 * 60 + m2
+        lunch = max(0, min(end, LUNCH[1]) - max(start, LUNCH[0]))
+        return min(daily, max(0.0, (end - start - lunch) / 60))
+    return 0.0
 
 
 # ---------- months ----------
@@ -206,14 +258,22 @@ def _months_between(a: date, b: date) -> list[tuple[int, int]]:
     return out
 
 
-def _avg_overtime(days: dict[str, dict], before: date) -> float:
-    """Overtime per worked day over the last AVG_MONTHS months (before `before`'s month) that have data."""
+def _avg_basis(days: dict[str, dict], before: date) -> dict[str, Any]:
+    """Overtime per worked day over the last AVG_MONTHS months (before `before`'s month) that have data,
+    with what it was made of (shown on hover so the forecast can be checked by hand)."""
     by_month: dict[str, list[float]] = {}
     for d, r in days.items():
         if d < before.replace(day=1).isoformat() and _num(r.get("working")) > 0:
             by_month.setdefault(d[:7], []).append(_num(r.get("overtime")))
-    recent = [v for k in sorted(by_month)[-AVG_MONTHS:] for v in by_month[k]]
-    return round(sum(recent) / len(recent), 2) if recent else 0.0
+    used = sorted(by_month)[-AVG_MONTHS:]
+    recent = [v for k in used for v in by_month[k]]
+    return {"avg": round(sum(recent) / len(recent), 2) if recent else 0.0, "months": used,
+            "overtime": round(sum(recent), 1), "days": len(recent),
+            "per_month": [{"month": k, "days": len(by_month[k]), "overtime": round(sum(by_month[k]), 1)} for k in used]}
+
+
+def _avg_overtime(days: dict[str, dict], before: date) -> float:
+    return _avg_basis(days, before)["avg"]
 
 
 def pay(overtime_hours: float) -> dict[str, Any] | None:
@@ -235,12 +295,13 @@ def month(year: int, mon: int, data: dict | None = None, today: date | None = No
     data, today = data or load(), today or _today()
     leave = planned_leave() if leave is None else leave
     daily = _num(config().get("daily_hours"), 8)
-    avg_ot = _avg_overtime(data["days"], date(year, mon, 1) if (year, mon) <= (today.year, today.month) else today)
+    basis = _avg_basis(data["days"], date(year, mon, 1) if (year, mon) <= (today.year, today.month) else today)
+    avg_ot = basis["avg"]
     biz = {d.isoformat() for d in business_days_of_month(year, mon)}
     hol = holidays()
     first = date(year, mon, 1)
     last = (first.replace(year=year + 1, month=1) if mon == 12 else first.replace(month=mon + 1)) - timedelta(days=1)
-    rows, tot = [], {k: 0.0 for k in ("schedule", "working", "overtime", "f_schedule", "f_working", "f_overtime")}
+    rows, leave_days, tot = [], [], {k: 0.0 for k in ("schedule", "working", "overtime", "f_schedule", "f_working", "f_overtime")}
     for i in range((last - first).days + 1):
         d = (first + timedelta(days=i)).isoformat()
         r, lv = data["days"].get(d), leave.get(d)
@@ -256,6 +317,8 @@ def month(year: int, mon: int, data: dict | None = None, today: date | None = No
             tot["f_schedule"] += sched
             tot["f_working"] += sched + ot
             tot["f_overtime"] += ot
+        if lv and d in biz and _leave_hours(lv, daily) > 0:
+            leave_days.append({"date": d, "kind": lv.get("kind", ""), "hours": round(_leave_hours(lv, daily), 2), "on_sheet": bool(r)})
         rows.append(row)
     ot_total = tot["overtime"] + tot["f_overtime"]
     r1 = {k: round(v, 1) for k, v in tot.items()}
@@ -265,20 +328,82 @@ def month(year: int, mon: int, data: dict | None = None, today: date | None = No
             "total": {"schedule": round(tot["schedule"] + tot["f_schedule"], 1), "working": round(tot["working"] + tot["f_working"], 1),
                       "overtime": round(ot_total, 1)},
             "on_sheet": sum(1 for r in rows if r["actual"]), "missing_past": sum(1 for r in rows if r["forecast"] and r["forecast"]["past"]),
-            "pay": pay(ot_total), "pay_actual": pay(tot["overtime"]), "days": rows}
+            "pay": pay(ot_total), "pay_actual": pay(tot["overtime"]), "halves": _halves(rows, last, today),
+            "basis": {**basis, "daily": daily, "forecast_days": sum(1 for r in rows if r["forecast"] and r["forecast"]["schedule"] > 0),
+                      "leave_days": leave_days},
+            "report": _report(mon, tot), "codes": _codes(data, rows, basis["months"]), "days": rows}
+
+
+def _codes(data: dict[str, Any], rows: list[dict], window: list[str]) -> dict[str, Any]:
+    """Hours per charge code: actual (the sheet) and forecast (forecast working hours split by each work
+    code's share of the coded work hours in `window`, the months the overtime average uses)."""
+    names = data["code_names"]
+    actual: dict[str, float] = {}
+    for r in rows:
+        for c, h in (data["codes"].get(r["date"]) or {}).items():
+            actual[c] = actual.get(c, 0.0) + _num(h)
+    base: dict[str, float] = {}
+    for d, cs in data["codes"].items():
+        if d[:7] in window:
+            for c, h in cs.items():
+                if (names.get(c) or {}).get("kind", "work") == "work":
+                    base[c] = base.get(c, 0.0) + _num(h)
+    fc_hours = sum(_num((r["forecast"] or {}).get("working")) for r in rows)
+    whole = sum(base.values())
+    forecast = {c: fc_hours * h / whole for c, h in base.items()} if whole else {}
+    out = [{"code": c, "name": (names.get(c) or {}).get("name", ""), "kind": (names.get(c) or {}).get("kind", "work"),
+            "actual": round(actual.get(c, 0.0), 1), "forecast": round(forecast.get(c, 0.0), 1),
+            "total": round(actual.get(c, 0.0) + forecast.get(c, 0.0), 1), "share": round(base.get(c, 0.0) / whole, 3) if whole else 0.0}
+           for c in set(actual) | set(forecast)]
+    on_sheet = [r["date"] for r in rows if r["actual"]]
+    return {"rows": sorted(out, key=lambda x: (-x["total"], x["code"])), "window": [m for m in window if any(d[:7] == m for d in data["codes"])],
+            "unread_days": sum(1 for d in on_sheet if d not in data["codes"]), "forecast_hours": round(fc_hours, 1),
+            "forecast_unsplit": round(fc_hours, 1) if fc_hours and not whole else 0.0}
+
+
+def _report(mon: int, tot: dict[str, float]) -> str:
+    """One line for the monthly 'working + overtime forecast' report (hours, actual + forecast)."""
+    work, ot = tot["working"] + tot["f_working"], tot["overtime"] + tot["f_overtime"]
+    line = f"{mon}月 実働見込み {work:.1f}h（勤務 {work - ot:.1f}h＋残業 {ot:.1f}h）"
+    return line + (f"／うち実績 {tot['working']:.1f}h（残業 {tot['overtime']:.1f}h）" if tot["working"] else "")
+
+
+def _halves(rows: list[dict], last: date, today: date) -> list[dict[str, Any]]:
+    """15P (1st-15th) and 30P (16th-end): hours (actual / forecast) and whether the screenshot is in.
+    status: done (every business day on the sheet), open (period not over yet), missing (over, nothing on
+    the sheet), partial (over, some business days missing)."""
+    out = []
+    for name, lo, hi in (("15P", 1, 15), ("30P", 16, last.day)):
+        part = [r for r in rows if lo <= int(r["date"][8:]) <= hi]
+        biz = [r for r in part if r["business"]]
+        on = sum(1 for r in biz if r["actual"])
+        a = {k: round(sum(_num((r["actual"] or {}).get(k)) for r in part), 1) for k in ("working", "overtime")}
+        f = {k: round(sum(_num((r["forecast"] or {}).get(k)) for r in part), 1) for k in ("working", "overtime")}
+        if not biz or on == len(biz):
+            status = "done"
+        elif today <= last.replace(day=hi):
+            status = "open"
+        else:
+            status = "partial" if any(r["actual"] for r in part) else "missing"
+        out.append({"name": name, "from": part[0]["date"], "to": part[-1]["date"], "business_days": len(biz), "on_sheet": on,
+                    "actual": a, "forecast": f, "total": {k: round(a[k] + f[k], 1) for k in a}, "status": status})
+    return out
 
 
 def overview(selected: str = "", ahead: int = 3) -> dict[str, Any]:
-    """Months from the first one on the sheet (12 at most) to `ahead` months ahead, plus the selected month's days."""
+    """Months from the first one on the sheet to `ahead` months ahead, plus the selected month's days."""
     data, today, leave = load(), _today(), planned_leave()
     start = min([date.fromisoformat(d) for d in data["days"]] + [today])
-    start = max(start, today.replace(day=1) - timedelta(days=330))
     end_m = (today.month - 1 + ahead) % 12 + 1
     end = date(today.year + (today.month - 1 + ahead) // 12, end_m, 1)
     months = [month(y, m, data, today, leave) for y, m in _months_between(start, end)]
     sel = next((m for m in months if m["month"] == selected), None) or next(m for m in months if m["month"] == today.isoformat()[:7])
     cfg = config()
+    first = min(data["days"])[:7] if data["days"] else ""
+    missing = [{"month": m["month"], **{k: h[k] for k in ("name", "from", "to", "status", "business_days", "on_sheet")}}
+               for m in months if first and m["month"] >= first for h in m["halves"] if h["status"] in ("missing", "partial")]
     return {"today": today.isoformat(), "months": [{k: v for k, v in m.items() if k != "days"} for m in months],
+            "first_month": first, "missing_periods": missing,
             "selected": sel, "imports": [{k: v for k, v in i.items() if k != "previous"} for i in data["imports"][-5:]][::-1],
             "gaps": leave_gaps(today, data, leave), "xlsx": str(XLSX),
             "settings": {"salary": _num(cfg.get("monthly_salary")) > 0, "standard_hours": _num(cfg.get("standard_hours"), 160),
