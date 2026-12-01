@@ -10,7 +10,8 @@ Flow (per meeting in fleet.yaml `deck_prep:`):
      - last week's section is duplicated: the copy stays behind as the past snapshot (old date),
        the original becomes this week's section (new date), its cover date is rewritten.
   4. the ToDo slide of this week's section: its table (rectangles in rows: # / ToDo / 期限 / 担当 / 備考) is
-     rewritten from last week's minutes (Claude reads the discussion and the new ToDo; text only).
+     rewritten with the ToDo left at the end of last week's meeting (the minutes' ■ToDo); the notes carry over
+     from last week's slide, updated from the discussion (Claude, text only).
   4b. tables with a "実施時期" column (e.g. 毎月最終週 / 奇数月第1週 / 毎月第2・4週 / 毎年3月 / 適宜): the rows due at
      this meeting are coloured, the others are cleared (`highlight_header:` in fleet.yaml, "" = off).
   5. yellow badges: "更新済み" on slides changed here, "要対応" on slides that still need hand work
@@ -60,15 +61,16 @@ BADGE = "auto-badge"  # shape-name prefix of the badges (so they can be found an
 TODO_COLS = (("no", ("＃", "#", "No", "NO")), ("todo", ("ToDo", "TODO", "Todo")), ("due", ("期限", "期日")),
              ("owner", ("担当",)), ("note", ("備考", "状況")))
 TODO_SYSTEM = (
-    "あなたは定例資料の『前回の ToDo 確認』の表を、先週の議事メモから今週版に更新する係です。JSON だけを返します。\n"
+    "あなたは定例資料の『前回の ToDo 確認』の表を、先週の議事メモから今週版に作り直す係です。JSON だけを返します。\n"
     "入力: 先週のスライドの表（行ごとに todo / due / owner / note）と、先週の議事メモの全文。\n"
     "ルール:\n"
-    "- 先週のスライドの note で既に Close・クローズ済みの行は外す。\n"
-    "- 議事メモの『前回の ToDo 確認』で Close と合意した行は残し、note に「Close」と書き status を close にする。\n"
-    "- それ以外の先週の行は残し、note を議事メモの議論から 1〜2 行（各 40 字以内）に更新する。議論が無ければ先週の note のまま。\n"
-    "- 議事メモの『■ToDo』の新しい ToDo は from を new として末尾に足す（note は空）。先週の行と同じ ToDo なら 1 行にまとめ、期限・担当を新しい方にする。\n"
-    "- due は「12/4(金)」の形、owner は苗字（複数なら「・」でつなぐ）。書かれていないことを推測で埋めない。\n"
-    '返す形: {"rows": [{"todo": "...", "due": "...", "owner": "...", "note": "...", "status": "open|close", "from": "carried|new"}], '
+    "- 載せるのは議事メモの『■ToDo』に書かれた ToDo（会議で最終的に残った ToDo）だけ。順番も ■ToDo のとおり。"
+    "Close した ToDo や ■ToDo に無いものは載せない。\n"
+    "- todo・due・owner は ■ToDo の記載どおり（todo は末尾の（担当）や〆以降を除いた文、due は「12/4(金)」の形、owner は苗字。複数なら「・」でつなぐ）。\n"
+    "- note: 先週のスライドに同じ ToDo の行があれば、その note を議事メモの議論で更新して 1〜2 行（各 40 字以内）。"
+    "無ければ、議事メモにその ToDo の経緯があれば 1 行、無ければ空。書かれていないことを推測で埋めない。\n"
+    "- from は、先週のスライドに同じ ToDo があれば carried、無ければ new。status は open。\n"
+    '返す形: {"rows": [{"todo": "...", "due": "...", "owner": "...", "note": "...", "status": "open", "from": "carried|new"}], '
     '"notes": "判断に迷った点（短く）"}'
 )
 DEFAULT_TEAMS = "【{name}】{date_jp}分の資料を格納しました。\n格納先: {folder}\nご確認のほど、よろしくお願いいたします。"
@@ -578,9 +580,9 @@ def _finish(pres, s: dict[str, Any], new: str, todo: dict[str, Any] | None, badg
             try:
                 n = _write_todo(pres, slide, todo)
                 carried = sum(1 for r in todo["rows"] if r.get("from") != "new")
-                closed = sum(1 for r in todo["rows"] if r.get("status") == "close")
-                steps.append(f"✅ ToDo スライドを更新: {n} 行（前回から {carried}・新規 {n - carried}・Close {closed}）")
-                badges.append((slide, "更新済み: ToDo（議事メモから・要確認）"))
+                dropped = len(todo.get("last") or []) - carried
+                steps.append(f"✅ ToDo スライドを更新: 議事メモの ■ToDo の {n} 行（前回から引き継ぎ {carried}・新規 {n - carried}・外した {max(0, dropped)}）")
+                badges.append((slide, "更新済み: ToDo（議事メモの ■ToDo から・要確認）"))
             except Exception as exc:  # noqa: BLE001 - leave the slide as it was, say so
                 steps.append(f"⚠ ToDo スライドを書き換えられませんでした: {exc}")
                 badges.append((slide, "要対応: ToDo を手で更新"))
