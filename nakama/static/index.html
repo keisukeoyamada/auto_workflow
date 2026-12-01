@@ -356,6 +356,9 @@ __NAKAMA_ICON_HEAD__
   .kj-board tr.kj-addrow input[type=text], .kj-board #kj-newtask { width: min(260px, 60vw); padding: 4px 8px; border: 1px dashed #b9bec7; border-radius: 6px; background: transparent; font: inherit; }
   .kj-board tr.kj-addrow label { margin: 0 8px; font-size: 13px; white-space: nowrap; }
   .kj-board .kj-cell:hover { background: rgba(47,111,222,.07); } .kj-board .kj-task:hover { background: #eef3fc; }
+  /* selection highlight must not make the sticky chore name see-through: keep it solid white */
+  .kj-board th.kj-task.hl-row, .kj-board th.kj-task.hl-col, .kj-board td.kj-task.hl-row, .kj-board td.kj-task.hl-col,
+  .kj-board .kj-corner.hl-row, .kj-board .kj-corner.hl-col { background: #fff !important; }
   .kj-board .kj-done { vertical-align: top; min-width: 86px; border-right: none; cursor: pointer; padding: 4px; }
   .kj-l { font-size: 20px; font-weight: 700; margin: 0 1px; cursor: pointer; }
   .kj-mag { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%;
