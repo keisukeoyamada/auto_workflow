@@ -1745,6 +1745,22 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
     from . import bizdays, devreq, reminders
 
     today = now.date()
+    if at_work:  # Kintai says a day off, the timesheet has no leave on it yet
+        from .work import timesheet
+
+        try:
+            gaps = _ttl(("ts-gaps", today.isoformat()), 300, timesheet.leave_gaps)
+        except Exception:  # noqa: BLE001 - a broken file must not break the feed
+            log.exception("timesheet gaps failed")
+            gaps = []
+        for g in gaps:
+            md = f"{int(g['date'][5:7])}/{int(g['date'][8:])}"
+            add("timesheet", f"勤務表に休暇を入れてください: {md}（{g['kind']}）", key=f"ts-leave-{g['date']}", when=g["date"],
+                tab="timesheet", group="リマインド",
+                detail=f"勤怠カレンダー（Kintai）では {md} が{g['kind']}ですが、取り込んだ勤務表には休暇が {g['hours']:g} 時間入っていません"
+                       f"{'（その日はまだ取り込んでいません）' if not g['on_sheet'] else ''}。勤務表の休暇のチャージコードに入れて、"
+                       "スクショを 勤怠 > 勤務表 に取り込み直すとこの通知は消えます。",
+                draft=f"{g['date']} {g['kind']}: 休暇 {g['hours']:g} 時間を勤務表に登録")
     for r in reminders.due(today):
         when = "今日が期限" if r["date"] == today.isoformat() else ("期限切れ " + r["date"] if r["date"] < today.isoformat() else "期限 " + r["date"])
         add("reminder", f"{r['title']}（{when}）", key=f"reminder-{r['id']}-{r['date']}", when=r["date"], group="リマインド",
@@ -2847,6 +2863,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, path.read_bytes(), devreq.ATTACH_MIME[path.suffix[1:]])
         elif url.path == "/api/cron/help":
             self._dispatch(lambda: {"help": cronja.HELP})
+        elif url.path == "/api/timesheet":
+            from .work import timesheet
+            self._dispatch(lambda: timesheet.overview(str(q.get("month", ""))[:7]))
         elif url.path == "/api/overtime":
             from .work import overtime
             self._dispatch(lambda: overtime.month_summary(_month_or_current(q.get("month", ""))))
@@ -2963,7 +2982,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._guard(api=True, path=url.path):
             return
         # a chore-board photo (already shrunk by the browser) is the one larger upload; base64 adds a third
-        body = self._json_body(12 * 1024 * 1024 if url.path in ("/api/kaji/photo", "/api/devreq/attach") else 1024 * 1024)
+        body = self._json_body(12 * 1024 * 1024 if url.path in ("/api/kaji/photo", "/api/devreq/attach", "/api/timesheet/import") else 1024 * 1024)
         if url.path == "/api/run":
             self._dispatch(lambda: {"message": start_run(str(body.get("agent", "")))})
         elif url.path == "/api/request":
@@ -3045,6 +3064,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: save_profile(str(body.get("name", "")), str(body.get("signature", ""))))
         elif url.path == "/api/run_all":
             self._dispatch(start_run_all)
+        elif url.path == "/api/timesheet/import":  # blocking: Claude reads the screenshot (20-60 s)
+            from .work import timesheet
+            self._dispatch(lambda: timesheet.import_image(str(body.get("image", "")), str(body.get("type") or "image/jpeg")))
+        elif url.path == "/api/timesheet/undo":
+            from .work import timesheet
+            self._dispatch(timesheet.undo_last)
+        elif url.path == "/api/timesheet/export":
+            from .work import timesheet
+            self._dispatch(timesheet.export_xlsx)
         elif url.path == "/api/overtime/add":
             from .work import overtime
             self._dispatch(lambda: overtime.add(str(body.get("date", "")), str(body.get("start", "")),

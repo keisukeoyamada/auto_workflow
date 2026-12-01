@@ -20,7 +20,7 @@ ALL = "all"
 # Optional features (fleet.yaml `<name>.enabled`) and the space each one belongs to
 FEATURE_SPACE = {"credit": "family", "kaji": "family", "rongo": "personal"}
 # Feed items that only make sense at work (meetings, overtime, WBS, ticketing, workday nudges)
-WORK_NOTICES = frozenset({"meeting", "overtime", "wbs", "script", "escalated", "attention", "created", "close", "append",
+WORK_NOTICES = frozenset({"meeting", "overtime", "timesheet", "wbs", "script", "escalated", "attention", "created", "close", "append",
                           "unclear", "dup", "unassigned", "log", "lunch", "break", "evening"})
 
 

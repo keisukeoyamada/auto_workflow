@@ -77,6 +77,7 @@ class Fleet:
     cost_plans: list[dict[str, Any]] = field(default_factory=list)  # license scenarios for the cost tab
     todo_note: dict[str, Any] = field(default_factory=dict)  # hand-written ToDo note synced both ways
     overtime: dict[str, Any] = field(default_factory=dict)  # overtime log / 18:00 reminder settings
+    timesheet: dict[str, Any] = field(default_factory=dict)  # 勤務表: salary basis for overtime pay (nakama/work/timesheet.py)
     wbs: dict[str, Any] = field(default_factory=dict)  # WBS Excel discovery (roots, owner_aliases)
     decks: dict[str, Any] = field(default_factory=dict)  # recurring-meeting deck folders (Tensaku)
     scripts: list[Any] = field(default_factory=list)  # ops scripts runnable from the dashboard (nakama/scripts.py)
@@ -133,6 +134,7 @@ def load_fleet(path: Path | None = None) -> Fleet:
         cost_plans=raw.get("cost_plans") or [],
         todo_note=raw.get("todo_note") or {},
         overtime=raw.get("overtime") or {},
+        timesheet=raw.get("timesheet") or {},
         wbs=raw.get("wbs") or {},
         decks=raw.get("decks") or {},
         scripts=raw.get("scripts") or [],

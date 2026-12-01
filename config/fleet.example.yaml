@@ -258,3 +258,12 @@ agents:
 #     - label: "yuka"
 #       color: pink
 #   model: claude-opus-5-5     # 写真の読み取りに使うモデル（手書きなので既定は Opus）
+
+# 勤務表（勤怠 > 勤務表）: スクショから実働・残業を集計し、残業代を予測（docs/GUIDE.md「勤務表」）
+# timesheet:
+#   member: "表示名"          # 勤怠カレンダーでの自分の名前
+#   monthly_salary: 300000   # 残業単価の元になる月額（円）
+#   standard_hours: 160      # 月の所定労働時間
+#   overtime_rate: 1.25
+#   over60_rate: 1.5         # 月 60 時間を超えた分
+#   daily_hours: 8
