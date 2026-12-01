@@ -2334,6 +2334,7 @@ async function renderDevreq() {
   const fam = !r.guest;  // the 家族 column is the owner's; a guest sees only family requests anyway
   const count = s => r.requests.filter(x => x.status === s).length;
   const tiles = `<div class="tiles">${Object.entries(DQ).map(([k, [l]]) => `<div class="tile"><div class="label">${l}</div><div class="value">${count(k)}</div></div>`).join("")}</div>`;
+  const byWho = x => userChip(person(x.by === "guest" ? "guest" : "owner", x.by_name));
   const viewBtn = `<button class="btn" id="dq-view">${state.dqNotes ? "一覧に戻る" : "📄 リリースノート"}</button>`;
   if (state.dqNotes) {  // release-note view: what changed and how to use it, done + partial
     const items = r.requests.filter(x => x.status === "done" || x.status === "partial");
@@ -2358,7 +2359,6 @@ async function renderDevreq() {
   const moreBtn = ends.length > lim ? `<button class="btn" id="dq-more" style="width:100%;margin-top:8px">もっと見る（残り ${ends.length - lim} 件）</button>` : "";
   const filterBar = `<div class="dq-filter" role="group" aria-label="状態">${[["active", "未対応＋対応中"], ["open", "未対応"], ["working", "対応中"], ["done", "完了"], ["all", "すべて"]].map(([k, l]) => `<button class="btn${fl === k ? " primary" : ""}" data-dqfilter="${k}">${l}</button>`).join("")}</div>`;
   const orderBar = `<label class="muted" style="font-size:12px;margin-left:8px">並び順 <select id="dq-order">${DQ_ORDERS.map(([k, l]) => `<option value="${k}" ${dqOrd === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
-  const byWho = x => userChip(person(x.by === "guest" ? "guest" : "owner", x.by_name));
   const cards = rows.map(x => `<div class="dq-card${state.dqOpen === x.id ? " open" : ""}" style="background:${DQ_BG[x.status] || ""}">
       <div class="dq-head" data-dqrow="${esc(x.id)}" role="button" tabindex="0"><div class="dq-title">${esc(x.text)}</div>${dqThumbs(x)}
         <div class="dq-meta">${pill(DQ[x.status][0], DQ[x.status][1])} <span class="muted">${esc(x.id)} ・ ${esc((x.updated || "").slice(0, 10))}</span></div></div>
