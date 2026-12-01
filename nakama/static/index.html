@@ -77,6 +77,10 @@ __NAKAMA_ICON_HEAD__
   .dqflow .step .mk { font-size: 10px; opacity: .8; }
   @media (max-width: 640px) {  /* requests tab only: card list instead of the table */
     .dq-desk { display: none; } .dq-mob { display: block; }
+    .dq-sq { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .dq-sqt { aspect-ratio: 1 / 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; color: inherit; cursor: pointer; padding: 0; }
+    .dq-sqt .ic { font-size: 28px; line-height: 1; } .dq-sqt .n { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .dq-sqt:disabled { opacity: .4; cursor: default; }
     .dq-filter { flex-wrap: nowrap; overflow-x: auto; } .dq-filter .btn { flex: none; min-height: 44px; }
     .dq-card { border: 1px solid var(--line); border-radius: 12px; margin: 0 0 8px; overflow-wrap: anywhere; }
     .dq-head { min-height: 44px; padding: 10px 12px; cursor: pointer; }
@@ -2267,6 +2271,7 @@ function dqOpenImage(src) {
   o.onclick = () => o.remove();
   document.body.appendChild(o);
 }
+const DQ_ICON = { open: "🆕", ready: "✅", working: "🛠", review: "👀", partial: "🌓", consult: "💬", done: "🎉", hold: "⏸", dropped: "🗑" };
 const DQ_ORDERS = [["default", "標準"], ["new", "追加順（新しい順）"], ["old", "追加順（古い順）"]];
 function dqOrderLoad() { try { const v = localStorage.getItem("nakama.dqorder"); return DQ_ORDERS.some(o => o[0] === v) ? v : "default"; } catch { return "default"; } }
 // added-order sort by the created stamp, falling back to the id (q001, q002 ...); browser-side only
@@ -2304,7 +2309,9 @@ async function renderDevreq() {
   const ends = sorted.filter(isEnd), lim = state.dqLimit || 20;  // finished ones: newest first, 20 at a time
   const shown = new Set(ends.slice(0, lim));
   const dqOrd = state.dqOrder || (state.dqOrder = dqOrderLoad());
-  const rows = dqSortRows(sorted.filter(x => !isEnd(x) || shown.has(x)), dqOrd);
+  const dqSt = mob && DQ[state.dqSt] ? state.dqSt : "";  // phone: "" = square status tiles, else the list of that status
+  const rows = dqSt ? dqSortRows(r.requests.filter(x => x.status === dqSt).sort((a, b) => a.id.localeCompare(b.id)), dqOrd)
+    : dqSortRows(sorted.filter(x => !isEnd(x) || shown.has(x)), dqOrd);
   const moreBtn = ends.length > lim ? `<button class="btn" id="dq-more" style="width:100%;margin-top:8px">もっと見る（残り ${ends.length - lim} 件）</button>` : "";
   const filterBar = `<div class="dq-filter" role="group" aria-label="状態">${[["active", "未対応＋対応中"], ["open", "未対応"], ["working", "対応中"], ["done", "完了"], ["all", "すべて"]].map(([k, l]) => `<button class="btn${fl === k ? " primary" : ""}" data-dqfilter="${k}">${l}</button>`).join("")}</div>`;
   const orderBar = `<label class="muted" style="font-size:12px;margin-left:8px">並び順 <select id="dq-order">${DQ_ORDERS.map(([k, l]) => `<option value="${k}" ${dqOrd === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
@@ -2320,6 +2327,16 @@ async function renderDevreq() {
         ${x.instruction ? `<div style="font-weight:600">${esc(x.instruction)}</div>` : ""}
         ${x.triage ? `<div class="muted">${esc(x.triage.summary || "")}</div>` : x.note ? `<div class="muted">${esc(x.note)}</div>` : ""}
         ${dqEditor(x, r)}</div>` : ""}</div>`).join("") || '<div class="empty">該当する要望はありません 🎉</div>';
+  if (mob && !dqSt) {  // phone top level: small square tiles, icon + count only (names only in aria-label / title)
+    main.innerHTML = `<div class="dq-sq">${Object.entries(DQ).map(([k, [l]]) => { const n = count(k);
+      return `<button class="dq-sqt" data-dqst="${k}" aria-label="${l} ${n}件" title="${l}" ${n ? "" : "disabled"}><span class="ic" aria-hidden="true">${DQ_ICON[k] || "📋"}</span><span class="n">${n}</span></button>`; }).join("")}</div>
+      <div class="row" style="margin:12px 0 8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:0"><button class="btn primary" id="dq-add">追加</button></div>${viewBtn}`;
+    return;
+  }
+  if (dqSt) {
+    main.innerHTML = `<div class="row" style="margin-bottom:8px"><button class="btn" id="dq-back">← 戻る</button><strong>${DQ[dqSt][0]}（${rows.length}）</strong></div><div class="dq-mob">${cards}</div>`;
+    dqHydrateImages(); return;
+  }
   main.innerHTML = tiles + `<div class="card"><h2>要望・対応状況 <span class="right" style="font-weight:400;font-size:12px">${viewBtn}
       <label style="cursor:pointer;margin-left:8px"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}> 完了・取り下げも表示</label></span></h2>
       ${r.guest ? "" : dqFlow(r)}${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}
@@ -5056,7 +5073,7 @@ function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend]");
+  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,[data-dqst],#dq-back,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend]");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -5261,6 +5278,8 @@ document.addEventListener("click", async ev => {
     catch (e) { toast(e.message); }
     return;
   }
+  if (t.dataset.dqst) { state.dqSt = t.dataset.dqst; state.dqOpen = null; renderDevreq(); return; }
+  if (t.id === "dq-back") { state.dqSt = ""; state.dqOpen = null; renderDevreq(); return; }
   if (t.id === "dq-view") { state.dqNotes = !state.dqNotes; renderDevreq(); return; }
   if (t.dataset && t.dataset.dqimpl) {
     if (!confirm(`${t.dataset.dqimpl} を devbox に渡して実装します（下書き PR ができます）。よろしいですか？`)) return;
