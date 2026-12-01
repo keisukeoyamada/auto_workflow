@@ -37,6 +37,12 @@ def test_first_row_chore_name_stays_sticky_and_long_names_wrap():
     assert "white-space: normal" in task and "max-width" in task and "nowrap" not in task
 
 
+def test_highlighted_chore_name_stays_opaque_white():
+    i = HTML.index(".kj-board th.kj-task.hl-row")
+    rule = HTML[i : HTML.index("}", i)]
+    assert "background: #fff !important" in rule
+
+
 def test_repaint_keeps_scroll_position():
     i = HTML.index("function kjPaint()")
     body = HTML[i : HTML.index("function kjStatusLine", i)]
