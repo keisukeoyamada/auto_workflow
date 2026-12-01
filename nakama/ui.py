@@ -1746,9 +1746,10 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
             return [x if isinstance(x, dict) else {"title": str(x)} for x in v if isinstance(x, (dict, str))]
 
         if d.get("outcome") == "escalated":
-            add("escalated", str(d.get("message") or "ソース不足で起票を見送り"), key=f.name, when=when, group=group,
+            add("escalated", str(d.get("message") or "ソース不足で起票を見送り"), key=f.name, when=when, group=group, tab="kihyo",
                 detail="議事メモが届かず起票できませんでした。メモの書き出し（OneNote → HTML）と OneDrive の同期を確認し、"
-                       "届いたら起票タブで再実行。急ぐなら右のチャット（✏️ 起票操作）に議事メモを貼れば起票できます。")
+                       "届いたら起票タブで再実行。急ぐなら 起票タブの「貼り付けた内容から draft を作る」に議事メモ（Teams の AI 議事メモなど）を"
+                       "そのまま貼れば、draft を作って確認後に昇格できます（右のチャットの ✏️ 起票操作でも可）。")
         for x in lst("needs_attention"):
             add("attention", str(x.get("title", "")), key=f.name, when=when, group=group,
                 detail=str(x.get("reason") or x.get("note") or "Kihyo が判断を保留した案件です。レポートで背景を確認してください。"))
