@@ -62,6 +62,7 @@ __NAKAMA_ICON_HEAD__
   button.btn:hover { border-color: var(--accent); }
   button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.btn:disabled { opacity: .5; cursor: default; }
+  select.task-who { padding: 2px 4px; font-size: 12px; max-width: 110px; border-radius: 6px; }
   .split { display: grid; grid-template-columns: minmax(240px, 360px) 1fr; gap: 16px; }
   .dq-mob { display: none; }
   .dq-filter { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
@@ -837,6 +838,7 @@ const TABS = [
   { id: "kihyo", label: "起票", desc: "議事メモ → Planner 起票の状態・履歴・手動起票。" },
   { id: "costs", label: "コスト", desc: "利用量（API 換算）とライセンス別の月額比較。" },
   { id: "settings", label: "設定", desc: "設定・メンバー・エージェント指示の編集（旧版は自動バックアップ）。" },
+  { id: "holidays", label: "祝日・会社休日", desc: "アプリ全体で使う祝日・会社休日（営業日の計算・ルーティン表・祝日に動かないエージェント）。" },
   { id: "log", label: "ログ", desc: "常駐プロセスのログ（原因調査用）。" },
   { id: "guide", label: "使い方", desc: "使い方と、データの保存先・送り先の説明。" },
 ];
@@ -866,7 +868,7 @@ const GROUPS = [
   { id: "g-personal", label: "ホーム", tabs: ["personal", "rongo"] },
   { id: "g-ptask", label: "タスク", tabs: ["tasks", "completed", "note", "vault", "routine"] },  // same task tabs as Work, own data
   { id: "g-family", label: "家族", tabs: ["kaji", "credit"] },
-  { id: "g-sys", label: "設定", tabs: ["settings", "devreq", "guide"] },
+  { id: "g-sys", label: "設定", tabs: ["settings", "holidays", "devreq", "guide"] },
 ];
 // Three spaces on top, their groups below. The server says which spaces this instance serves
 // (overview.spaces, e.g. ["personal", "family"] on the home NAS); the rest can be links (space_links).
@@ -1862,12 +1864,18 @@ function unifiedTable(d, compact = false) {
   const today = d.today;
   const md = x => x ? x.slice(5).replace("-", "/").replace(/^0/, "").replace("/0", "/") : "—";
   state.taskRows = d.tasks;
-  return `<div class="tablewrap"><table class="tasks"><tr><th></th><th>状態</th><th>タスク</th><th>期日</th>${compact ? "" : "<th>営業日</th><th>メモ</th><th></th>"}</tr>` +
+  const members = d.members || [];
+  // who is in charge: me (default) or someone else; kept in this app (q148)
+  const who = (r, i) => { const v = r.assignee || "", opts = members.concat(v && !members.includes(v) ? [v] : []);
+    return `<select class="task-who" data-taskassign="${i}" onclick="event.stopPropagation()" title="担当（インチャージ）。このアプリ上だけの記録">
+      <option value="">自分</option>${opts.map(n => `<option${n === v ? " selected" : ""}>${esc(n)}</option>`).join("")}<option value="__other">その他…</option></select>`; };
+  return `<div class="tablewrap"><table class="tasks"><tr><th></th><th>状態</th><th>タスク</th><th>期日</th>${compact ? "" : "<th>担当</th><th>営業日</th><th>メモ</th><th></th>"}</tr>` +
     d.tasks.map((r, i) => {
       const [icon, src] = SRC_ICON[r.source] || ["•", r.source];
-      const [label, cls] = r.source === "planner" ? (STATUS_JA[r.status] || [r.status, ""]) : (R_STATUS[r.status] || [r.status === "open" ? "未完了" : r.status, r.status === "open" ? "open" : ""]);
+      const [label, cls] = r.closed_here ? ["完了（このアプリ）", "done"] : r.source === "planner" ? (STATUS_JA[r.status] || [r.status, ""]) : (R_STATUS[r.status] || [r.status === "open" ? "未完了" : r.status, r.status === "open" ? "open" : ""]);
       const done = DONE_STATUS.has(r.status);
-      const canDone = r.source === "routine" || r.source === "note";
+      const canDone = r.source === "routine" || r.source === "note" || (r.source === "planner" && (!done || r.closed_here));  // q149: unconfirmed cards too
+      const canDel = r.source === "routine" || r.source === "note";
       const overdue = r.due && r.due < today && !done;
       const name = r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.title)} ↗</a>`
         : r.source === "routine" ? `<a href="#routine" data-goroutine="${esc(r.id)}" data-gomonth="${esc(r.month)}">${esc(r.title)} →</a>`
@@ -1880,10 +1888,10 @@ function unifiedTable(d, compact = false) {
         <td class="src"><button class="ok-btn" data-taskstar="${i}" title="${r.star ? "★ を外す" : "★ で一番上に"}" style="border:0;padding:0 2px">${r.star ? "★" : "☆"}</button>${icon}</td>
         <td>${pill(label, cls)}</td><td>${name}${rel}${compact && r.notes ? ` <span class="muted">📝${r.notes}</span>` : ""}</td>
         <td class="due pick" data-duecell="${i}" title="${r.source === "planner" ? "押すと期日を変更（このアプリ上のみ。Planner 側も直すこと！）" : r.source === "wbs" ? "押すと終了予定を変更（WBS タブの転記で Excel へ）" : "押すとカレンダーで期日を変更"}" style="${overdue ? "color:var(--bad);font-weight:600" : ""}">${esc(md(r.due))}${overdue ? " ⚠" : ""}${r.planner_due !== undefined && r.planner_due !== r.due ? `<span title="Planner 上は ${esc(r.planner_due || "期日なし")}。Planner 側も直すこと！" style="color:var(--warn,#b7791f)"> ✎</span>` : ""}${compact && r.bd ? `<span class="muted"> ${r.bd}営</span>` : ""}</td>
-        ${compact ? "" : `<td>${bd}</td><td>${r.notes ? "📝 " + r.notes : ""}</td>
-        <td style="white-space:nowrap">${canDone ? `<button class="ok-btn" data-taskdone="${i}" data-done="${done ? "0" : "1"}" title="${done ? "未完了に戻す" : "完了にする"}">${done ? "↩" : "✓"}</button>` : ""}
+        ${compact ? "" : `<td>${who(r, i)}</td><td>${bd}</td><td>${r.notes ? "📝 " + r.notes : ""}</td>
+        <td style="white-space:nowrap">${canDone ? `<button class="ok-btn" data-taskdone="${i}" data-done="${done ? "0" : "1"}" title="${done ? "未完了に戻す" : r.source === "planner" ? "このアプリ上で完了にする（Planner 側も完了に）" : "完了にする"}">${done ? "↩" : "✓"}</button>` : ""}
           <button class="ok-btn" data-assist="task" data-row="${i}" title="Claude に相談（返答案・クローズ案）">🤖</button>
-          ${canDone ? `<button class="ok-btn" data-taskdel="${i}" title="${r.source === "note" ? "ノートから行ごと削除（サブタスクも）" : "このルーティンを止める（ルーティンタブで戻せます）"}">🗑</button>` : ""}</td>`}</tr>`;
+          ${canDel ? `<button class="ok-btn" data-taskdel="${i}" title="${r.source === "note" ? "ノートから行ごと削除（サブタスクも）" : "このルーティンを止める（ルーティンタブで戻せます）"}">🗑</button>` : ""}</td>`}</tr>`;
     }).join("") + "</table></div>";
 }
 async function openNotes(key, title) {
@@ -1897,6 +1905,15 @@ async function openNotes(key, title) {
     <textarea id="note-text" placeholder="やったこと・つまずき・次回への申し送り（Ctrl+Enter で保存）" style="min-height:60px;margin-top:6px"></textarea>
     <div style="margin-top:6px"><button class="btn primary" id="note-save">メモを追加</button></div>`;
 }
+document.addEventListener("change", async ev => {
+  const s = ev.target.closest("[data-taskassign]"); if (!s) return;
+  const r = (state.taskRows || [])[Number(s.dataset.taskassign)]; if (!r) return;
+  let name = s.value;
+  if (name === "__other") { name = (prompt("担当者の名前", "") || "").trim(); if (!name) { s.value = r.assignee || ""; return; } }
+  try { await api("/api/tasks/assign", { key: r.key, name }); r.assignee = name; toast(name ? `担当を ${name} にしました` : "担当を自分に戻しました");
+        if (s.value === "__other") refreshAfterTaskChange(); }
+  catch (e) { toast(e.message); s.value = r.assignee || ""; }
+});
 document.addEventListener("keydown", ev => {
   if (ev.target.id === "note-text" && ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); document.getElementById("note-save").click(); }
 });
@@ -3985,12 +4002,29 @@ async function assist(kind, ref) {
 }
 
 // ---------- routine page ----------
+async function renderHolidays() {
+  const main = document.getElementById("main");
+  let hol;
+  try { hol = await api("/api/holidays?from=" + todayIso().slice(0, 4) + "-01-01"); }
+  catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (state.tab !== "holidays") return;
+  main.innerHTML = `<div class="card"><h2>祝日・会社休日（アプリ全体で使用）</h2>
+        <div class="row"><input type="date" id="h-date"><input id="h-name" placeholder="名称（例: 年末年始休暇）"><input id="h-note" placeholder="備考">
+          <button class="btn primary" id="h-add">追加・更新</button></div>
+        <div class="row" style="margin-top:6px"><button class="btn" id="h-import">内閣府の CSV から国民の祝日を取り込む</button>
+          <span class="cal-legend" style="margin:0">出典: 内閣府「国民の祝日について」（syukujitsu.csv）</span></div>
+        <div class="tablewrap" style="max-height:320px;overflow:auto;margin-top:8px"><table>${hol.holidays.map(h => `<tr><td>${esc(h.date)}</td><td>${esc(h.name)}</td>
+          <td class="muted">${esc(h.note)}</td><td><button class="btn" data-hdel="${esc(h.date)}">削除</button></td></tr>`).join("")}</table></div>
+        <div class="cal-legend">祝日は営業日の計算・ルーティン表・エージェントへの「今日は何営業日目」に使われ、skip_holidays のエージェントは祝日に動きません。</div>
+        <div class="src-list" id="holsrc"></div></div>`;
+  showSources("holsrc", "holidays");
+}
 async function renderRoutine() {
   const main = document.getElementById("main");
   const month = state.rmonth || (state.overview ? state.overview.now.slice(0, 7) : "");
   main.innerHTML = '<div class="empty">読み込み中…</div>';
-  let m, hol;
-  try { [m, hol] = await Promise.all([api(`/api/routines?month=${month}${state.rall ? "&all=1" : ""}`), api("/api/holidays?from=" + month.slice(0, 4) + "-01-01")]); }
+  let m;
+  try { m = await api(`/api/routines?month=${month}${state.rall ? "&all=1" : ""}`); }
   catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   state.rmonth = m.month;
   const today = todayIso();
@@ -4015,18 +4049,10 @@ async function renderRoutine() {
       <div class="tablewrap"><table class="rgrid"><tr><th class="nm">作業（日付の下は営業日）</th>${head}</tr>${rows || `<tr><td class="nm">対象なし</td></tr>`}</table></div>
       <div class="cal-legend"><span>● 実施枠　✓ 完了</span><span style="color:var(--bad)">■ 祝日</span><span>灰 = 土日</span><span>作業名を押すと詳細・状態・メモ</span>
         <span>定義の編集は設定タブの routines.json</span></div></div>
-    <div class="split"><div class="card" id="rdetail"><div class="empty">左上の表で作業名を押してください</div></div>
-      <div class="card"><h2>祝日・会社休日（アプリ全体で使用）</h2>
-        <div class="row"><input type="date" id="h-date"><input id="h-name" placeholder="名称（例: 年末年始休暇）"><input id="h-note" placeholder="備考">
-          <button class="btn primary" id="h-add">追加・更新</button></div>
-        <div class="row" style="margin-top:6px"><button class="btn" id="h-import">内閣府の CSV から国民の祝日を取り込む</button>
-          <span class="cal-legend" style="margin:0">出典: 内閣府「国民の祝日について」（syukujitsu.csv）</span></div>
-        <div class="tablewrap" style="max-height:320px;overflow:auto;margin-top:8px"><table>${hol.holidays.map(h => `<tr><td>${esc(h.date)}</td><td>${esc(h.name)}</td>
-          <td class="muted">${esc(h.note)}</td><td><button class="btn" data-hdel="${esc(h.date)}">削除</button></td></tr>`).join("")}</table></div>
-        <div class="cal-legend">祝日は営業日の計算・ルーティン表・エージェントへの「今日は何営業日目」に使われ、skip_holidays のエージェントは祝日に動きません。</div>
-        <div class="src-list" id="holsrc"></div></div></div>
+    <div class="card" id="rdetail"><div class="empty">左上の表で作業名を押してください</div></div>
+    <div class="cal-legend">祝日・会社休日は 設定 > 祝日・会社休日 タブで編集します。</div>
     <div class="src-list" id="routsrc"></div>`;
-  showSources("routsrc", "routine"); showSources("holsrc", "holidays");
+  showSources("routsrc", "routine");
   state.rdata = m;
   if (state.rsel) openRoutine(state.rsel);
 }
@@ -4247,7 +4273,10 @@ async function renderCosts() {
   const main = document.getElementById("main");
   main.innerHTML = '<div class="empty">読み込み中…</div>';
   let c;
-  try { c = await api("/api/costs"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  try { c = await api("/api/costs?month=" + encodeURIComponent(state.costMonth || "")); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const when = c.past ? esc(c.month) : "今月";
+  const pick = `<div class="row" style="margin-bottom:8px"><label class="cal-legend" style="margin:0">月 <select id="cost-month">${(c.months || [c.month]).map((m, i) =>
+    `<option value="${esc(m)}"${m === c.month ? " selected" : ""}>${esc(m)}${i === 0 ? "（今月）" : ""}</option>`).join("")}</select></label></div>`;
   const max = Math.max(0.01, ...c.days.map(d => d.total));
   const bars = c.days.map(d => `<div title="${esc(d.date)} ${usd(d.total)}" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px">
       <div style="width:70%;height:${(d.total / max * 120).toFixed(1)}px;background:var(--accent);border-radius:3px 3px 0 0"></div>
@@ -4256,16 +4285,17 @@ async function renderCosts() {
       <div class="value">${p.monthly === null ? "—" : usd(p.monthly)}</div>
       <div class="cal-legend" style="margin:4px 0 0">${esc(p.formula)}</div>${p.note ? `<div class="cal-legend" style="margin:2px 0 0">${esc(p.note)}</div>` : ""}</div>`).join("");
   const agents = Object.entries(c.by_agent).sort((a, b) => b[1] - a[1]).map(([n, v]) => `<tr><td>${esc(n)}</td><td class="num">${usd(v)}</td><td class="num">${c.runs_by_agent[n] || 0}</td></tr>`).join("");
-  main.innerHTML = `
+  main.innerHTML = `${pick}
     <div class="tiles">
-      <div class="tile"><div class="label">① 実際の利用（API 換算・今月）</div><div class="value">${usd(c.month_total)}</div>
-        <div class="cal-legend" style="margin:4px 0 0">月末予測 ${usd(c.month_forecast)}・今日 ${usd(c.today)}・${c.month_runs} 回</div></div>
+      <div class="tile"><div class="label">① 実際の利用（API 換算・${when}）</div><div class="value">${usd(c.month_total)}</div>
+        <div class="cal-legend" style="margin:4px 0 0">${c.past ? `確定・${c.month_runs} 回` : `月末予測 ${usd(c.month_forecast)}・今日 ${usd(c.today)}・${c.month_runs} 回`}</div></div>
       ${plans}
     </div>
-    <div class="card"><h2>日別（今月・このアプリの実行分）</h2><div style="display:flex;gap:2px;height:140px;align-items:flex-end">${bars || '<div class="empty">記録なし</div>'}</div>
+    <div class="card"><h2>日別（${when}・このアプリの実行分）</h2><div style="display:flex;gap:2px;height:140px;align-items:flex-end">${bars || '<div class="empty">記録なし</div>'}</div>
       <div class="cal-legend">API 換算 = 各実行で CLI が報告する推定額（従量課金 API だったらいくらか）。サブスク利用では実際には請求されません。入力が無くスキップした回は 0 円です。この会話など このアプリ以外の Claude 利用は含みません。</div></div>
-    <div class="split"><div class="card"><h2>エージェント別（今月）</h2><div class='tablewrap'><table><tr><th>エージェント</th><th>API 換算</th><th>回数</th></tr>${agents}</table></div></div>
+    <div class="split"><div class="card"><h2>エージェント別（${when}）</h2><div class='tablewrap'><table><tr><th>エージェント</th><th>API 換算</th><th>回数</th></tr>${agents}</table></div></div>
       <div class="card"><h2>ライセンスの前提</h2><div class="md">${renderMarkdown(c.plans_help)}</div></div></div>`;
+  document.getElementById("cost-month").addEventListener("change", e => { state.costMonth = e.target.value; renderCosts(); });
 }
 
 // ---------- app icon (presets drawn on canvas -> PNG 180 / 32, sent to the server) ----------
@@ -4445,6 +4475,7 @@ async function render() {
   else if (tab.id === "devreq") renderDevreq();
   else if (tab.id === "overtime") renderOvertime();
   else if (tab.id === "timesheet") renderTimesheet();
+  else if (tab.id === "holidays") renderHolidays();
   else if (tab.id === "personal") renderPersonal();
   else if (tab.id === "credit") renderCredit();
   else if (tab.id === "kaji") renderKaji();
@@ -5069,8 +5100,9 @@ document.addEventListener("click", async ev => {
   if (t.dataset.taskdone !== undefined) {
     ev.stopPropagation();
     const r = state.taskRows[Number(t.dataset.taskdone)], done = t.dataset.done === "1";
-    try { await api("/api/tasks/done", { source: r.source, id: r.id, month: r.month, line: r.line, raw: r.raw, done });
-          toast(done ? (r.source === "note" ? "ノートを ■ にしました" : "完了にしました") : "未完了に戻しました"); refreshAfterTaskChange(); }
+    if (done && r.source === "planner" && !confirm(`「${r.title}」をこのアプリ上で完了にします。\nPlanner のカードは変わらないので、Planner 側も完了にしてください。`)) return;
+    try { const x = await api("/api/tasks/done", { source: r.source, id: r.id, month: r.month, line: r.line, raw: r.raw, key: r.key, done });
+          toast(x.note || (done ? (r.source === "note" ? "ノートを ■ にしました" : "完了にしました") : "未完了に戻しました")); refreshAfterTaskChange(); }
     catch (e) { toast(e.message); }
     return;
   }
@@ -5122,7 +5154,7 @@ document.addEventListener("click", async ev => {
       else if (t.id === "h-import") { if (!confirm("内閣府の公式 CSV をダウンロードして国民の祝日を取り込みます。")) return;
         const r = await api("/api/holidays/import", {}); toast(`追加 ${r.added} 件（合計 ${r.total} 件）`); }
       else { if (!confirm(`${t.dataset.hdel} を祝日一覧から削除しますか？`)) return; await api("/api/holidays/delete", { date: t.dataset.hdel }); }
-      renderRoutine();
+      renderHolidays();
     } catch (e) { toast(e.message); }
     return;
   }
