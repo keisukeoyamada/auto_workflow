@@ -2211,10 +2211,9 @@ function dqImplLine(r) {
 function dqBulkLine(r) {
   const g = r.implement || {};
   if (r.guest || !g.enabled) return "";
-  const b = g.bulk || { count: 0, max: 5, items: [] };
-  const over = b.count > b.max ? `（1 回に ${b.max} 件まで。残り ${b.count - b.max} 件は次回）` : "";
-  return `<div class="cal-legend" style="margin:0 0 8px">設計済み（S/M・質問なし・未着手）: ${b.count} 件${over}
-    <button class="btn" id="dq-bulk" style="padding:2px 10px" ${b.count && !state.dqBulkBusy ? "" : "disabled"}>設計済みをまとめて実装</button></div>`;
+  const b = g.bulk || { count: 0, items: [] };
+  return `<div class="cal-legend" style="margin:0 0 8px">着手OK（未実装）: ${b.count} 件
+    <button class="btn" id="dq-bulk" style="padding:2px 10px" ${state.dqBulkBusy ? "disabled" : ""}>設計済みをまとめて実装</button></div>`;
 }
 function dqTriageLine(r) {
   const g = r.triage || {};
@@ -5270,18 +5269,17 @@ document.addEventListener("click", async ev => {
   }
   if (t.id === "dq-bulk") {
     if (state.dqBulkBusy) return;
-    let b;
-    try { b = (((await api("/api/devreq")).implement || {}).bulk) || { count: 0, items: [] }; }  // latest targets from the server
-    catch (e) { toast(e.message); return; }
-    if (!b.items.length) { toast("対象の要望がありません"); renderDevreq(); return; }
-    if (!confirm(`次の ${b.items.length} 件を devbox に渡して実装します（要望ごとに下書き PR ができます）。\n\n${b.items.map(i => `${i.id} ${i.text}`).join("\n")}\n\nよろしいですか？`)) return;
-    state.dqBulkBusy = true; t.disabled = true;
+    state.dqBulkBusy = true; t.disabled = true; t.textContent = "受付中…";
+    let msg;
     try {
       const res = await api("/api/devreq/implement_bulk", {});
-      const f = res.failed || [], d = res.deferred || [];
-      alert(`渡した: ${res.queued.length} 件\n失敗: ${f.length} 件${f.map(x => `\n ${x.id}: ${x.error}`).join("")}\n次回に回す: ${d.length} 件\n設計未了・質問あり・サイズ L などの要望は対象外のため変わりません`);
-    } catch (e) { toast(e.message); }
-    state.dqBulkBusy = false; renderDevreq();
+      const f = res.failed || [], n = (res.queued || []).length;
+      msg = n ? `${n} 件を実装に回しました` : f.length ? "" : "対象なし（着手OKの要望がありません）";
+      if (f.length) msg += `${msg ? "。" : ""}${f.length} 件は失敗: ${f.map(x => x.error).join(" / ")}`.slice(0, 300);
+    } catch (e) { msg = `実装に回せませんでした: ${e.message || "サーバーからの応答がありません"}`; }
+    state.dqBulkBusy = false;
+    toast(msg);
+    renderDevreq();
     return;
   }
   if (t.dataset.dqflow && t.dataset.dqflow !== "dq-triage") {  // no execution here: open the PR list / explain
