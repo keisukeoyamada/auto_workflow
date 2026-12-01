@@ -35,7 +35,7 @@ from urllib.parse import quote as url_quote
 from zoneinfo import ZoneInfo
 
 from .config import AGENTS_DIR, KNOWLEDGE_DIR, LOGS_DIR, ROOT, SAMPLES_DIR, TEMPLATES_DIR, WORKSPACE_DIR, ConfigError, load_fleet, load_team
-from . import chat, cronja, spaces
+from . import chat, cronja, guestchat, spaces, userstore
 from .todo_note import NoteError
 from .vault import VaultError
 from .work.wbs import WbsError
@@ -2509,6 +2509,9 @@ UI_COLORS = ("blue", "pink", "green", "orange", "purple", "gray")
 
 # ---------- login sessions (cookie) ----------
 SESSION_COOKIE = "nakama_session"
+VISITOR_APIS = ("/api/me/", "/api/guest/")  # all a visitor (no login, device cookie) may call
+GUEST_COOKIE = "nakama_guest"  # per-device id of a visitor without a login (random, HttpOnly)
+_GUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 SESSION_DAYS = 90
 SESSION_FILE = LOGS_DIR / "ui-sessions.json"  # hashes only; logs/ is git-ignored
 _session_lock = threading.Lock()
@@ -2590,6 +2593,7 @@ button { margin-top:18px; width:100%; padding:11px; border:0; border-radius:999p
   <label for="p">パスワード</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus>
   <button type="submit">ログイン</button>
   <div class="note">この端末では 90 日間ログインしたままになります。右上の名前からログアウトできます。</div>
+  <div class="note"><a href="/guest">ログインせずゲストとして使う</a>（チャットとメモだけ。履歴はこの端末に紐づきます）</div>
 </form></body></html>"""
 
 
@@ -2723,6 +2727,95 @@ class _Handler(BaseHTTPRequestHandler):
         entry = self._session() if self.password else None
         return ui_user(self._role() or "owner", (entry or {}).get("name", ""))
 
+    def _visitor_id(self) -> str:
+        """The device id of a visitor (/guest, no login): from the cookie only, and only if it has the shape we issue."""
+        try:
+            morsel = SimpleCookie(self.headers.get("Cookie", "")).get(GUEST_COOKIE)
+        except CookieError:
+            return ""
+        return morsel.value if morsel and _GUEST_ID_RE.match(morsel.value) else ""
+
+    def _guest_cookie(self, gid: str) -> str:
+        return f"{GUEST_COOKIE}={gid}; Path=/; Max-Age={365 * 86400}; HttpOnly; SameSite=Lax"
+
+    def _uid(self) -> str:
+        """The user id that owns chat logs and notes, decided here from who is asking (never from the request):
+        "owner" (owner password), "family" (the family/guest-password login: the same on every device),
+        or "g-<device id>" (a visitor without a login: one user per device, from its own cookie)."""
+        role = self._role()
+        if role == "owner":
+            return "owner"
+        if role == "guest":
+            return "family"
+        vid = self._visitor_id()
+        if not vid:
+            raise PermissionError("no user")
+        return "g-" + vid
+
+    def _serve_visitor_page(self) -> None:
+        """/guest: no login. Issues this device its own id (cookie) and serves the page with only the three buttons."""
+        if not self._host_ok():
+            self._send(403, {"error": "host not allowed (set NAKAMA_UI_ALLOW_HOSTS)"})
+            return
+        if not self.password or self._role():
+            self._redirect("/")
+            return
+        gid = self._visitor_id()
+        new = not gid
+        gid = gid or secrets.token_urlsafe(32)
+        html = self.index_html.replace("__NAKAMA_TOKEN__", self.token).replace("__NAKAMA_GUEST_TABS__", "")
+        html = html.replace("__NAKAMA_VISITOR__", "1").replace("__NAKAMA_GUEST_ID__", gid)
+        raw = apply_icon_head(html).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if new:
+            self.send_header("Set-Cookie", self._guest_cookie(gid))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _visitor_restore(self, body: dict) -> None:
+        """The page's localStorage copy of the device id, offered when the cookie was lost: accepted only if it has
+        the issued shape and a store for it exists (so no one can make up an id)."""
+        gid = str(body.get("id", ""))
+        if not _GUEST_ID_RE.match(gid) or not userstore.exists("g-" + gid):
+            self._send(404, {"error": "unknown"})
+            return
+        raw = json.dumps({"ok": True}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Set-Cookie", self._guest_cookie(gid))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _me_get(self, path: str) -> bool:
+        uid = self._uid()
+        if path == "/api/me/chat":
+            self._dispatch(lambda: guestchat.history(uid))
+        elif path == "/api/me/memo":
+            self._dispatch(lambda: guestchat.notes(uid))
+        else:
+            return False
+        return True
+
+    def _me_post(self, path: str, body: dict) -> bool:
+        uid = self._uid()
+        if path == "/api/me/chat/send":
+            self._dispatch(lambda: guestchat.send(uid, body.get("text", ""), self.client_address[0]))
+        elif path == "/api/me/chat/delete":
+            self._dispatch(lambda: guestchat.delete_messages(uid, str(body.get("id", "")), body.get("all") is True))
+        elif path == "/api/me/memo/save":
+            self._dispatch(lambda: guestchat.save_note(uid, body.get("text", ""), str(body.get("id", ""))))
+        elif path == "/api/me/memo/delete":
+            self._dispatch(lambda: guestchat.delete_note(uid, str(body.get("id", ""))))
+        else:
+            return False
+        return True
+
     def _approvers(self) -> list[dict]:
         """Who must approve a credit month: the owner, plus the guest when a guest login exists."""
         return [ui_user("owner")] + ([ui_user("guest")] if self.password and self.guest_password else [])
@@ -2732,7 +2825,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self._approvers()
 
     def _guest_allowed(self, path: str) -> bool:
-        if path == "/api/overview":
+        if path == "/api/overview" or path.startswith("/api/me/"):  # /api/me/*: the caller's own chat and notes
             return True
         if path in ("/api/devreq/attach", "/api/devreq/image"):
             return False  # screenshots are the owner's only
@@ -2743,6 +2836,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(403, {"error": "host not allowed (set NAKAMA_UI_ALLOW_HOSTS)"})
             return False
         role = self._role()
+        if role is None and api and path.startswith(VISITOR_APIS) and self._visitor_id():
+            # a visitor (device cookie, no login) reaches only its own chat / notes
+            if not hmac.compare_digest(self.headers.get("X-Nakama-Token", ""), self.token):
+                self._send(403, {"error": "bad token (reload the page)"})
+                return False
+            return True
         if role is None:
             if api:
                 self._send(401, {"error": "login required"})
@@ -2829,11 +2928,15 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._login_page(q.get("e") == "1")
             return
+        if url.path == "/guest":
+            self._serve_visitor_page()
+            return
         if url.path in ("/", "/index.html"):
             if not self._guard(api=False):
                 return
             guest = ",".join(self.guest_tabs) if self._role() == "guest" else ""
             html = self.index_html.replace("__NAKAMA_TOKEN__", self.token).replace("__NAKAMA_GUEST_TABS__", guest)
+            html = html.replace("__NAKAMA_VISITOR__", "").replace("__NAKAMA_GUEST_ID__", "")
             html = apply_icon_head(html)
             self._send(200, html.encode("utf-8"), "text/html")
             return
@@ -2857,6 +2960,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/api/icon":  # owner only: a guest is refused by _guard (not in GUEST_TAB_APIS)
             self._dispatch(icon_state)
+            return
+        if url.path.startswith("/api/me/") and self._me_get(url.path):
             return
         if url.path == "/api/overview" and self._role() == "guest":
             self._dispatch(lambda: guest_overview(list(self.guest_tabs)) | {"me": self._me(), "people": self._approvers()})
@@ -3070,6 +3175,11 @@ class _Handler(BaseHTTPRequestHandler):
             return
         # a chore-board photo (already shrunk by the browser) is the one larger upload; base64 adds a third
         body = self._json_body(12 * 1024 * 1024 if url.path in ("/api/kaji/photo", "/api/devreq/attach", "/api/timesheet/import") else 1024 * 1024)
+        if url.path == "/api/guest/restore" and not self._role():
+            self._visitor_restore(body)
+            return
+        if url.path.startswith("/api/me/") and self._me_post(url.path, body):
+            return
         if url.path == "/api/run":
             self._dispatch(lambda: {"message": start_run(str(body.get("agent", "")))})
         elif url.path == "/api/request":
@@ -3452,6 +3562,7 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765, background: bool = False
     url = f"http://localhost:{port}/"
     log.info("Nakama UI: %s", url)
     threading.Thread(target=_warm_wbs, daemon=True).start()
+    userstore.start_daily_purge()  # family chat / notes older than 90 days: at start and then daily
     if open_browser and _tab_recently_open():
         log.info("a dashboard tab was active %ss ago; not opening another one", int(time.time() - UI_SEEN_FILE.stat().st_mtime))
     elif open_browser:

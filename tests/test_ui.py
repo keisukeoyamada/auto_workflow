@@ -11,7 +11,7 @@ from nakama.config import WORKSPACE_DIR
 
 def test_index_has_reload_button():
     html = ui.INDEX_HTML.read_text(encoding="utf-8")
-    assert 'id="reload-btn"' in html
+    assert 'id="fl-reload"' in html
     assert "location.reload()" in html
 
 
