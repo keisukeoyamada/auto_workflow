@@ -167,8 +167,12 @@ def status(spec_id: str = "") -> dict[str, Any]:
         checklist = [str(x) for x in s.get("checklist") or DEFAULT_CHECKLIST]
         md = f"{target.month}/{target.day}（{WD[target.weekday()]}）"
         tpl = s.get("teams_text") or DEFAULT_TEAMS  # a list = one line each (fleet.yaml stays easy to edit)
+        # {deck}: this week's deck file name (made, or what it will be named from last week's)
+        decks = sorted(p.name for p in dst.glob("*.pptx") if not p.name.startswith("~$")) if dst.is_dir() else \
+            sorted(p.name.replace(src.name, dst.name, 1) for p in src.glob("*.pptx") if not p.name.startswith("~$")) if src else []
         text = ("\n".join(map(str, tpl)) if isinstance(tpl, list) else str(tpl).replace("\\n", "\n")).format(
-            name=s.get("name") or "定例", date_jp=md, date=target.isoformat(), folder=dst.name, path=str(dst))
+            name=s.get("name") or "定例", date_jp=md, date=target.isoformat(), folder=dst.name, path=str(dst),
+            date_slash=f"{target.year}/{target.month:02d}/{target.day:02d}({WD[target.weekday()]})", deck=decks[0] if decks else "")
         out.append({"id": sid, "name": str(s.get("name") or "定例"), "target": target.isoformat(), "target_label": md,
                     "prep_day": WD[int(s.get("prep_weekday", 1))], "source": src.name if src else "", "folder": str(dst),
                     "ready": dst.is_dir(), "files": sorted(p.name for p in dst.iterdir()) if dst.is_dir() else [],

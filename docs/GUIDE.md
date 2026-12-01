@@ -198,7 +198,7 @@ deck_prep:
     prep_weekday: 1                     # 用意する曜日（リマインド）
     fresh_from_template: {"議事メモ": "YYYYMMDD_議事メモ_テンプレート.docx"}  # 名前の一部 → dir にあるテンプレート
     checklist: ["WBS を貼り替える", "前回 ToDo を更新する"]
-    teams_text: ["【{name}】{date_jp}分の資料を格納しました。", "格納先: {folder}"]  # 1 行ずつ
+    teams_text: ["{date_slash} {name}", "", "{date_slash}の{name}の資料を格納しました。", "{deck}"]  # 1 行ずつ。{date_slash}=2026/12/04(金) {date_jp}=12/4（金） {deck}=資料のファイル名 {folder}
 ```
 
 ### Planner 起票パイプライン（Kihyo・任意）
