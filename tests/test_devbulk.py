@@ -105,3 +105,11 @@ def test_triage_button_label_is_design_now():
     assert '"dq-triage", "① 設計"' in html
     assert "今すぐ設計</button>" not in html  # merged into the flow figure
     assert "プルリクマージ" in html and 'r.guest ? "" : dqFlow(r)' in html
+
+
+def test_phone_top_level_shows_flow_and_buttons_for_owner_only():
+    from pathlib import Path
+    html = (Path(devimpl.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+    seg = html[html.index("if (mob && !dqSt) {"):][:700]
+    assert 'r.guest ? "" : `<div class="dq-mflow">${dqFlow(r)}' in seg
+    assert "dqBulkLine(r)" in seg and "dqImplLine(r)" in seg
