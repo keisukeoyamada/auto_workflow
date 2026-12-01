@@ -34,6 +34,15 @@ fleet.yaml (git-ignored):
         - {slide: 2, text: "要対応: WBS を貼り替え"}
         - {title: "別定例", text: "要確認: 別定例の ToDo"}
       wbs_source: {dir: "C:/path/to/other meeting", slide_title: "WBS", after_slide: 2}  # optional
+    - id: monthly                       # a monthly meeting: the date is asked when the button is pressed
+      monthly: true
+      meeting_nth: 3                    # the default: the 3rd ...
+      meeting_weekday: 3                # ... Thursday
+      prep_days_before: 10              # reminder from this many days before
+      copy: latest_deck                 # copy only the newest deck (rN.N) as <date>_r1.0_..., not the whole folder
+      current_section: "本編"            # this meeting's section has a fixed name (the past ones are dated)
+      eof_layout: "ロゴ（基本）"
+      mail_text: ["...", "{agenda}"]     # a second text (e.g. the agenda mail); {agenda} = the deck's agenda
 """
 from __future__ import annotations
 
@@ -54,6 +63,8 @@ from ..config import WORKSPACE_DIR, load_fleet
 STATE = WORKSPACE_DIR / "deckprep" / "state.json"
 DATE_DIR = re.compile(r"^\d{8}$")
 JP_DATE = re.compile(r"\d{4}年\d{1,2}月\d{1,2}日")
+JP_MONTH = re.compile(r"\d{2}年\d{1,2}月度")  # 26年11月度 on a monthly cover
+REV = re.compile(r"^\d{8}_r(\d+)\.(\d+)_")
 WD = "月火水木金土日"
 DEFAULT_CHECKLIST = ["リーダー定例の WBS を貼り替え、今日の線をずらす", "前回 ToDo の状況を更新する（下の前回 ToDo を参照）",
                      "会議の 2 日前に ToDo をリマインドする", "当日: 会議室を確認して連携する"]
@@ -98,10 +109,32 @@ def _today() -> date:
     return datetime.now(ZoneInfo(load_fleet().timezone)).date()
 
 
+def nth_weekday(year: int, month: int, nth: int, weekday: int) -> date:
+    first = date(year, month, 1)
+    return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (nth - 1))
+
+
+def _dated(s: dict[str, Any]) -> list[str]:
+    base = Path(os.path.expanduser(str(s["dir"])))
+    return sorted(p.name for p in base.iterdir() if p.is_dir() and DATE_DIR.match(p.name)) if base.is_dir() else []
+
+
 def target_date(s: dict[str, Any], today: date | None = None) -> date:
-    """The next meeting day on or after today."""
+    """The next meeting on or after today. Weekly: the next `meeting_weekday`. Monthly: a folder already made
+    for an upcoming day wins (the meeting may move, e.g. to the 3rd week); else the n-th weekday of the month."""
     today = today or _today()
-    return today + timedelta(days=(int(s.get("meeting_weekday", 4)) - today.weekday()) % 7)
+    wd = int(s.get("meeting_weekday", 4))
+    if not s.get("monthly"):
+        return today + timedelta(days=(wd - today.weekday()) % 7)
+    made = [n for n in _dated(s) if n >= today.strftime("%Y%m%d")]
+    if made:
+        return datetime.strptime(made[0], "%Y%m%d").date()
+    nth = int(s.get("meeting_nth", 3))
+    d = nth_weekday(today.year, today.month, nth, wd)
+    if d < today:
+        y, m = (today.year + 1, 1) if today.month == 12 else (today.year, today.month + 1)
+        d = nth_weekday(y, m, nth, wd)
+    return d
 
 
 def source_folder(s: dict[str, Any], target: date) -> Path | None:
@@ -166,19 +199,72 @@ def status(spec_id: str = "") -> dict[str, Any]:
         st = (state.get(sid) or {}).get(target.isoformat()) or {}
         checklist = [str(x) for x in s.get("checklist") or DEFAULT_CHECKLIST]
         md = f"{target.month}/{target.day}（{WD[target.weekday()]}）"
-        tpl = s.get("teams_text") or DEFAULT_TEAMS  # a list = one line each (fleet.yaml stays easy to edit)
-        # {deck}: this week's deck file name (made, or what it will be named from last week's)
+        # {deck}: this meeting's deck file name (made, or what it will be named from last time's)
         decks = sorted(p.name for p in dst.glob("*.pptx") if not p.name.startswith("~$")) if dst.is_dir() else \
-            sorted(p.name.replace(src.name, dst.name, 1) for p in src.glob("*.pptx") if not p.name.startswith("~$")) if src else []
-        text = ("\n".join(map(str, tpl)) if isinstance(tpl, list) else str(tpl).replace("\\n", "\n")).format(
-            name=s.get("name") or "定例", date_jp=md, date=target.isoformat(), folder=dst.name, path=str(dst),
-            date_slash=f"{target.year}/{target.month:02d}/{target.day:02d}({WD[target.weekday()]})", deck=decks[0] if decks else "")
+            [_new_name(p.name, src.name, dst.name, s) for p in _source_decks(src, s)] if src else []
+        fill = {"name": s.get("name") or "定例", "date_jp": md, "date": target.isoformat(), "folder": dst.name, "path": str(dst),
+                "date_slash": f"{target.year}/{target.month:02d}/{target.day:02d}({WD[target.weekday()]})",
+                "deck": decks[0] if decks else "", "agenda": ""}
+        if dst.is_dir() and s.get("mail_text"):
+            fill["agenda"] = "\n".join(f"{i}. {x}" for i, x in enumerate(deck_agenda(dst / decks[0], s), 1)) if decks else ""
+        text = _render(s.get("teams_text") or DEFAULT_TEAMS, fill)
+        mail = _render(s["mail_text"], fill) if s.get("mail_text") else ""
         out.append({"id": sid, "name": str(s.get("name") or "定例"), "target": target.isoformat(), "target_label": md,
                     "prep_day": WD[int(s.get("prep_weekday", 1))], "source": src.name if src else "", "folder": str(dst),
                     "ready": dst.is_dir(), "files": sorted(p.name for p in dst.iterdir()) if dst.is_dir() else [],
                     "result": st.get("result"), "todo_update": st.get("todo_update"), "checklist": [{"text": c, "done": i in (st.get("done") or [])} for i, c in enumerate(checklist)],
-                    "todo": last_todo(src), "teams_text": text})
+                    "todo": last_todo(src), "teams_text": text, "mail_text": mail,
+                    "monthly": bool(s.get("monthly")), "rule": _rule_label(s)})
     return {"today": today.isoformat(), "meetings": out}
+
+
+def _render(tpl: Any, fill: dict[str, str]) -> str:
+    """A text from fleet.yaml: a list = one line each (fleet.yaml stays easy to edit), {placeholders} filled."""
+    text = "\n".join(map(str, tpl)) if isinstance(tpl, list) else str(tpl).replace("\\n", "\n")
+    return re.sub(r"\{(\w+)\}", lambda m: str(fill.get(m.group(1), m.group(0))), text)
+
+
+def _rule_label(s: dict[str, Any]) -> str:
+    wd = WD[int(s.get("meeting_weekday", 4))]
+    return f"毎月第{int(s.get('meeting_nth', 3))}{wd}曜" if s.get("monthly") else f"毎週{wd}曜"
+
+
+def _source_decks(src: Path, s: dict[str, Any]) -> list[Path]:
+    """The decks to copy: all of them, or (copy: latest_deck) the newest revision only."""
+    decks = [f for f in src.glob("*.pptx") if not f.name.startswith("~$")]
+    if s.get("copy") != "latest_deck" or not decks:
+        return sorted(decks)
+    rev = lambda f: (tuple(int(x) for x in REV.match(f.name).groups()) if REV.match(f.name) else (0, 0), f.stat().st_mtime)  # noqa: E731
+    return [max(decks, key=rev)]
+
+
+def _new_name(name: str, old: str, new: str, s: dict[str, Any]) -> str:
+    if s.get("copy") == "latest_deck":
+        return REV.sub(f"{new}_r1.0_", name) if REV.match(name) else f"{new}_r1.0_{name}"
+    return name.replace(old, new, 1)
+
+
+def deck_agenda(deck: Path, s: dict[str, Any]) -> list[str]:
+    """The agenda of a deck: the title of the first slide after each agenda divider in this meeting's section."""
+    from pptx import Presentation
+
+    try:
+        prs = Presentation(str(deck))
+        ids = set(_section_slides(deck).get(str(s.get("current_section") or deck.parent.name)) or [])
+    except Exception:  # noqa: BLE001 - an open / odd deck: no agenda
+        return []
+    out, after_divider = [], False
+    for slide in prs.slides:
+        if ids and slide.slide_id not in ids:
+            continue
+        if "アジェンダ" in slide.slide_layout.name:
+            after_divider = True
+            continue
+        title = slide.shapes.title.text_frame.text.strip() if slide.shapes.title else ""
+        if after_divider and title:
+            out.append(title.replace("\n", " "))
+            after_divider = False
+    return out
 
 
 def due_reminders(today: date | None = None) -> list[dict[str, Any]]:
@@ -187,7 +273,8 @@ def due_reminders(today: date | None = None) -> list[dict[str, Any]]:
     out = []
     for s in specs():
         target = target_date(s, today)
-        prep = target - timedelta(days=(target.weekday() - int(s.get("prep_weekday", 1))) % 7)
+        prep = (target - timedelta(days=int(s["prep_days_before"]))) if s.get("prep_days_before") else \
+            target - timedelta(days=(target.weekday() - int(s.get("prep_weekday", 1))) % 7)
         if prep <= today <= target and not (Path(os.path.expanduser(str(s["dir"]))) / target.strftime("%Y%m%d")).is_dir():
             out.append({"id": str(s.get("id") or "default"), "name": str(s.get("name") or "定例"), "target": target.isoformat()})
     return out
@@ -373,11 +460,19 @@ def plan_todo(deck: Path, section: str, s: dict[str, Any], minutes: str, ask=Non
 
 # ---------- prepare ----------
 
-def prepare(spec_id: str, edit=None, ask=None) -> dict[str, Any]:
-    """Blocking (1-2 min with PowerPoint + Claude): copy last week's folder to this week's date and fix the deck.
+def prepare(spec_id: str, edit=None, ask=None, on: str = "") -> dict[str, Any]:
+    """Blocking (1-2 min with PowerPoint + Claude): copy last time's folder to this meeting's date and fix the deck.
+    `on` = the meeting date (YYYY-MM-DD) for a monthly meeting (asked in the UI); default = the rule.
     `edit(path, old, new, spec, todo)` = the deck editor, `ask(prompt, system)` = Claude (tests pass fakes)."""
     s = spec(spec_id)
     target = target_date(s)
+    if on:
+        try:
+            target = date.fromisoformat(on)
+        except ValueError as exc:
+            raise DeckPrepError(f"開催日の形が違います（YYYY-MM-DD）: {on}") from exc
+        if not -7 <= (target - _today()).days <= 70:
+            raise DeckPrepError(f"開催日 {on} が今日から離れすぎています")
     src = source_folder(s, target)
     if not src:
         raise DeckPrepError("コピー元になる前回のフォルダ（YYYYMMDD）が見つかりません")
@@ -387,8 +482,14 @@ def prepare(spec_id: str, edit=None, ask=None) -> dict[str, Any]:
         raise DeckPrepError(f"{new} のフォルダはもうあります（作り直すなら、先にフォルダを消すか名前を変えてください）")
     steps: list[str] = []
     with _lock:
-        shutil.copytree(src, dst)
-        steps.append(f"📁 {old} → {new} をコピー")
+        if s.get("copy") == "latest_deck":  # only the newest deck, as r1.0 of this meeting
+            dst.mkdir()
+            for f in _source_decks(src, s):
+                shutil.copy2(f, dst / _new_name(f.name, old, new, s))
+                steps.append(f"📁 {old}/{f.name} → {new}/{_new_name(f.name, old, new, s)} をコピー（最新版だけ）")
+        else:
+            shutil.copytree(src, dst)
+            steps.append(f"📁 {old} → {new} をコピー")
         templates = {str(k): str(v) for k, v in (s.get("fresh_from_template") or {}).items()}
         for f in sorted(dst.iterdir()):
             name = f.name.replace(old, new, 1)
@@ -403,7 +504,7 @@ def prepare(spec_id: str, edit=None, ask=None) -> dict[str, Any]:
         decks = [f for f in dst.iterdir() if f.suffix.lower() == ".pptx" and not f.name.startswith("~$")]
         minutes = minutes_text(src)
         for d in decks:
-            todo = plan_todo(d, old, s, minutes, ask) if s.get("todo_slide_title", "前回のTODO確認") else None
+            todo = plan_todo(d, s.get("current_section") or old, s, minutes, ask) if s.get("todo_slide_title", "前回のTODO確認") else None
             if todo and todo.get("error"):
                 steps.append(f"⚠ ToDo の自動更新はできませんでした: {todo['error']}")
             steps += (edit or edit_deck)(d, old, new, s, todo)
@@ -512,7 +613,7 @@ def update_todo(spec_id: str, ask=None) -> dict[str, Any]:
     minutes = minutes_text(src)
     steps: list[str] = []
     for d in _this_week_deck(s):
-        todo = plan_todo(d, new, s, minutes, ask)
+        todo = plan_todo(d, s.get("current_section") or new, s, minutes, ask)
         if todo and todo.get("error"):
             steps.append(f"⚠ ToDo の自動更新はできませんでした: {todo['error']}")
         with _lock:
@@ -576,7 +677,8 @@ def _finish(pres, s: dict[str, Any], new: str, todo: dict[str, Any] | None, badg
     sp = pres.SectionProperties
     names = lambda: [sp.Name(i) for i in range(1, sp.Count + 1)]  # noqa: E731
     new_date = datetime.strptime(new, "%Y%m%d").date()
-    first = sp.FirstSlide(names().index(new) + 1)
+    sec = str(s.get("current_section") or new)  # this meeting's section
+    first = sp.FirstSlide(names().index(sec) + 1)
     # 5. the ToDo slide: same slide id as in last week's section (the original became this week's)
     if todo and todo.get("table"):
         slide = next((sl for sl in pres.Slides if sl.SlideID == todo["table"]["slide_id"]), None)
@@ -605,7 +707,7 @@ def _finish(pres, s: dict[str, Any], new: str, todo: dict[str, Any] | None, badg
             badges.append((pres.Slides(after), "要対応: WBS を貼り替え（取り込み元が見つからない）"))
             steps.append("⚠ WBS の取り込み元（直近 7 日の資料）が見つかりませんでした")
     # 7. badges for the hand work left (fleet.yaml `badges:`), counted inside this week's section
-    cur = names().index(new) + 1
+    cur = names().index(sec) + 1
     first, count = sp.FirstSlide(cur), sp.SlidesCount(cur)
     # 6b. rows due at this meeting (実施時期)
     for slide, hits in _highlight_rows(pres, range(first, first + count), new_date, s):
@@ -647,15 +749,17 @@ def edit_deck(path: Path, old: str, new: str, s: dict[str, Any], todo: dict[str,
     try:
         sp = pres.SectionProperties
         names = lambda: [sp.Name(i) for i in range(1, sp.Count + 1)]  # noqa: E731
-        if old not in names():
-            raise DeckPrepError(f"{path.name} に {old} のセクションがありません（セクション: {', '.join(names())}）")
-        # 1. older snapshots go (last week's file keeps them)
+        cur_name = str(s.get("current_section") or old)  # last time's section (dated, or a fixed name like 本編)
+        new_name = str(s.get("current_section") or new)
+        if cur_name not in names():
+            raise DeckPrepError(f"{path.name} に {cur_name} のセクションがありません（セクション: {', '.join(names())}）")
+        # 1. older snapshots go (last time's file keeps them)
         for i in range(sp.Count, 0, -1):
-            if DATE_DIR.match(sp.Name(i)) and sp.Name(i) != old:
+            if DATE_DIR.match(sp.Name(i)) and sp.Name(i) != cur_name:
                 steps.append(f"🗑 セクション {sp.Name(i)}（{sp.SlidesCount(i)} 枚）を削除")
                 sp.Delete(i, True)
-        # 2. slides after EOF in last week's section -> Appendix
-        cur = names().index(old) + 1
+        # 2. slides after EOF in last time's section -> Appendix
+        cur = names().index(cur_name) + 1
         first, count = sp.FirstSlide(cur), sp.SlidesCount(cur)
         slides = [pres.Slides(i) for i in range(first, first + count)]
         at = next((k for k, sl in enumerate(slides) if sl.CustomLayout.Name == eof), None)
@@ -667,13 +771,14 @@ def edit_deck(path: Path, old: str, new: str, s: dict[str, Any], todo: dict[str,
             for sl in reversed(tail):  # reversed + to-start keeps their order
                 sl.MoveToSectionStart(ax)
             steps.append(f"📎 EOF 以降の {len(tail)} 枚を {appendix} へ")
-        # 3. duplicate: the copy stays as the past snapshot (old date), the original becomes this week's
-        cur = names().index(old) + 1
+        # 3. duplicate: the copy stays as the past snapshot (old date), the original becomes this meeting's
+        cur = names().index(cur_name) + 1
         first, count = sp.FirstSlide(cur), sp.SlidesCount(cur)
         pres.Slides.Range(list(range(first, first + count))).Duplicate()
         sp.AddBeforeSlide(first + count, old)
-        sp.Rename(cur, new)
-        steps.append(f"📑 セクション {old}（{count} 枚）を複製: 前を {new}、後ろを過去断面 {old} に")
+        if new_name != cur_name:
+            sp.Rename(cur, new_name)
+        steps.append(f"📑 セクション {cur_name}（{count} 枚）を複製: 前を {new_name}、後ろを過去断面 {old} に")
         # 4. cover date (the first slide of this week's section)
         cover, fixed = pres.Slides(first), 0
         for sh in cover.Shapes:
@@ -682,6 +787,8 @@ def edit_deck(path: Path, old: str, new: str, s: dict[str, Any], todo: dict[str,
                 for m in set(JP_DATE.findall(tr.Text)):
                     tr.Replace(m, _jp(new_date))
                     fixed += 1
+                for m in set(JP_MONTH.findall(tr.Text)):  # 26年11月度 -> this meeting's month
+                    tr.Replace(m, f"{new_date.year % 100:02d}年{new_date.month}月度")
         steps.append(f"📅 表紙の日付 → {_jp(new_date)}" if fixed else "⚠ 表紙に「YYYY年M月D日」の日付が見つかりませんでした")
         badges: list[tuple[Any, str]] = [(cover, "更新済み: 日付")] if fixed else []
         _finish(pres, s, new, todo, badges, steps)

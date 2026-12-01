@@ -4262,7 +4262,10 @@ async function renderDeckprep() {
     const checks = m.checklist.map((c, i) => `<label style="display:block;margin:4px 0;cursor:pointer"><input type="checkbox" data-dpcheck="${esc(m.id)}|${i}" ${c.done ? "checked" : ""}> ${esc(c.text)}</label>`).join("");
     const todo = m.todo.length ? `<details open style="margin-top:8px"><summary class="cal-legend" style="cursor:pointer">前回（${esc(m.source)}）の議事メモの ToDo</summary>
       <ul style="margin:4px 0 0 18px;padding:0">${m.todo.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>` : "";
-    return `<div class="card"><h2>${esc(m.name)}　${esc(m.target_label)} 開催分
+    const mail = m.mail_text ? `<div class="card"><h2>メールの文面<span class="right"><button class="btn" data-dpcopymail="${esc(m.id)}">📋 コピー</button></span></h2>
+        <pre style="white-space:pre-wrap;margin:0">${esc(m.mail_text)}</pre>
+        <div class="cal-legend">送信は自分で。{agenda} は作成した資料のアジェンダ（区切りスライドの次のスライドの題名）から入ります。</div></div>` : "";
+    return `<div class="card"><h2>${esc(m.name)}　${esc(m.target_label)} 開催分${m.monthly ? `<span class="cal-legend" style="margin-left:8px">（${esc(m.rule)}が基本）</span>` : ""}
         <span class="right">${m.ready ? pill("用意済み", "done") : pill("未作成", "waiting")}</span></h2>
       <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
         <button class="btn primary" data-dpmake="${esc(m.id)}" ${m.ready || !m.source ? "disabled" : ""}>📁 資料を作成</button>
@@ -4275,11 +4278,18 @@ async function renderDeckprep() {
     <div class="split"><div class="card"><h2>残りの手作業</h2>${checks}${todo}</div>
       <div class="card"><h2>Teams 投稿の文面<span class="right"><button class="btn" data-dpcopy="${esc(m.id)}">📋 コピー</button></span></h2>
         <pre style="white-space:pre-wrap;margin:0" id="dp-text-${esc(m.id)}">${esc(m.teams_text)}</pre>
-        <div class="cal-legend">投稿は自分で（この画面からは送りません）。文面は fleet.yaml の <code>teams_text</code> で変えられます。</div></div></div>`;
+        <div class="cal-legend">投稿は自分で（この画面からは送りません）。文面は fleet.yaml の <code>teams_text</code> で変えられます。</div></div></div>${mail}`;
   }).join("");
   main.querySelectorAll("[data-dpmake]").forEach(b => b.addEventListener("click", async () => {
+    const m = d.meetings.find(x => x.id === b.dataset.dpmake);
+    let on = "";
+    if (m.monthly) {  // a monthly meeting: ask the date (the rule's day is the default)
+      on = (prompt(`今月の${m.name}はいつ開催ですか？（YYYY-MM-DD・基本は${m.rule}）`, m.target) || "").trim();
+      if (!on) return;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(on)) { toast("日付は YYYY-MM-DD で入れてください"); return; }
+    }
     b.disabled = true; b.textContent = "⏳ PowerPoint で作成中…（1〜2 分）";
-    try { const r = await api("/api/deckprep/prepare", { id: b.dataset.dpmake }); toast(`作成しました: ${r.folder}`); }
+    try { const r = await api("/api/deckprep/prepare", { id: b.dataset.dpmake, on }); toast(`作成しました: ${r.folder}`); }
     catch (e) { toast(e.message); }
     if (state.tab === "deckprep") renderDeckprep();
   }));
@@ -4300,6 +4310,10 @@ async function renderDeckprep() {
   main.querySelectorAll("[data-dpcheck]").forEach(c => c.addEventListener("change", async () => {
     const [id, i] = c.dataset.dpcheck.split("|");
     try { await api("/api/deckprep/check", { id, index: Number(i), done: c.checked }); } catch (e) { toast(e.message); c.checked = !c.checked; }
+  }));
+  main.querySelectorAll("[data-dpcopymail]").forEach(b => b.addEventListener("click", async () => {
+    const m = d.meetings.find(x => x.id === b.dataset.dpcopymail);
+    try { await navigator.clipboard.writeText(m.mail_text); toast("メールの文面をコピーしました"); } catch { toast("コピーできませんでした（選択してコピーしてください）"); }
   }));
   main.querySelectorAll("[data-dpcopy]").forEach(b => b.addEventListener("click", async () => {
     const m = d.meetings.find(x => x.id === b.dataset.dpcopy);
