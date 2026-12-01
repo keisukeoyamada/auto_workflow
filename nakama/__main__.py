@@ -1,5 +1,20 @@
 import os
+import subprocess
 import sys
+
+
+def _hide_child_consoles() -> None:
+    """Without a console of our own, every console program we start (the Claude CLI behind the
+    Agent SDK, git, ...) gets a new visible window. CREATE_NO_WINDOW gives it a hidden one instead.
+    The SDK calls anyio.open_process without creationflags, so set the default on Popen itself."""
+    original = subprocess.Popen.__init__
+
+    def init(self, *args, **kwargs):
+        if not kwargs.get("creationflags"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        original(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = init
 
 
 def _drop_stray_console() -> None:
@@ -11,12 +26,12 @@ def _drop_stray_console() -> None:
     import ctypes
 
     k32 = ctypes.windll.kernel32
-    if not k32.GetConsoleWindow():
-        return
-    if k32.GetConsoleProcessList((ctypes.c_uint * 4)(), 4) > 1:  # a console shared with a shell: keep it
-        return
-    k32.FreeConsole()
-    sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # writes to the closed console would fail
+    if k32.GetConsoleWindow():
+        if k32.GetConsoleProcessList((ctypes.c_uint * 4)(), 4) > 1:  # a console shared with a shell: keep it
+            return
+        k32.FreeConsole()
+        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # writes to the closed console would fail
+    _hide_child_consoles()
 
 
 _drop_stray_console()
