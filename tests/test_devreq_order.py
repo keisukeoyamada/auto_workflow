@@ -11,6 +11,13 @@ def _html():
     return INDEX.read_text(encoding="utf-8")
 
 
+def test_by_who_defined_before_release_notes_view():
+    # const byWho used in the release-note view must be declared first (TDZ ReferenceError otherwise)
+    body = _html()[_html().index("async function renderDevreq") :]
+    assert body.count("const byWho =") == 1
+    assert body.index("const byWho =") < body.index("if (state.dqNotes)")
+
+
 def test_order_selector_wired():
     html = _html()
     assert 'id="dq-order"' in html and "nakama.dqorder" in html
