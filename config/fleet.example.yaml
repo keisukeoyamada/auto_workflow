@@ -258,3 +258,23 @@ agents:
 #     - label: "yuka"
 #       color: pink
 #   model: claude-opus-5-5     # 写真の読み取りに使うモデル（手書きなので既定は Opus）
+
+# 勤務表（勤怠 > 勤務表）: スクショから実働・残業を集計し、残業代を予測（docs/GUIDE.md「勤務表」）
+# timesheet:
+#   member: "表示名"          # 勤怠カレンダーでの自分の名前
+#   monthly_salary: 300000   # 残業単価の元になる月額（円）
+#   standard_hours: 160      # 月の所定労働時間
+#   overtime_rate: 1.25
+#   over60_rate: 1.5         # 月 60 時間を超えた分
+#   daily_hours: 8
+
+# 定例資料の準備（定例 > 定例資料）: 前回のフォルダから今週分を作る（docs/GUIDE.md「定例資料の準備」）
+# deck_prep:
+#   - id: weekly
+#     name: "定例"
+#     dir: "C:/path/to/meeting decks"
+#     meeting_weekday: 4
+#     prep_weekday: 1
+#     fresh_from_template: {"議事メモ": "YYYYMMDD_議事メモ_テンプレート.docx"}
+#     checklist: ["WBS を貼り替える", "前回 ToDo を更新する"]
+#     teams_text: ["{date_slash} {name}", "", "{date_slash}の{name}の資料を格納しました。", "{deck}"]  # 1 行ずつ。{date_slash}=2026/12/04(金) {date_jp}=12/4（金） {deck}=資料のファイル名 {folder}

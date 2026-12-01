@@ -45,6 +45,10 @@ def test_history_is_a_folded_block_at_the_bottom():
     paint = paint[: paint.index("`;")]
     assert paint.index("kj-top") < paint.index("kjStats(d)") < paint.index("kjHistory(d)") < paint.index("kjDialog(d)")
     assert "${photo}${kjHistory(d)}" not in HTML
+def test_highlighted_chore_name_stays_opaque_white():
+    i = HTML.index(".kj-board th.kj-task.hl-row")
+    rule = HTML[i : HTML.index("}", i)]
+    assert "background: #fff !important" in rule
 
 
 def test_repaint_keeps_scroll_position():
