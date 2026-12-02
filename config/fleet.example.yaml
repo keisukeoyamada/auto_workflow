@@ -200,6 +200,16 @@ agents:
     trigger_paths: [workspace/memos]
     writes: [workspace/kikitori, workspace/memos, workspace/reports]
 
+  zuhan:
+    enabled: true
+    model: claude-opus-5-5       # reading a model slide + laying out a schedule -> highest care
+    effort: high
+    schedule: []                 # run from the dashboard (定例 > スライド作成)
+    max_turns: 80
+    max_budget_usd: 4.00
+    helpers: [slides]            # PowerPoint / Excel through fixed tools (no shell)
+    writes: [workspace/slidereq]
+
   tensaku:
     enabled: true
     model: claude-opus-5-5       # writing review / tone -> highest care

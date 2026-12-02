@@ -1370,6 +1370,78 @@ def deck_job(kind: str, meeting: str, path: str = "") -> dict:
     return {"started": kind, "meeting": m["name"]}
 
 
+# ---------- slide requests (Zuhan): "make this slide" from the dashboard ----------
+SLIDEREQ_DIR = WORKSPACE_DIR / "slidereq"
+
+
+def slidereq_start(body: dict) -> dict:
+    """A slide request: the job folder + Zuhan started on it (a separate file; the deck is only read)."""
+    from .helpers import slides
+
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise ValueError("作ってほしいスライドの内容を書いてください")
+    if _is_running("zuhan"):
+        raise ValueError("Zuhan は別の依頼を作成中です。終わってからもう一度どうぞ")
+    deck = str(slides._deck(str(body.get("deck") or "")))  # only decks of the meeting folders
+    model = int(body.get("model_slide") or 0)
+    sources = [str(x).strip() for x in body.get("sources") or [] if str(x).strip()][:10]
+    pasted = str(body.get("pasted") or "")[:20000]
+    meeting = str(body.get("meeting") or "")
+    now = datetime.now(ZoneInfo(load_fleet().timezone))
+    job = now.strftime("%Y%m%d-%H%M%S")
+    d = SLIDEREQ_DIR / job
+    d.mkdir(parents=True)
+    req = {"job": job, "created": now.isoformat(timespec="seconds"), "text": text, "deck": deck, "model_slide": model,
+           "sources": sources, "meeting": meeting, "out_name": str(body.get("out_name") or "").strip()[:80]}
+    (d / "request.json").write_text(json.dumps(req, ensure_ascii=False, indent=1), encoding="utf-8")
+    if pasted:
+        (d / "pasted.md").write_text(pasted, encoding="utf-8")
+    rel = f"workspace/slidereq/{job}"
+    extra = (f"## スライド作成の依頼 {job}（この節が最優先）\n"
+             f"- ジョブのフォルダ: `{rel}`（`job` 引数には \"{job}\" を渡す）\n"
+             f"- 依頼: {text}\n"
+             f"- 手本の資料: `{deck}`" + (f"（手本スライド: {model} 枚目）" if model else "（手本スライドは資料の中から選ぶ）") + "\n"
+             + (f"- 元データ（ファイル）: " + ", ".join(f"`{x}`" for x in sources) + "\n" if sources else "")
+             + (f"- 元データ（貼り付け）: `{rel}/pasted.md`\n" if pasted else "")
+             + (f"- 添削に使う定例名: {meeting}\n" if meeting else "")
+             + (f"- 出力ファイル名: {req['out_name']}\n" if req["out_name"] else "")
+             + f"- 最後に `{rel}/report.md` を書く。")
+    with _spawn_lock:
+        _spawned["zuhan"] = spawn_agent("zuhan", force=True, extra_args=["--extra", extra])
+    return {"job": job}
+
+
+def slidereq_list() -> dict:
+    jobs = []
+    running = _is_running("zuhan")
+    dirs = sorted((p for p in SLIDEREQ_DIR.iterdir() if p.is_dir()), reverse=True)[:20] if SLIDEREQ_DIR.exists() else []
+    for i, d in enumerate(dirs):
+        req = _cached_json(d / "request.json") or {}
+        report = (d / "report.md").read_text(encoding="utf-8") if (d / "report.md").exists() else ""
+        result = _cached_json(d / "result.json") or {}
+        status = "done" if report else ("running" if running and i == 0 else "stopped")
+        jobs.append({"job": d.name, "request": req, "status": status, "report": report[:20000],
+                     "out": result.get("out", ""), "pngs": sorted(p.name for p in d.glob("*.png"))[-6:]})
+    from .helpers import slides
+    from .work import deckprep, wbs as wbs_tab
+
+    try:
+        decks = slides.find_decks(30).splitlines()
+    except Exception:  # noqa: BLE001 - an unreachable share: no list
+        decks = []
+    return {"running": running, "jobs": jobs, "decks": [x for x in decks if x.endswith(".pptx")],
+            "meetings": [str(s.get("name") or "") for s in deckprep.specs()],
+            "wbs": [str(p) for p in wbs_tab.discover()]}
+
+
+def slidereq_file(job: str, name: str) -> tuple[bytes, str]:
+    p = (SLIDEREQ_DIR / Path(job).name / Path(name).name)
+    if p.suffix.lower() != ".png" or not p.is_file():
+        raise FileNotFoundError(name)
+    return p.read_bytes(), "image/png"
+
+
 # ---------- morning brief (Asa) ----------
 BRIEF_DIR = WORKSPACE_DIR / "brief"
 
@@ -3082,6 +3154,19 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/kaji/week":
             from .family import kaji
             self._dispatch(lambda: kaji.week_view(q.get("week", "")))
+        elif url.path == "/api/slidereq":
+            self._dispatch(slidereq_list)
+        elif url.path == "/api/slidereq/file":
+            try:
+                raw, mime = slidereq_file(q.get("job", ""), q.get("name", ""))
+            except (ValueError, FileNotFoundError) as exc:
+                self._send(404, {"error": str(exc)})
+                return
+            self._send(200, raw, mime)
+        elif url.path == "/api/slidereq/slides":
+            from .helpers import slides
+            self._dispatch(lambda: {"slides": [dict(zip(("no", "layout", "title"), line.split("\t", 2)))
+                                               for line in slides.list_slides(q.get("deck", "")).splitlines()]})
         elif url.path == "/api/kaji/photo":
             from .family import kaji
             try:
@@ -3329,6 +3414,8 @@ class _Handler(BaseHTTPRequestHandler):
                     _ttl_cache.pop(k, None)
                 return r
             self._dispatch(wbs_flush)
+        elif url.path == "/api/slidereq/start":
+            self._dispatch(lambda: slidereq_start(body))
         elif url.path == "/api/decks/job":
             self._dispatch(lambda: deck_job(str(body.get("kind", "")), str(body.get("meeting", "")), str(body.get("path", ""))))
         elif url.path == "/api/decks/template":

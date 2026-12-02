@@ -52,8 +52,13 @@ def _helper_servers(spec: AgentSpec, fleet: Fleet, review: bool = False) -> tupl
     extra_read: tuple = ()
     extra_write: tuple = ()
     for name in spec.helpers:
+        if name == "slides":  # slide making through PowerPoint / Excel (no shell); reads are checked by the tools
+            from .helpers import slides
+
+            servers[slides.SERVER_NAME] = slides.build_server()
+            continue
         if name != "ticketing":
-            raise ConfigError(f"{spec.name}: unknown helper '{name}' (available: ticketing)")
+            raise ConfigError(f"{spec.name}: unknown helper '{name}' (available: ticketing, slides)")
         from .helpers import ticketing
 
         base = (fleet.ticketing or {}).get("base")
