@@ -87,3 +87,36 @@ def test_schedule_hit(when, due):
     days = ("2026-11-27", "2026-12-04", "2026-12-11")  # Fridays: Nov 4th (= last), Dec 1st, Dec 2nd
     assert {d for d in days if dp.schedule_hit(when, date.fromisoformat(d))} == due
     assert dp.schedule_hit("毎年3月", date(2027, 3, 5))
+
+
+def test_monthly_target_asks_and_copies_only_the_newest_deck(tmp_path, monkeypatch):
+    base = tmp_path / "monthly"
+    (base / "20261119" / "old").mkdir(parents=True)
+    (base / "20261119" / "20261015_r1.6_deck.pptx").write_bytes(b"old")
+    (base / "20261119" / "20261119_r1.7_deck.pptx").write_bytes(b"new")
+    (base / "20261119" / "20261119_r1.0_minutes.docx").write_bytes(b"m")
+    cfg = {"id": "m", "name": "Monthly", "dir": str(base), "monthly": True, "meeting_nth": 3, "meeting_weekday": 3,
+           "prep_days_before": 10, "copy": "latest_deck", "current_section": "本編", "teams_text": ["{date_slash}", "{deck}"]}
+    monkeypatch.setattr(dp, "load_fleet", lambda: SimpleNamespace(deck_prep=[cfg], timezone="Asia/Tokyo"))
+    monkeypatch.setattr(dp, "STATE", tmp_path / "state.json")
+    monkeypatch.setattr(dp, "_today", lambda: date(2026, 12, 1))
+    assert dp.nth_weekday(2026, 12, 3, 3) == date(2026, 12, 17)
+    assert dp.target_date(cfg, date(2026, 12, 18)) == date(2027, 1, 21)  # past this month's: next month
+    m = dp.status()["meetings"][0]
+    assert (m["target"], m["monthly"], m["rule"]) == ("2026-12-17", True, "毎月第3木曜")
+    assert m["teams_text"] == "2026/12/17(木)\n20261217_r1.0_deck.pptx"
+    assert dp.due_reminders(date(2026, 12, 6)) == [] and len(dp.due_reminders(date(2026, 12, 7))) == 1
+    seen = []
+    dp.prepare("m", edit=lambda path, old, new, s, todo: seen.append((path.name, old, new)) or [], on="2026-12-24")  # moved to the 4th week
+    assert sorted(p.name for p in (base / "20261224").iterdir()) == ["20261224_r1.0_deck.pptx"]
+    assert (base / "20261224" / "20261224_r1.0_deck.pptx").read_bytes() == b"new" and seen == [("20261224_r1.0_deck.pptx", "20261119", "20261224")]
+    assert dp.target_date(cfg, date(2026, 12, 18)) == date(2026, 12, 24)  # the made folder wins over the rule
+    with pytest.raises(dp.DeckPrepError):
+        dp.prepare("m", on="2027-12-01")
+
+
+def test_bump_month_text():
+    pat = r"(\d{2})年(\d{1,2})月実績"
+    assert dp.bump_month_text("26年9月実績集計結果のご共有", pat) == "26年10月実績集計結果のご共有"
+    assert dp.bump_month_text("26年12月実績", pat) == "27年1月実績"
+    assert dp.bump_month_text("9月分の報告", pat) == "9月分の報告"  # not the pattern: unchanged
