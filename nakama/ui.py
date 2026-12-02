@@ -3378,6 +3378,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/deckprep/todo":  # blocking: Claude + PowerPoint on this week's deck
             from .work import deckprep
             self._dispatch(lambda: deckprep.update_todo(str(body.get("id", ""))))
+        elif url.path == "/api/deckprep/agenda":  # blocking: PowerPoint, this month's agenda layout
+            from .work import deckprep
+            self._dispatch(lambda: deckprep.update_agenda(str(body.get("id", ""))))
+        elif url.path == "/api/deckprep/houpa":  # blocking: PowerPoint, the "check the other meeting's deck" page
+            from .work import deckprep
+            self._dispatch(lambda: deckprep.add_houpa_check(str(body.get("id", ""))))
         elif url.path == "/api/deckprep/unbadge":  # blocking: PowerPoint removes the badges
             from .work import deckprep
             self._dispatch(lambda: deckprep.remove_badges(str(body.get("id", ""))))

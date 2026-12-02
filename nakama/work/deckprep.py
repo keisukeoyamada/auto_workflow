@@ -50,6 +50,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import unicodedata
 import zipfile
@@ -214,7 +215,8 @@ def status(spec_id: str = "") -> dict[str, Any]:
                     "ready": dst.is_dir(), "files": sorted(p.name for p in dst.iterdir()) if dst.is_dir() else [],
                     "result": st.get("result"), "todo_update": st.get("todo_update"), "checklist": [{"text": c, "done": i in (st.get("done") or [])} for i, c in enumerate(checklist)],
                     "todo": last_todo(src), "teams_text": text, "mail_text": mail,
-                    "monthly": bool(s.get("monthly")), "rule": _rule_label(s)})
+                    "monthly": bool(s.get("monthly")), "rule": _rule_label(s),
+                    "has_agenda_layout": bool(s.get("agenda_layout")), "has_houpa_check": bool(s.get("houpa_check"))})
     return {"today": today.isoformat(), "meetings": out}
 
 
@@ -619,7 +621,7 @@ def update_todo(spec_id: str, ask=None) -> dict[str, Any]:
         with _lock:
             pythoncom.CoInitialize()
             app = win32com.client.Dispatch("PowerPoint.Application")
-            already = next((p for p in app.Presentations if Path(p.FullName) == d), None)
+            already = next((p for p in app.Presentations if p.Name == d.name), None)  # synced files: FullName is a URL
             pres = already or app.Presentations.Open(str(d), False, False, False)
             try:
                 for slide in pres.Slides:
@@ -642,6 +644,266 @@ def update_todo(spec_id: str, ask=None) -> dict[str, Any]:
     return result
 
 
+def bump_month_text(text: str, pattern: str) -> str:
+    """'26年9月実績' -> '26年10月実績' (12月 -> next year's 1月) for every match of `pattern` (groups: YY, M)."""
+    def nxt(m: re.Match) -> str:
+        yy, mm = int(m.group(1)), int(m.group(2))
+        yy, mm = (yy + 1, 1) if mm == 12 else (yy, mm + 1)
+        s = m.group(0)
+        a, b = m.span(1)[0] - m.start(0), m.span(2)[0] - m.start(0)
+        return s[:a] + f"{yy:02d}" + s[m.end(1) - m.start(0):b] + str(mm) + s[m.end(2) - m.start(0):]
+    return re.sub(pattern, nxt, text)
+
+
+def _agenda_layout(pres, s: dict[str, Any], sec: str, new_date: date, steps: list[str], badges: list) -> None:
+    """The agenda divider slides of this meeting use a layout of their own ('YYYYMM_アジェンダ'): copy last
+    month's, move the results month on (agenda_layout.month_bump), point this section's dividers at the copy,
+    label the old one 前月開催分 and drop agenda layouts no slide uses any more."""
+    cfg = s.get("agenda_layout") or {}
+    if not cfg:
+        return
+    key = str(cfg.get("contains") or "アジェンダ")
+    sp = pres.SectionProperties
+    names = [sp.Name(i) for i in range(1, sp.Count + 1)]
+    if sec not in names:
+        return
+    i = names.index(sec) + 1
+    slides = [pres.Slides(j) for j in range(sp.FirstSlide(i), sp.FirstSlide(i) + sp.SlidesCount(i))]
+    dividers = [sl for sl in slides if key in sl.CustomLayout.Name]
+    if not dividers:
+        steps.append(f"⚠ 「{key}」のレイアウトのスライドが見つかりませんでした")
+        return
+    old = dividers[0].CustomLayout
+    name = f"{new_date:%Y%m}_{key}"
+    if old.Name == name:
+        steps.append(f"📋 アジェンダのレイアウトはもう今月分（{name}）です")
+        return
+    lay = old.Duplicate()
+    lay.Name = name
+    bumped = 0
+    pat = str(cfg.get("month_bump") or "")
+    for sh in lay.Shapes:
+        if sh.Name.startswith("前月開催分") or (sh.HasTextFrame and sh.TextFrame.HasText and sh.TextFrame.TextRange.Text.strip() == "前月開催分"):
+            sh.Delete()  # the copy is this month's
+            continue
+        if pat and sh.HasTextFrame and sh.TextFrame.HasText:
+            tr = sh.TextFrame.TextRange
+            found = {x.group(0): (int(x.group(1)), int(x.group(2))) for x in re.finditer(pat, tr.Text)}
+            for m in sorted(found, key=found.get, reverse=True):  # later months first: 9→10 never meets a 10→11
+                tr.Replace(m, bump_month_text(m, pat))
+                bumped += 1
+    for sl in dividers:
+        sl.CustomLayout = lay
+    if not any(sh.HasTextFrame and sh.TextFrame.HasText and sh.TextFrame.TextRange.Text.strip() == "前月開催分" for sh in old.Shapes):
+        tag = old.Shapes.AddTextbox(1, 7, 5, 90, 20)
+        tag.Name = "前月開催分"
+        tag.TextFrame.TextRange.Text = "前月開催分"
+        tag.TextFrame.TextRange.Font.Size = 12
+        tag.TextFrame.TextRange.Font.Bold = True
+        tag.Fill.Visible = True
+        tag.Fill.ForeColor.RGB = 0xD9D9D9
+    used = {pres.Slides(j).CustomLayout.Name for j in range(1, pres.Slides.Count + 1)}
+    lays = pres.SlideMaster.CustomLayouts
+    dropped = 0
+    for k in range(lays.Count, 0, -1):
+        nm = lays(k).Name
+        if key in nm and re.match(r"\d{6}_", nm) and nm not in used:
+            lays(k).Delete()
+            dropped += 1
+    steps.append(f"📋 アジェンダのレイアウトを今月分（{name}）に複製" + (f"・実績月を {bumped} か所 1 か月進めた" if bumped else "")
+                 + (f"・使われていない {dropped} 個を削除" if dropped else ""))
+    badges.append((dividers[0], "更新済み: アジェンダ（実績月）・要確認"))
+
+
+WD_JA = "月火水木金土日"
+
+
+def agenda_items(app, deck: Path, s: dict[str, Any], bump: bool) -> list[tuple[int, str]]:
+    """(level, text) of a deck's agenda (the text of its agenda layout, as used in this meeting's section)."""
+    key = str((s.get("agenda_layout") or {}).get("contains") or "アジェンダ")
+    tmp = Path(tempfile.mkdtemp()) / "agenda.pptx"
+    opened = next((p for p in app.Presentations if p.Name == deck.name), None)  # a synced file opened in PowerPoint has a URL as FullName
+    if opened is None:
+        try:
+            shutil.copyfile(deck, tmp)
+        except PermissionError:  # locked by someone else's PowerPoint: nothing to read
+            return []
+    pres = opened or app.Presentations.Open(str(tmp), True, False, False)  # open in this PowerPoint: read it as it is
+    try:
+        lay = next((pres.Slides(i).CustomLayout for i in range(1, pres.Slides.Count + 1) if key in pres.Slides(i).CustomLayout.Name), None)
+        if lay is None:
+            return []
+        box = max((sh for sh in lay.Shapes if sh.HasTextFrame and sh.TextFrame.HasText), key=lambda sh: len(sh.TextFrame.TextRange.Text))
+        out = []
+        pat = str((s.get("agenda_layout") or {}).get("month_bump") or "")
+        for k in range(1, box.TextFrame.TextRange.Paragraphs().Count + 1):
+            para = box.TextFrame.TextRange.Paragraphs(k)
+            text = para.Text.replace("\r", "").replace("\u200b", "").strip()
+            if text and text != "前月開催分":
+                out.append((int(para.IndentLevel), bump_month_text(text, pat) if bump and pat else text))
+        return out
+    finally:
+        if opened is None:
+            pres.Close()
+        tmp.unlink(missing_ok=True)
+
+
+def _houpa_check(app, pres, s: dict[str, Any], sec: str, new_date: date, steps: list[str], badges: list, force: bool = False) -> None:
+    """First meeting of the month (houpa_check in fleet.yaml): the 'please check the other meeting's deck' page.
+    The page of an earlier month is brought in (its layout kept); the date and the agenda are rewritten."""
+    cfg = s.get("houpa_check") or {}
+    if not cfg or (new_date.day > 7 and not force):
+        return
+    other = spec(str(cfg.get("from") or ""))
+    when = target_date(other, new_date)
+    base = Path(os.path.expanduser(str(other["dir"])))
+    folder = base / when.strftime("%Y%m%d")
+    decks = sorted(f for f in folder.glob("*.pptx") if not f.name.startswith("~$")) if folder.is_dir() else []
+    bump = False
+    if not decks:  # not made yet: last time's deck, its results month moved on
+        src = source_folder(other, when)
+        decks = _source_decks(src, other) if src else []
+        bump = True
+    if not decks:
+        steps.append("⚠ 法パ資料の確認ページ: 元にする資料がありません")
+        return
+    items = agenda_items(app, decks[0], other, bump)
+    marker = str(cfg.get("marker") or "定例資料確認")
+    # the page of an earlier month: the newest deck of this meeting that has the marker text
+    model = None
+    for f in sorted(Path(os.path.expanduser(str(s["dir"]))).glob("2*/*.pptx"), reverse=True):
+        try:
+            from pptx import Presentation
+
+            for no, sl in enumerate(Presentation(str(f)).slides, 1):
+                if any(sh.has_text_frame and marker in sh.text_frame.text for sh in sl.shapes):
+                    model = (f, no)
+                    break
+        except Exception:  # noqa: BLE001 - a deck that cannot be read: the next one
+            continue
+        if model:
+            break
+    sp = pres.SectionProperties
+    names = [sp.Name(i) for i in range(1, sp.Count + 1)]
+    i = names.index(sec) + 1
+    first, count = sp.FirstSlide(i), sp.SlidesCount(i)
+    if any(pres.Slides(j).Shapes.HasTitle is not None and any(sh.HasTextFrame and sh.TextFrame.HasText and marker in sh.TextFrame.TextRange.Text
+                                                             for sh in pres.Slides(j).Shapes) for j in range(first, first + count)):
+        steps.append("📋 法パ資料の確認ページはもう入っています")
+        return
+    title = str(cfg.get("after_title") or "その他(ご確認・ご共有事項)")
+    after = next((j for j in range(first, first + count) if pres.Slides(j).Shapes.HasTitle
+                  and pres.Slides(j).Shapes.Title.TextFrame.TextRange.Text.strip() == title.strip()), first + count - 1)
+    if not model:
+        steps.append("⚠ 法パ資料の確認ページ: 手本にする過去のページ（「" + marker + "」）が見つかりません")
+        return
+    pres.Slides.InsertFromFile(str(model[0]), after, model[1], model[1])
+    page = pres.Slides(after + 1)
+    box = next((sh for sh in page.Shapes if sh.HasTextFrame and marker in sh.TextFrame.TextRange.Text), None)
+    tr = box.TextFrame.TextRange
+    d = f"{when.month}/{when.day}({WD_JA[when.weekday()]})"
+    paras = [tr.Paragraphs(k) for k in range(1, tr.Paragraphs().Count + 1)]
+    for para in paras:  # the date of the other meeting
+        m = re.search(r"\d{1,2}/\d{1,2}\([月火水木金土日]\)", para.Text)
+        if m:
+            para.Replace(m.group(0), d)
+            break
+    head = next((k for k, para in enumerate(paras, 1) if "想定アジェンダ" in para.Text), None)
+    if head and items:
+        # new lines in the same shape as the old page: ① title<TAB>time for a heading, "N. text" below it
+        lines, n_top, n_sub = [], 0, 0
+        for level, text in items:
+            if level <= 1:
+                n_top, n_sub = n_top + 1, 0
+                label, mins = (text.split("\t")[0].strip(), text.split("\t")[-1].strip()) if "\t" in text else (text, "")
+                lines.append(("top", f"{'①②③④⑤⑥⑦⑧⑨'[n_top - 1]} {label}" + (f"\t{mins}" if mins else "")))
+            else:
+                n_sub += 1
+                lines.append(("sub", f"{n_sub}. {text}"))
+        old = [k for k in range(head + 1, tr.Paragraphs().Count + 1) if tr.Paragraphs(k).Text.strip()]
+        kind = lambda k: "top" if re.match(r"\s*[①-⑨]", tr.Paragraphs(k).Text) else "sub"  # noqa: E731
+        pattern = {kd: next((k for k in old if kind(k) == kd), None) for kd in ("top", "sub")}
+
+        def put(k: int, text: str) -> None:  # replace a paragraph's text, keeping its format (indent, tabs)
+            para = tr.Paragraphs(k)
+            body = para.Text.rstrip("\r")
+            lead = len(body) - len(body.lstrip(" \u3000\t"))  # the old page indents some lines with spaces
+            old_sep = re.search(r"\t+", body[lead:])
+            if old_sep and "\t" in text:  # the time stays in the old page's column: its own run of tabs
+                label, mins = text.split("\t", 1)
+                text = label + old_sep.group(0) + mins.strip("\t")
+            para.Characters(lead + 1, len(body) - lead).Text = text
+
+        for i, (kd, text) in enumerate(lines):
+            if i < len(old):
+                put(old[i], text)
+            else:  # more lines than the old page: a new paragraph after the last one, formatted like it
+                tr.Paragraphs(old[-1] if not lines[:i] else tr.Paragraphs().Count).InsertAfter("\r" + text)
+        for k in reversed(old[len(lines):]):  # fewer lines: the rest goes
+            tr.Paragraphs(k).Delete()
+    steps.append(f"📋 法パ・CG定例の資料確認ページを追加（{d} 開催・アジェンダ {len(items)} 行・手本 {model[0].parent.name} の {model[1]} 枚目）"
+                 + ("（法パの今月分の資料がまだ無いので、前回の資料の月を進めた）" if bump else ""))
+    badges.append((page, "要確認: 法パ資料の確認ページ（内野さん）"))
+
+
+def add_houpa_check(spec_id: str) -> dict[str, Any]:
+    """On this week's deck already made: add the page (even when this is not the first week, it is asked for)."""
+    import pythoncom
+    import win32com.client
+
+    s = spec(spec_id)
+    target = target_date(s)
+    steps: list[str] = []
+    for d in _this_week_deck(s):
+        with _lock:
+            pythoncom.CoInitialize()
+            app = win32com.client.Dispatch("PowerPoint.Application")
+            already = next((p for p in app.Presentations if p.Name == d.name), None)  # synced files: FullName is a URL
+            pres = already or app.Presentations.Open(str(d), False, False, False)
+            try:
+                badges: list = []
+                _houpa_check(app, pres, s, str(s.get("current_section") or target.strftime("%Y%m%d")), target, steps, badges, force=True)
+                for k, (sl, text) in enumerate(badges):
+                    _badge(pres, sl, text, k)
+                pres.Save()
+            finally:
+                if not already:
+                    pres.Close()
+                if app.Presentations.Count == 0:
+                    app.Quit()
+                pythoncom.CoUninitialize()
+    return {"steps": steps}
+
+
+def update_agenda(spec_id: str) -> dict[str, Any]:
+    """On a deck already made: the agenda layout step only (it skips when the layout is already this month's)."""
+    import pythoncom
+    import win32com.client
+
+    s = spec(spec_id)
+    target = target_date(s)
+    steps: list[str] = []
+    for d in _this_week_deck(s):
+        with _lock:
+            pythoncom.CoInitialize()
+            app = win32com.client.Dispatch("PowerPoint.Application")
+            already = next((p for p in app.Presentations if p.Name == d.name), None)  # synced files: FullName is a URL
+            pres = already or app.Presentations.Open(str(d), False, False, False)
+            try:
+                badges: list = []
+                _agenda_layout(pres, s, str(s.get("current_section") or target.strftime("%Y%m%d")), target, steps, badges)
+                for k, (sl, text) in enumerate(badges):
+                    _badge(pres, sl, text, 1 + k)
+                pres.Save()
+            finally:
+                if not already:
+                    pres.Close()
+                if app.Presentations.Count == 0:
+                    app.Quit()
+                pythoncom.CoUninitialize()
+    return {"steps": steps}
+
+
 def remove_badges(spec_id: str) -> dict[str, Any]:
     """🧽: take every badge off this week's deck (before the meeting)."""
     import pythoncom
@@ -654,7 +916,7 @@ def remove_badges(spec_id: str) -> dict[str, Any]:
         app = win32com.client.Dispatch("PowerPoint.Application")
         try:
             for d in decks:
-                already = next((p for p in app.Presentations if Path(p.FullName) == d), None)
+                already = next((p for p in app.Presentations if p.Name == d.name), None)  # synced files: FullName is a URL
                 pres = already or app.Presentations.Open(str(d), False, False, False)
                 for slide in pres.Slides:
                     for i in range(slide.Shapes.Count, 0, -1):
@@ -791,6 +1053,8 @@ def edit_deck(path: Path, old: str, new: str, s: dict[str, Any], todo: dict[str,
                     tr.Replace(m, f"{new_date.year % 100:02d}年{new_date.month}月度")
         steps.append(f"📅 表紙の日付 → {_jp(new_date)}" if fixed else "⚠ 表紙に「YYYY年M月D日」の日付が見つかりませんでした")
         badges: list[tuple[Any, str]] = [(cover, "更新済み: 日付")] if fixed else []
+        _agenda_layout(pres, s, new_name, new_date, steps, badges)
+        _houpa_check(app, pres, s, new_name, new_date, steps, badges)
         _finish(pres, s, new, todo, badges, steps)
         pres.Save()
     finally:
