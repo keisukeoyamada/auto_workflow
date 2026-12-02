@@ -755,6 +755,7 @@ def _houpa_check(app, pres, s: dict[str, Any], sec: str, new_date: date, steps: 
     if not cfg or (new_date.day > 7 and not force):
         return
     other = spec(str(cfg.get("from") or ""))
+    oname = str(other.get("name") or "別の定例")
     when = target_date(other, new_date)
     base = Path(os.path.expanduser(str(other["dir"])))
     folder = base / when.strftime("%Y%m%d")
@@ -765,7 +766,7 @@ def _houpa_check(app, pres, s: dict[str, Any], sec: str, new_date: date, steps: 
         decks = _source_decks(src, other) if src else []
         bump = True
     if not decks:
-        steps.append("⚠ 法パ資料の確認ページ: 元にする資料がありません")
+        steps.append(f"⚠ {oname}の資料確認ページ: 元にする資料がありません")
         return
     items = agenda_items(app, decks[0], other, bump)
     marker = str(cfg.get("marker") or "定例資料確認")
@@ -789,13 +790,13 @@ def _houpa_check(app, pres, s: dict[str, Any], sec: str, new_date: date, steps: 
     first, count = sp.FirstSlide(i), sp.SlidesCount(i)
     if any(pres.Slides(j).Shapes.HasTitle is not None and any(sh.HasTextFrame and sh.TextFrame.HasText and marker in sh.TextFrame.TextRange.Text
                                                              for sh in pres.Slides(j).Shapes) for j in range(first, first + count)):
-        steps.append("📋 法パ資料の確認ページはもう入っています")
+        steps.append(f"📋 {oname}の資料確認ページはもう入っています")
         return
     title = str(cfg.get("after_title") or "その他(ご確認・ご共有事項)")
     after = next((j for j in range(first, first + count) if pres.Slides(j).Shapes.HasTitle
                   and pres.Slides(j).Shapes.Title.TextFrame.TextRange.Text.strip() == title.strip()), first + count - 1)
     if not model:
-        steps.append("⚠ 法パ資料の確認ページ: 手本にする過去のページ（「" + marker + "」）が見つかりません")
+        steps.append(f"⚠ {oname}の資料確認ページ: 手本にする過去のページ（「{marker}」）が見つかりません")
         return
     pres.Slides.InsertFromFile(str(model[0]), after, model[1], model[1])
     page = pres.Slides(after + 1)
@@ -841,9 +842,9 @@ def _houpa_check(app, pres, s: dict[str, Any], sec: str, new_date: date, steps: 
                 tr.Paragraphs(old[-1] if not lines[:i] else tr.Paragraphs().Count).InsertAfter("\r" + text)
         for k in reversed(old[len(lines):]):  # fewer lines: the rest goes
             tr.Paragraphs(k).Delete()
-    steps.append(f"📋 法パ・CG定例の資料確認ページを追加（{d} 開催・アジェンダ {len(items)} 行・手本 {model[0].parent.name} の {model[1]} 枚目）"
-                 + ("（法パの今月分の資料がまだ無いので、前回の資料の月を進めた）" if bump else ""))
-    badges.append((page, "要確認: 法パ資料の確認ページ（内野さん）"))
+    steps.append(f"📋 {oname}の資料確認ページを追加（{d} 開催・アジェンダ {len(items)} 行・手本 {model[0].parent.name} の {model[1]} 枚目）"
+                 + (f"（{oname}の今月分の資料がまだ無いので、前回の資料の月を進めた）" if bump else ""))
+    badges.append((page, str(cfg.get("badge") or f"要確認: {oname}の資料確認ページ")))
 
 
 def add_houpa_check(spec_id: str) -> dict[str, Any]:
