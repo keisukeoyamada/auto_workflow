@@ -32,7 +32,13 @@ def test_deck_allow_list_and_composed_names(roots, tmp_path):
 
 def test_start_writes_the_job_and_starts_zuhan(roots, monkeypatch):
     started = {}
-    monkeypatch.setattr(ui, "spawn_agent", lambda name, force=False, extra_args=None: started.update(name=name, extra=extra_args[-1]) or object())
+
+    class Done:  # a finished process: later checks (_is_running) must not see a running Zuhan
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(ui, "_spawned", {})  # keep the shared process table of other tests untouched
+    monkeypatch.setattr(ui, "spawn_agent", lambda name, force=False, extra_args=None: started.update(name=name, extra=extra_args[-1]) or Done())
     with pytest.raises(ValueError):
         ui.slidereq_start({"text": " ", "deck": str(next(roots.iterdir()))})
     r = ui.slidereq_start({"text": "Sample schedule", "deck": str(next(roots.iterdir())), "model_slide": 10,
