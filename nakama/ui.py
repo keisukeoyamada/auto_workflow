@@ -3184,6 +3184,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/docs/suggest":
             from . import procdocs
             self._dispatch(lambda: {"docs": procdocs.suggest(q.get("name", "")), "roots": [str(r) for r in procdocs.roots()]})
+        elif url.path == "/api/routines/schedule_preview":
+            from . import routines
+            self._dispatch(lambda: routines.schedule_preview(q.get("text", ""), _month_or_current(q.get("month", ""))))
         elif url.path == "/api/docs/browse":
             from . import procdocs
             self._dispatch(lambda: procdocs.browse(q.get("path", "")))
@@ -3502,6 +3505,9 @@ class _Handler(BaseHTTPRequestHandler):
             from . import routines
             self._dispatch(lambda: routines.set_assignee(str(body.get("id", "")), str(body.get("assignee", "")),
                                                          str(body.get("month") or "")))
+        elif url.path == "/api/routines/schedule":
+            from . import routines
+            self._dispatch(lambda: routines.set_schedule(str(body.get("id", "")), str(body.get("text", ""))))
         elif url.path == "/api/routines/docs":
             from . import routines
             self._dispatch(lambda: {"docs": routines.set_docs(str(body.get("id", "")), str(body.get("path", "")),

@@ -230,14 +230,20 @@ __NAKAMA_ICON_HEAD__
   #chatpanel textarea { min-height: 70px; }
   header .chatbtn { margin-left: auto; font-size: 16px; }
   /* routine month grid */
-  table.rgrid { border-collapse: collapse; font-size: 11.5px; }
-  table.rgrid th, table.rgrid td { border: 1px solid var(--line); padding: 2px 3px; text-align: center; min-width: 26px; }
-  table.rgrid th.nm, table.rgrid td.nm { text-align: left; min-width: 180px; position: sticky; left: 0; background: var(--panel); z-index: 1; }
-  table.rgrid .we { background: var(--code); color: var(--muted); }
-  table.rgrid .hol { background: var(--off); color: var(--bad); }
-  table.rgrid .win { background: var(--accent-soft); } table.rgrid .win.done { background: rgba(31, 138, 76, .22); }
-  table.rgrid .win.skip { background: var(--code); } table.rgrid .today { outline: 2px solid var(--accent); outline-offset: -2px; }
-  table.rgrid td.nm { cursor: pointer; } table.rgrid tr.sel td.nm { color: var(--accent); font-weight: 600; }
+  /* routine calendar: a white sheet in both themes (as the WBS gantt) for legibility */
+  .rgrid-sheet { background: #fff; color: #1d2330; border: 1px solid #d0d5dd; border-radius: 10px; }
+  table.rgrid { border-collapse: collapse; font-size: 11.5px; background: #fff; color: #1d2330; }
+  table.rgrid th, table.rgrid td { border: 1px solid #dfe3e8; padding: 2px 3px; text-align: center; min-width: 26px; color: #1d2330; }
+  table.rgrid th { background: #f3f5f8; font-weight: 600; }
+  table.rgrid th.nm, table.rgrid td.nm { text-align: left; min-width: 190px; position: sticky; left: 0; background: #fff; z-index: 1; }
+  table.rgrid th.nm { background: #f3f5f8; }
+  table.rgrid .we { background: #eef0f3; color: #8a93a3; }
+  table.rgrid .hol { background: #fde4e1; color: #b42318; }
+  table.rgrid td.win { background: #cfe0fb; color: #1849a9; font-weight: 600; } table.rgrid td.win.done { background: #c8ecd6; color: #146c3c; }
+  table.rgrid td.win.skip { background: #e4e7ec; color: #667085; } table.rgrid .today { outline: 2px solid #2f6fde; outline-offset: -2px; }
+  table.rgrid td.nm { cursor: pointer; } table.rgrid tr.sel td.nm { color: #1849a9; font-weight: 600; background: #f0f5ff; }
+  table.rgrid .bd { display: block; font-size: 10px; color: #475467; font-weight: 600; } table.rgrid th.hol .bd, table.rgrid th.we .bd { color: #98a2b3; }
+  table.rgrid td.nm .cal-legend { color: #475467; } table.rgrid select.r-who { background: #fff; color: #1d2330; border: 1px solid #d0d5dd; }
   .src { font-size: 14px; } .notebox { margin-top: 6px; } .notebox .n { border-left: 2px solid var(--line); padding: 2px 8px; margin: 4px 0; font-size: 12.5px; white-space: pre-wrap; }
   .notebox .n .when { color: var(--muted); font-size: 11px; display: block; }
   /* timesheet: stacked month bars (in-hours + overtime; actual = solid, forecast = light + dashed) */
@@ -305,8 +311,11 @@ __NAKAMA_ICON_HEAD__
   .sq .tablewrap, .esc .tablewrap, .card.small .tablewrap, .ndetail .tablewrap { max-height: none; overflow: visible; }
   table tr:first-child > th { position: sticky; top: 0; z-index: 2; background: var(--panel); box-shadow: 0 1px 0 var(--line); }
   table.cal tr:first-child > th.name, table.rgrid tr:first-child > th.nm { z-index: 4; left: 0; }
-  table.rgrid tr:first-child > th.we, table.cal tr:first-child > th.we { background: var(--code); }
-  table.rgrid tr:first-child > th.hol { background: var(--off); }
+  table.cal tr:first-child > th.we { background: var(--code); }
+  table.rgrid tr:first-child > th { background: #f3f5f8; color: #1d2330; box-shadow: 0 1px 0 #dfe3e8; }
+  table.rgrid tr:first-child > th.we { background: #eef0f3; color: #8a93a3; }
+  table.rgrid tr:first-child > th.today { background: #dbe7fb; }
+  table.rgrid tr:first-child > th.hol { background: #fde4e1; }
   td.due.pick { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
   td.due.pick:hover { color: var(--accent); }
   /* compact WBS */
@@ -4278,12 +4287,12 @@ async function renderRoutine() {
   catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   state.rmonth = m.month;
   const today = todayIso();
-  const head = m.days.map(d => `<th class="${d.weekend ? "we" : ""} ${d.holiday ? "hol" : ""} ${d.date === today ? "today" : ""}" title="${esc(d.holiday)}">${d.day}<br>${esc(d.wd)}<br>${d.bd ? d.bd : "-"}</th>`).join("");
+  const head = m.days.map(d => `<th class="${d.weekend ? "we" : ""} ${d.holiday ? "hol" : ""} ${d.date === today ? "today" : ""}" title="${esc(d.holiday || (d.bd ? `第${d.bd}営業日` : "営業日ではない"))}">${d.day}<br>${esc(d.wd)}<span class="bd">${d.bd ? d.bd + "営" : "-"}</span></th>`).join("");
   const rows = m.rows.map(r => {
     const inWin = d => r.windows.some(([a, b]) => a <= d && d <= b);
     const cells = m.days.map(d => {
       const w = inWin(d.date);
-      return `<td class="${d.weekend ? "we" : ""} ${d.holiday ? "hol" : ""} ${w ? "win " + r.status : ""} ${d.date === today ? "today" : ""}">${w && r.status === "done" ? "✓" : w ? "●" : ""}</td>`;
+      return `<td class="${d.weekend ? "we" : ""} ${d.holiday ? "hol" : ""} ${w ? "win " + r.status : ""} ${d.date === today ? "today" : ""}" title="${w && d.bd ? `第${d.bd}営業日` : ""}">${w && r.status === "done" ? "✓" : w ? (d.bd || "●") : ""}</td>`;
     }).join("");
     const [label, cls] = R_STATUS[r.status] || [r.status, ""];
     const opts = (m.assignees || []).concat(r.assignee && !(m.assignees || []).includes(r.assignee) ? [r.assignee] : []);
@@ -4301,8 +4310,8 @@ async function renderRoutine() {
       <button class="btn" data-rmonth="${shift(1)}">▶</button>
       <label style="font-weight:400;font-size:12px;margin-left:8px;cursor:pointer" title="オフ＝以後ずっと（ルーティンの担当を変える）"><input type="checkbox" id="r-whomonth" ${state.rWhoMonth ? "checked" : ""}> 担当の変更はこの月だけ</label>
       <label style="font-weight:400;font-size:12px;margin-left:8px;cursor:pointer"><input type="checkbox" id="r-all" ${state.rall ? "checked" : ""}> 他の人の担当も表示</label></span></h2>
-      <div class="tablewrap"><table class="rgrid"><tr><th class="nm">作業（日付の下は営業日）</th>${head}</tr>${rows || `<tr><td class="nm">対象なし</td></tr>`}</table></div>
-      <div class="cal-legend"><span>● 実施枠　✓ 完了</span><span style="color:var(--bad)">■ 祝日</span><span>灰 = 土日</span><span>作業名を押すと詳細・状態・メモ</span>
+      <div class="tablewrap rgrid-sheet"><table class="rgrid"><tr><th class="nm">作業（日付・曜日の下は営業日）</th>${head}</tr>${rows || `<tr><td class="nm">対象なし</td></tr>`}</table></div>
+      <div class="cal-legend"><span>青のマス＝実施枠（数字はその日の営業日）　✓ 完了</span><span style="color:var(--bad)">■ 祝日</span><span>灰 = 土日</span><span>作業名を押すと詳細・状態・メモ</span>
         <span>定義の編集は設定タブの routines.json</span></div></div>
     <div class="card" id="rdetail"><div class="empty">左上の表で作業名を押してください</div></div>
     <div class="cal-legend">祝日・会社休日は 設定 > 祝日・会社休日 タブで編集します。</div>
@@ -4324,6 +4333,10 @@ async function openRoutine(id) {
     ${r.manual ? `<div class="cal-legend">手順: ${esc(r.manual)}</div>` : ""}${r.note ? `<div class="cal-legend">備考: ${esc(r.note)}</div>` : ""}
     <h3 style="margin:10px 0 4px">📖 手順書</h3><div id="rdocs"></div>
     <div style="margin:8px 0">${btns}</div>
+    <div class="row" style="margin:4px 0;flex-wrap:wrap;gap:6px"><span class="cal-legend" style="margin:0">予定営業日（以後ずっと）:</span>
+      <input id="r-sched" value="${esc(r.schedule)}" placeholder="例: 1-3営業日 / 5営業日 / 毎週月曜 / 月末" style="width:200px">
+      <button class="btn" id="r-sched-prev">今月の枠を見る</button><button class="btn primary" id="r-sched-save">保存</button>
+      <span class="cal-legend" id="r-sched-out" style="margin:0"></span></div>
     <div class="row" style="margin:4px 0"><span class="cal-legend" style="margin:0">この月の期日を変える:</span>
       <input type="date" id="r-due" value="${esc((r.windows[0] || [])[1] || "")}"><button class="btn" id="r-due-save">変更</button>
       <button class="btn" id="r-due-reset" title="規則どおりに戻す">戻す</button></div>
@@ -4332,6 +4345,19 @@ async function openRoutine(id) {
     <div class="notebox" id="notebox"></div>`;
   loadRoutineScript(r.id);
   renderRoutineDocs(r);
+  const schedOut = document.getElementById("r-sched-out");
+  const fmtWin = w => w.map(([a, b]) => a === b ? a.slice(5) : a.slice(5) + "〜" + b.slice(5)).join(" / ") || "なし";
+  document.getElementById("r-sched-prev").addEventListener("click", async () => {
+    try { const p = await api(`/api/routines/schedule_preview?text=${encodeURIComponent(document.getElementById("r-sched").value)}&month=${state.rmonth}`);
+          schedOut.textContent = `${p.rule_text}・${state.rmonth} の枠: ${fmtWin(p.windows)}`; }
+    catch (e) { schedOut.textContent = e.message; }
+  });
+  document.getElementById("r-sched-save").addEventListener("click", async () => {
+    const text = document.getElementById("r-sched").value.trim();
+    try { const x = await api("/api/routines/schedule", { id: r.id, text }); toast(`予定営業日を「${x.schedule_text}」（${x.rule_text}）にしました`);
+          await renderRoutine(); openRoutine(r.id); }
+    catch (e) { toast(e.message); }
+  });
   api(`/api/routines/history?id=${encodeURIComponent(r.id)}&month=${state.rmonth}`).then(h => {
     const el = document.getElementById("rhist"); if (!el) return;
     el.innerHTML = `<div class='tablewrap'><table><tr><th>月</th><th>状態</th><th>期日の変更</th><th>メモ</th></tr>${h.history.map(x => `<tr>

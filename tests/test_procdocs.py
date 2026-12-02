@@ -83,3 +83,12 @@ def test_browse_stays_inside_the_roots(docs, tmp_path):
     assert [c["name"] for c in ops["crumbs"]][-1] == "ops" and ops["parent"] == str(docs.resolve())
     with pytest.raises(procdocs.DocError):
         procdocs.browse(str(tmp_path))
+
+
+def test_schedule_change(rt):
+    assert routines.schedule_preview("末5-月末", "2026-12")["windows"][0][1] == "2026-12-31"
+    r = routines.set_schedule("r2", "1-3営業日")
+    assert r["schedule_text"] == "1-3営業日" and routines.month_view("2026-12", mine_only=False)["rows"]
+    assert next(x for x in routines.load_routines() if x["id"] == "r2")["rule"] == {"type": "monthly", "windows": [[1, 3]]}
+    with pytest.raises(ValueError):
+        routines.set_schedule("r2", "そのうち")  # unreadable: refused, nothing saved

@@ -55,6 +55,10 @@ def parse_schedule(text: str) -> dict[str, Any]:
         if part.startswith("月末"):
             windows.append([-1, -1])
             continue
+        m = re.fullmatch(r"末(\d+)[-~〜～]月末営?業?日?", part)  # the last N business days
+        if m:
+            windows.append([-int(m.group(1)), -1])
+            continue
         m = re.fullmatch(r"(\d+)[-~〜～](\d+)営?業?日?", part)
         if m:
             windows.append([int(m.group(1)), int(m.group(2))])
@@ -190,6 +194,31 @@ def set_assignee(routine_id: str, assignee: str, month: str = "") -> dict[str, A
     r["mine"] = any(n in me for n in _people(assignee))
     save_routines(rows)
     return {"id": routine_id, "assignee": assignee, "mine": r["mine"]}
+
+
+def schedule_preview(text: str, month: str) -> dict[str, Any]:
+    """What a schedule text means and its windows in a month (shown before saving)."""
+    y, m = (int(x) for x in month.split("-"))
+    rule = parse_schedule(text)
+    return {"rule": rule, "rule_text": describe(rule),
+            "windows": [[a.isoformat(), b.isoformat()] for a, b in occurrences(rule, y, m)]}
+
+
+def set_schedule(routine_id: str, text: str) -> dict[str, Any]:
+    """New planned business days (e.g. "1-3営業日", "毎週月曜", "末5-月末") from now on: routines.json."""
+    text = str(text or "").strip()[:60]
+    if not text:
+        raise ValueError("実施日を入れてください（例: 1-3営業日、毎週月曜、月末）")
+    rule = parse_schedule(text)
+    if rule.get("type") == "adhoc" and text not in ("随時", "-"):
+        raise ValueError(f"「{text}」を実施日として読めませんでした（例: 1-3営業日、5営業日、毎週月曜、月末、6営業日以降）")
+    rows = load_routines()
+    r = next((x for x in rows if x["id"] == routine_id), None)
+    if r is None:
+        raise ValueError("unknown routine")
+    r["schedule_text"], r["rule"] = text, rule
+    save_routines(rows)
+    return {"id": routine_id, "schedule_text": text, "rule_text": describe(rule)}
 
 
 def set_docs(routine_id: str, path: str, add: bool = True) -> list[str]:
