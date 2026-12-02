@@ -2493,6 +2493,8 @@ GUEST_TAB_APIS: dict[str, tuple[str, ...]] = {
     "rongo": ("/api/rongo",),
     "devreq": ("/api/devreq",),  # family requests only (devreq.for_family / update(guest=True))
     "kaji": ("/api/kaji",),  # chore whiteboard: the family uploads the photo and edits the board too
+    "askai": ("/api/askai",),  # 調べ物: shared Family threads, read-only (POST is refused for guests)
+    "fhome": ("/api/askai",),  # Family home: the same shared threads
 }
 
 # ---------- app icon (favicon / apple-touch-icon): the owner picks a preset or uploads one image ----------
@@ -3153,6 +3155,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/playbook":
             from . import playbooks
             self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
+        elif url.path == "/api/askai":  # q170: a space's threads (a guest sees shared Family ones only)
+            from . import askai
+            self._dispatch(lambda: askai.listing(q.get("space", ""), guest=self._role() == "guest"))
+        elif url.path == "/api/askai/thread":
+            from . import askai
+            self._dispatch(lambda: askai.get(q.get("id", ""), guest=self._role() == "guest"))
         elif url.path == "/api/tasks/all":
             self._dispatch(lambda: unified_tasks(q.get("done") == "1", q.get("month", "")))
         elif url.path == "/api/note/raw":
@@ -3578,6 +3586,20 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/workplan/apply_actuals":
             from .work import workplan
             self._dispatch(lambda: workplan.apply_actuals(str(body.get("date", ""))[:10], dict(body.get("values") or {})))
+        elif url.path.startswith("/api/askai/"):  # q170: asking / saving / sharing is the owner's
+            from . import askai
+            sub, tid = url.path[len("/api/askai/"):], str(body.get("id", ""))
+            if self._role() == "guest":
+                self._send(403, {"error": "forbidden for this login"})
+            elif sub == "ask":
+                self._dispatch(lambda: askai.ask(str(body.get("space", "")), str(body.get("text", "")), tid))
+            elif sub == "update":
+                self._dispatch(lambda: askai.update(tid, saved=body.get("saved"), shared=body.get("shared"),
+                                                    title=None if body.get("title") is None else str(body["title"])))
+            elif sub == "delete":
+                self._dispatch(lambda: askai.delete(tid))
+            else:
+                self._send(404, {"error": "not found"})
         elif url.path == "/api/workplan/apply_gaps":
             from .work import workplan
             self._dispatch(lambda: workplan.apply_gaps(str(body.get("month", ""))[:7]))

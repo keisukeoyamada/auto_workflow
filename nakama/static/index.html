@@ -38,6 +38,7 @@ __NAKAMA_ICON_HEAD__
   .flash-jump { outline: 2px solid var(--warn); }
   nav .badge { cursor: pointer; background: var(--bad); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; margin-left: 4px; }
   main { padding: 12px 20px 40px; }
+  #askhost { padding: 12px 20px 0; } #askhost:empty { display: none; } #askhost .card { margin-bottom: 0; }
   .tabdesc { padding: 10px 20px 0; color: var(--muted); font-size: 13px; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
   .tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; cursor: pointer; }
@@ -381,6 +382,12 @@ __NAKAMA_ICON_HEAD__
   .kj-histbox > summary { cursor: pointer; }
   .kj-histbox > summary::marker { content: "▸ "; }
   .kj-histbox[open] > summary::marker { content: "▾ "; }
+  /* askai: AI に聞く / 調べ物 */
+  .ask-q { background: var(--panel2, rgba(127,127,127,.12)); border-radius: 8px; padding: 6px 10px; margin: 8px 0 4px; white-space: pre-wrap; }
+  .ask-a { padding: 2px 4px 6px; }
+  .ask-in { display: flex; gap: 8px; align-items: flex-end; }
+  .ask-in textarea { flex: 1; min-height: 44px; }
+  .ask-list button.linkish { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 2px 0; text-align: left; font: inherit; }
   /* kaji: the chore whiteboard (rows = chores, columns = Mon..Sun + Done), drawn like the real board */
   .kj-top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; align-items: start; }
   @media (max-width: 1000px) { .kj-top { grid-template-columns: minmax(0, 1fr); } }
@@ -603,7 +610,7 @@ __NAKAMA_ICON_HEAD__
   .tiles.home-tiles .tile { aspect-ratio: 1 / 1; min-width: 0; overflow: hidden; padding: 8px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
   .tiles.home-tiles .tile .label { font-size: 12px; line-height: 1.25; max-width: 100%; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .tiles.home-tiles .tile .value { font-size: 26px; line-height: 1.2; max-width: 100%; overflow: hidden; }
-  main { padding: 16px 24px 48px; } .dash { gap: 20px; }
+  main { padding: 16px 24px 48px; } #askhost { padding: 16px 24px 0; } .dash { gap: 20px; }
   nav button { border-radius: 999px; padding: 6px 14px; } nav button.active { background: var(--accent-soft); }
   nav.sub button { border-radius: 999px; }
   th { font-weight: 500; letter-spacing: .02em; } td, th { border-bottom-color: color-mix(in srgb, var(--line) 60%, transparent); }
@@ -624,7 +631,7 @@ __NAKAMA_ICON_HEAD__
     input, select, textarea { font-size: 16px; }  /* iPhone Safari zooms in on smaller fields */
     #nav, .navwrap > nav { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
     #nav button { flex: none; white-space: nowrap; }
-    main { padding-left: 12px; padding-right: 12px; }
+    main { padding-left: 12px; padding-right: 12px; } #askhost { padding-left: 12px; padding-right: 12px; }
     .card { padding: 14px; }
     .card h2 .right { float: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
     .card h2 .right > * { margin-left: 0 !important; }
@@ -832,6 +839,7 @@ __NAKAMA_ICON_HEAD__
 <div id="nav" class="navwrap"></div>
 <div id="deploybar"></div>
 <div id="desc" class="tabdesc"></div>
+<div id="askhost"></div>
 <main id="main"></main>
 <footer id="sysinfo"></footer>
 <div id="toast"></div>
@@ -956,6 +964,8 @@ const TABS = [
   { id: "timesheet", label: "勤務表", desc: "勤務表のスクショ（半月分）を貼ると、実働・残業を月ごとに集計。営業日から先の月の予測（15P / 30P 別も）。報告用の 1 行と Excel 出力。" },
   { id: "workplan", label: "稼働予定/実績", desc: "共有の作業実績 Excel の自分の行: 今日の予定（前日をもとに）・実績（勤怠の実働に合わせた案）・差異・タスク別の集計。OK で Excel に書き込み、または貼り付け用をコピー。" },
   { id: "pay", label: "給与", desc: "勤務表の残業から、残業代の見込み（実績分・予測込み）を月ごとに。" },
+  { id: "askai", label: "調べ物", desc: "ホームの「AI に聞く」で保存したもの。開いて続けて質問（深掘り）できる。Family では家族に見せるかを選べる。" },
+  { id: "fhome", label: "ホーム", desc: "家族のホーム。AI に聞く欄と、家事・クレジット精算への入口。" },
   { id: "personal", label: "概要", desc: "個人用の機能の置き場所。fleet.yaml で有効にした機能がここに並ぶ。" },
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
   { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。磁石を置いて計画し、やったら Done 列へずらして K / Y を記入。誰がいつ更新したかは更新履歴に残る（fleet.yaml の kaji で有効化）。" },
@@ -990,11 +1000,11 @@ const GROUPS = [
   { id: "g-team", label: "勤怠", tabs: ["attendance", "overtime", "timesheet", "workplan"] },
   { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks", "deckprep", "slidereq"] },
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
-  { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
+  { id: "g-rec", label: "記録", tabs: ["askai", "reports", "knowledge", "costs", "log"] },
   // Personal / Family: a group whose tabs are all off (fleet.yaml) is not shown at all.
-  { id: "g-personal", label: "ホーム", tabs: ["personal", "rongo"] },
+  { id: "g-personal", label: "ホーム", tabs: ["personal", "askai", "rongo"] },
   { id: "g-ptask", label: "タスク", tabs: ["tasks", "completed", "note", "vault", "routine"] },  // same task tabs as Work, own data
-  { id: "g-family", label: "家族", tabs: ["kaji", "credit"] },
+  { id: "g-family", label: "家族", tabs: ["fhome", "askai", "kaji", "credit"] },
   { id: "g-sys", label: "設定", tabs: ["settings", "holidays", "devreq", "guide"] },
 ];
 // Three spaces on top, their groups below. The server says which spaces this instance serves
@@ -1002,7 +1012,7 @@ const GROUPS = [
 const SPACES = [
   { id: "work", label: "Work", icon: "💼", home: "home", groups: ["g-home", "g-work", "g-inbox", "g-team", "g-meet", "g-sales", "g-rec"] },
   { id: "personal", label: "Personal", icon: "🌱", home: "personal", groups: ["g-personal", "g-ptask"] },
-  { id: "family", label: "Family", icon: "🏡", home: "kaji", groups: ["g-family"] },
+  { id: "family", label: "Family", icon: "🏡", home: "fhome", groups: ["g-family"] },
 ];
 const COMMON_GROUPS = ["g-sys"];  // settings / requests / guide: in every space
 const served = () => { const s = (state.overview || {}).spaces; return Array.isArray(s) && s.length ? s : SPACES.map(x => x.id); };
@@ -3323,6 +3333,145 @@ async function openVaultFile(rel) {
   v.dataset.raw = f.text;
 }
 // ---------- rongo: the Analects, one chapter a day ----------
+// ---------- q170: AI に聞く (each space's home) / 調べ物 (saved threads) ----------
+// The ask card lives in #askhost (outside #main), so the home's own re-renders keep the typed text and the open thread.
+const ASK_HOMES = { home: "work", personal: "personal", fhome: "family" };
+state.ask = state.ask || {};   // space -> { tid, list }
+function askLinkify(html) { return html.replace(/(https?:\/\/[^\s<)」]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>'); }
+function askTurns(t) {
+  const turns = (t.turns || []).map(m => m.role === "user" ? `<div class="ask-q">🙋 ${esc(m.text)}</div>`
+    : `<div class="ask-a md">${askLinkify(renderMarkdown(m.text))}</div>`).join("");
+  const wait = t.status === "thinking" ? `<div class="cal-legend">🤔 調べています…（Web 検索ありだと 1〜2 分かかることがあります）</div>` : "";
+  const err = t.status === "error" ? `<div class="cal-legend" style="color:var(--bad)">${esc(t.error || "失敗しました")}</div>` : "";
+  return turns + wait + err;
+}
+function askActions(t, owner) {
+  if (!owner) return "";
+  return `<div class="row" style="margin-top:6px;gap:8px;flex-wrap:wrap">
+    <button class="btn" data-ask="save">${t.saved ? "📁 調べ物から外す" : "📁 調べ物に保存"}</button>
+    ${t.space === "family" ? `<label class="cal-legend" style="margin:0;cursor:pointer"><input type="checkbox" data-ask="share" ${t.shared ? "checked" : ""}> 家族にも見せる</label>` : ""}
+    <button class="btn" data-ask="rename">✎ タイトル</button>
+    <button class="btn" data-ask="delete">🗑</button></div>`;
+}
+// One thread view + the follow-up box, wired inside `box` (used by the home card and by the 調べ物 tab).
+function askThreadBox(box, t, { owner = true, onChange = () => {} } = {}) {
+  box.innerHTML = `<div class="nhead"><strong>${esc(t.title || "")}</strong>${t.saved ? ' <span class="pill ok">調べ物</span>' : ""}${t.shared ? ' <span class="pill">家族に共有</span>' : ""}</div>
+    <div class="ask-turns">${askTurns(t)}</div>${askActions(t, owner)}
+    ${owner ? `<div class="ask-in" style="margin-top:8px"><textarea data-ask="follow" placeholder="続けて質問（深掘り）… Ctrl+Enter で送信" ${t.status === "thinking" ? "disabled" : ""}></textarea>
+      <button class="btn primary" data-ask="send" ${t.status === "thinking" ? "disabled" : ""}>続けて聞く</button></div>` : ""}`;
+  const call = async (path, body) => { try { return await api(path, body); } catch (e) { toast(e.message); return null; } };
+  box.onclick = async e => {
+    const b = e.target.closest("[data-ask]"); if (!b || b.tagName === "TEXTAREA" || b.type === "checkbox") return;
+    const k = b.dataset.ask;
+    if (k === "save") { const r = await call("/api/askai/update", { id: t.id, saved: !t.saved }); if (r) { toast(r.saved ? "調べ物に保存しました" : "調べ物から外しました"); onChange(r); } }
+    else if (k === "rename") { const v = prompt("タイトル", t.title || ""); if (v) { const r = await call("/api/askai/update", { id: t.id, title: v }); if (r) onChange(r); } }
+    else if (k === "delete") { if (confirm("この質問と回答を削除しますか？")) { if (await call("/api/askai/delete", { id: t.id })) onChange(null); } }
+    else if (k === "send") {
+      const ta = box.querySelector('[data-ask="follow"]'), text = ta.value.trim(); if (!text) return;
+      const r = await call("/api/askai/ask", { space: t.space, id: t.id, text }); if (r) onChange(r);
+    }
+  };
+  box.onchange = async e => {
+    if (e.target.dataset.ask !== "share") return;
+    const r = await call("/api/askai/update", { id: t.id, shared: e.target.checked }); if (r) onChange(r);
+  };
+  box.onkeydown = e => { if (e.target.dataset.ask === "follow" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) box.querySelector('[data-ask="send"]').click(); };
+  if (t.status === "thinking") {  // poll until the answer is in (stops when the box is gone or shows another thread)
+    clearTimeout(box._askPoll);
+    box._askPoll = setTimeout(async () => {
+      if (!box.isConnected || box.dataset.tid !== t.id) return;
+      try { onChange(await api("/api/askai/thread?id=" + encodeURIComponent(t.id))); } catch { /* next render retries */ }
+    }, 3000);
+  }
+  box.dataset.tid = t.id;
+}
+async function mountAsk(tabId) {
+  const host = document.getElementById("askhost"), space = ASK_HOMES[tabId];
+  if (!space || GUEST_TABS.length) { host.innerHTML = ""; host.dataset.space = ""; return; }
+  if (host.dataset.space === space && host.firstChild) return;   // already there: keep the draft
+  host.dataset.space = space;
+  const web = space !== "work";
+  host.innerHTML = `<div class="card"><div class="nhead"><h2 style="margin:0">🤖 AI に聞く</h2>
+      <span class="pill ${web ? "ok" : ""}" title="${web ? "最新情報が要る質問は Web 検索して出典を付けます" : "仕事の質問は外部の検索エンジンに出しません"}">${web ? "Web 検索あり" : "Web 検索なし"}</span>
+      <span style="margin-left:auto"></span><button class="btn" data-tab="askai">📁 調べ物</button></div>
+    <div class="ask-in" style="margin-top:8px"><textarea id="ask-text" placeholder="${web ? "例: 〇〇と△△を比べて表にして／週末の天気と服装" : "例: この手順を箇条書きに／〇〇のメリット・デメリット"}（Ctrl+Enter で送信）"></textarea>
+      <button class="btn primary" id="ask-go">聞く</button></div>
+    <div id="ask-thread" style="margin-top:6px"></div>
+    <div class="ask-list cal-legend" id="ask-recent" style="margin:6px 0 0"></div></div>`;
+  const go = async () => {
+    const ta = document.getElementById("ask-text"), text = ta.value.trim(); if (!text) return;
+    try { const t = await api("/api/askai/ask", { space, text }); ta.value = ""; askShow(space, t); }
+    catch (e) { toast(e.message); }
+  };
+  document.getElementById("ask-go").onclick = go;
+  document.getElementById("ask-text").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go(); };
+  document.getElementById("ask-recent").onclick = async e => {
+    const b = e.target.closest("[data-ask-open]"); if (!b) return;
+    try { askShow(space, await api("/api/askai/thread?id=" + encodeURIComponent(b.dataset.askOpen))); } catch (er) { toast(er.message); }
+  };
+  const cur = (state.ask[space] || {}).tid;
+  if (cur) { try { askShow(space, await api("/api/askai/thread?id=" + encodeURIComponent(cur))); } catch { askRecent(space); } }
+  else askRecent(space);
+}
+function askShow(space, t) {
+  const box = document.getElementById("ask-thread"); if (!box || document.getElementById("askhost").dataset.space !== space) return;
+  state.ask[space] = { tid: t ? t.id : "" };
+  if (!t) { box.innerHTML = ""; delete box.dataset.tid; askRecent(space); return; }
+  askThreadBox(box, t, { onChange: n => askShow(space, n) });
+  box.insertAdjacentHTML("beforeend", `<div style="margin-top:6px"><button class="btn" id="ask-close">＋ 新しい質問</button></div>`);
+  document.getElementById("ask-close").onclick = () => askShow(space, null);
+  askRecent(space);
+}
+async function askRecent(space) {
+  let l; try { l = await api("/api/askai?space=" + space); } catch { return; }
+  const el = document.getElementById("ask-recent"); if (!el) return;
+  const cur = (state.ask[space] || {}).tid;
+  const rows = l.recent.filter(r => r.id !== cur);
+  el.innerHTML = rows.length ? "最近（未保存）: " + rows.map(r => `<button class="linkish" data-ask-open="${esc(r.id)}">${r.status === "thinking" ? "🤔 " : ""}${esc(r.title)}</button>`).join(" ／ ") : "";
+}
+async function renderAskai() {
+  const main = document.getElementById("main"), space = curSpace(), owner = !GUEST_TABS.length;
+  let l;
+  try { l = await api("/api/askai?space=" + space); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (state.tab !== "askai") return;
+  const sel = (state.askSel || {})[space] || (l.saved[0] || {}).id || "";
+  const item = r => `<div class="ask-list" style="padding:4px 0;border-bottom:1px solid var(--line)"><button class="linkish" data-ask-open="${esc(r.id)}" style="${r.id === sel ? "font-weight:700" : ""}">${esc(r.title)}</button>
+      <div class="cal-legend" style="margin:0">${esc((r.updated || "").replace("T", " ").slice(0, 16))}・${r.turns} 件${r.shared ? "・家族に共有" : ""}</div></div>`;
+  main.innerHTML = `<div class="dash" style="grid-template-columns:minmax(220px,1fr) 3fr;grid-template-areas:none">
+    <div class="card"><h2>📁 調べ物</h2>${l.saved.length ? l.saved.map(item).join("")
+      : `<div class="empty" style="text-align:left">${owner ? "まだありません。ホームの「AI に聞く」で聞いて「📁 調べ物に保存」を押すとここに入ります。" : "家族に共有された調べ物はまだありません。"}</div>`}
+      ${owner && l.recent.length ? `<h2 style="margin-top:12px">最近（未保存）</h2>${l.recent.map(item).join("")}` : ""}</div>
+    <div class="card" id="askai-view">${sel ? '<div class="empty">読み込み中…</div>' : '<div class="empty">左から選ぶと、ここで読んで続けて質問できます。</div>'}</div></div>`;
+  main.querySelector(".card").onclick = e => {
+    const b = e.target.closest("[data-ask-open]"); if (!b) return;
+    (state.askSel ||= {})[space] = b.dataset.askOpen; renderAskai();
+  };
+  if (!sel) return;
+  const view = document.getElementById("askai-view");
+  const show = t => {
+    if (!t) { delete state.askSel[space]; renderAskai(); return; }
+    const key = x => JSON.stringify([x.saved, x.shared, x.title]);  // list-visible fields: redraw the list too
+    askThreadBox(view, t, { owner, onChange: n => (!n || key(n) !== key(t) ? renderAskai() : show(n)) });
+  };
+  try { show(await api("/api/askai/thread?id=" + encodeURIComponent(sel))); }
+  catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+// Family home (q170 phase 1): the ask card is on top (#askhost); below, the family's shortcuts and shared 調べ物.
+async function renderFhome() {
+  const main = document.getElementById("main"), o = state.overview || {}, f = o.features || {};
+  const links = [["kaji", "🧹 家事ボード"], ["credit", "💳 クレジット精算"]].filter(([id]) => f[id] && (!GUEST_TABS.length || GUEST_TABS.includes(id)));
+  main.innerHTML = `<div class="card"><h2>🏡 家族のホーム</h2>
+    ${links.length ? `<div class="row">${links.map(([id, l]) => `<button class="btn" data-tab="${id}">${l}</button>`).join("")}</div>` : ""}
+    <div class="cal-legend" style="margin-top:8px">家事・精算のまとめや家族のタスクは、このあとここに並びます。</div></div>
+    <div class="card"><h2>📁 家族に共有した調べ物</h2><div id="fhome-shared"><div class="empty">読み込み中…</div></div></div>`;
+  let l; try { l = await api("/api/askai?space=family"); } catch { return; }
+  const el = document.getElementById("fhome-shared"); if (!el) return;
+  const rows = l.saved.filter(r => r.shared);
+  el.innerHTML = rows.length ? rows.map(r => `<div class="ask-list"><button class="linkish" data-ask-goto="${esc(r.id)}">${esc(r.title)}</button></div>`).join("")
+    : '<div class="empty" style="text-align:left">まだありません（調べ物で「家族にも見せる」にしたものがここに出ます）。</div>';
+  el.onclick = e => { const b = e.target.closest("[data-ask-goto]"); if (!b) return; (state.askSel ||= {}).family = b.dataset.askGoto; location.hash = "askai"; };
+}
+
 async function renderRongo(id) {
   const main = document.getElementById("main");
   let r;
@@ -5250,6 +5399,7 @@ async function render() {
   // short があるタブだけ短いラベル＋ⓘ。家族も使う feature 系・概要・使い方・ゲスト画面は従来どおり常時表示
   document.getElementById("desc").innerHTML = tab.short && !GUEST_TABS.length ? `${esc(tab.short)} ${tipi(tab.tip)}` : esc(tab.desc || "");
   renderHeader();
+  mountAsk(tab.id);
   if (tab.id === "home") renderHome();
   else if (tab.id === "log") renderLog();
   else if (tab.id === "guide") renderGuide();
@@ -5276,6 +5426,8 @@ async function render() {
   else if (tab.id === "credit") renderCredit();
   else if (tab.id === "kaji") renderKaji();
   else if (tab.id === "rongo") renderRongo();
+  else if (tab.id === "askai") renderAskai();
+  else if (tab.id === "fhome") renderFhome();
   else if (tab.id === "costs") renderCosts();
   else if (tab.id === "holidays") renderHolidays();
   else renderKind(tab);
