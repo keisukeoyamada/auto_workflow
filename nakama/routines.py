@@ -55,6 +55,10 @@ def parse_schedule(text: str) -> dict[str, Any]:
         if part.startswith("月末"):
             windows.append([-1, -1])
             continue
+        m = re.fullmatch(r"末(\d+)[-~〜～]月末営?業?日?", part)  # the last N business days
+        if m:
+            windows.append([-int(m.group(1)), -1])
+            continue
         m = re.fullmatch(r"(\d+)[-~〜～](\d+)営?業?日?", part)
         if m:
             windows.append([int(m.group(1)), int(m.group(2))])
@@ -128,9 +132,113 @@ def set_progress(routine_id: str, month: str, status: str) -> dict[str, str]:
     if routine_id not in {r["id"] for r in load_routines()}:
         raise ValueError("unknown routine")
     data = progress(month)
-    data[routine_id] = {"status": status, "updated": datetime.now().isoformat(timespec="minutes")}
+    data[routine_id] = {**(data.get(routine_id) or {}), "status": status, "updated": datetime.now().isoformat(timespec="minutes")}
     _write(PROGRESS_DIR / f"{month}.json", data)
     return data[routine_id]
+
+
+# ---------- who does it ----------
+
+def my_names() -> set[str]:
+    """Names that mean "me" in the assignee field: the owner / team.yaml `me`, plus the name every routine
+    marked `mine` has in common (the assignee is free text such as "Name・Other")."""
+    from .config import load_fleet, load_team
+
+    names = {str((load_fleet().owner or {}).get("name") or "").strip()}
+    names |= {str(m.get("name") or "").strip() for m in load_team().get("members") or [] if isinstance(m, dict) and m.get("me")}
+    names.add(str((getattr(load_fleet(), "timesheet", None) or {}).get("member") or "").strip())
+    mine = [set(_people(r.get("assignee", ""))) for r in load_routines() if r.get("mine") and r.get("assignee")]
+    if mine:  # the name in most of "my" routines (a few say ALL / 各メンバー)
+        counts: dict[str, int] = {}
+        for s in mine:
+            for n in s:
+                counts[n] = counts.get(n, 0) + 1
+        names |= {n for n, c in counts.items() if c >= max(2, len(mine) * 0.6)}
+    return {n for n in names if n}
+
+
+def _people(text: str) -> list[str]:
+    return [x.strip() for x in re.split(r"[・,、/／&＆]+", str(text or "")) if x.strip()]
+
+
+def assignee_options() -> list[str]:
+    """Everyone who appears as an assignee, plus team.yaml members (for the dropdown)."""
+    from .config import load_team
+
+    seen: list[str] = []
+    for r in load_routines():
+        for n in _people(r.get("assignee", "")):
+            if n not in seen:
+                seen.append(n)
+    for m in load_team().get("members") or []:
+        n = str((m or {}).get("name") or "").strip() if isinstance(m, dict) else ""
+        if n and n not in seen and n not in ("Your Name", "Teammate A", "Teammate B"):
+            seen.append(n)
+    return seen
+
+
+def set_assignee(routine_id: str, assignee: str, month: str = "") -> dict[str, Any]:
+    """Change who does a routine: from now on (routines.json), or for one month only (that month's progress file)."""
+    assignee = str(assignee or "").strip()[:60]
+    rows = load_routines()
+    r = next((x for x in rows if x["id"] == routine_id), None)
+    if r is None:
+        raise ValueError("unknown routine")
+    me = my_names()
+    if month:
+        data = progress(month)
+        data[routine_id] = {**(data.get(routine_id) or {"status": "todo"}), "assignee": assignee}
+        _write(PROGRESS_DIR / f"{month}.json", data)
+        return {"id": routine_id, "assignee": assignee, "month": month}
+    r["assignee"] = assignee
+    r["mine"] = any(n in me for n in _people(assignee))
+    save_routines(rows)
+    return {"id": routine_id, "assignee": assignee, "mine": r["mine"]}
+
+
+def schedule_preview(text: str, month: str) -> dict[str, Any]:
+    """What a schedule text means and its windows in a month (shown before saving)."""
+    y, m = (int(x) for x in month.split("-"))
+    rule = parse_schedule(text)
+    return {"rule": rule, "rule_text": describe(rule),
+            "windows": [[a.isoformat(), b.isoformat()] for a, b in occurrences(rule, y, m)]}
+
+
+def set_schedule(routine_id: str, text: str) -> dict[str, Any]:
+    """New planned business days (e.g. "1-3営業日", "毎週月曜", "末5-月末") from now on: routines.json."""
+    text = str(text or "").strip()[:60]
+    if not text:
+        raise ValueError("実施日を入れてください（例: 1-3営業日、毎週月曜、月末）")
+    rule = parse_schedule(text)
+    if rule.get("type") == "adhoc" and text not in ("随時", "-"):
+        raise ValueError(f"「{text}」を実施日として読めませんでした（例: 1-3営業日、5営業日、毎週月曜、月末、6営業日以降）")
+    rows = load_routines()
+    r = next((x for x in rows if x["id"] == routine_id), None)
+    if r is None:
+        raise ValueError("unknown routine")
+    r["schedule_text"], r["rule"] = text, rule
+    save_routines(rows)
+    return {"id": routine_id, "schedule_text": text, "rule_text": describe(rule)}
+
+
+def set_docs(routine_id: str, path: str, add: bool = True) -> list[str]:
+    """Link / unlink a procedure document (a file under procedure_docs.roots) to a routine."""
+    from . import procdocs
+
+    rows = load_routines()
+    r = next((x for x in rows if x["id"] == routine_id), None)
+    if r is None:
+        raise ValueError("unknown routine")
+    docs = [str(x) for x in r.get("docs") or []]
+    if add:
+        p = str(procdocs._allowed(path))
+        if p not in docs:
+            docs.append(p)
+    else:
+        docs = [x for x in docs if x != path]
+    r["docs"] = docs
+    save_routines(rows)
+    return docs
 
 
 # ---------- occurrences ----------
@@ -164,19 +272,42 @@ def month_view(month: str, mine_only: bool = True) -> dict[str, Any]:
 
     year, mon = (int(x) for x in month.split("-"))
     prog = progress(month)
+    me = my_names()
     rows = []
     for r in load_routines():
-        if not r.get("active") or (mine_only and not r.get("mine")):
+        month_who = (prog.get(r["id"]) or {}).get("assignee")
+        who = r.get("assignee", "") if month_who is None else month_who
+        mine = r.get("mine") if month_who is None else any(n in me for n in _people(who))
+        if not r.get("active") or (mine_only and not mine):
             continue
         occ = occurrences(r["rule"], year, mon)
         rows.append({"id": r["id"], "name": r["name"], "schedule": r.get("schedule_text") or describe(r["rule"]),
-                     "rule_text": describe(r["rule"]), "assignee": r.get("assignee", ""), "manual": r.get("manual", ""),
+                     "rule_text": describe(r["rule"]), "assignee": who, "assignee_base": r.get("assignee", ""),
+                     "assignee_month": month_who is not None, "manual": r.get("manual", ""), "docs": _docs(r),
+                     "doc_suggest": [] if r.get("docs") else _suggest(r["name"]),
                      "note": r.get("note", ""), "windows": [[a.isoformat(), b.isoformat()] for a, b in occ],
                      "status": prog.get(r["id"], {}).get("status", "todo"), "notes": note_count(routine_key(r["id"], month))})
     first_bd = lambda row: row["windows"][0][0] if row["windows"] else "9999"
     rows.sort(key=lambda x: (first_bd(x), x["name"]))
     return {"month": month, "days": calendar_month(year, mon), "rows": rows,
-            "business_days": len(business_days_of_month(year, mon))}
+            "business_days": len(business_days_of_month(year, mon)), "assignees": assignee_options()}
+
+
+def _suggest(name: str) -> list[dict[str, Any]]:
+    from . import procdocs
+
+    try:
+        return procdocs.suggest_cached(name) if procdocs.roots() else []
+    except Exception:  # noqa: BLE001 - an unreachable folder must not break the routine screen
+        return []
+
+
+def _docs(r: dict[str, Any]) -> list[dict[str, Any]]:
+    from pathlib import Path
+
+    from . import procdocs
+
+    return [procdocs.describe(Path(p)) for p in r.get("docs") or []]
 
 
 # ---------- notes per executed task ----------
@@ -254,8 +385,11 @@ def items_for_month(year: int, month: int, today: date) -> list[dict[str, Any]]:
     prog = progress(key_month)
     pivot = today if (today.year, today.month) == (year, month) else date(year, month, 1)
     out = []
+    me = my_names()
     for r in load_routines():
-        if not (r.get("active") and r.get("mine")):
+        month_who = (prog.get(r["id"]) or {}).get("assignee")
+        mine = r.get("mine") if month_who is None else any(n in me for n in _people(month_who))
+        if not (r.get("active") and mine):
             continue
         occ = occurrences(r["rule"], year, month)
         if not occ:
@@ -266,7 +400,7 @@ def items_for_month(year: int, month: int, today: date) -> list[dict[str, Any]]:
         out.append({"source": "routine", "id": r["id"], "title": r["name"], "due": due, "start": a.isoformat(),
                     "due_moved": bool(prog.get(r["id"], {}).get("due")),
                     "window": describe(r["rule"]), "status": prog.get(r["id"], {}).get("status", "todo"),
-                    "month": key_month, "key": key, "notes": note_count(key)})
+                    "month": key_month, "key": key, "notes": note_count(key), "docs": len(r.get("docs") or [])})
     return out
 
 
