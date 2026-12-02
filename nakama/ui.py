@@ -3181,6 +3181,20 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/credit/export":
             from .family import credit
             self._dispatch(lambda: credit.export_csv(q.get("month", "")))
+        elif url.path == "/api/docs/suggest":
+            from . import procdocs
+            self._dispatch(lambda: {"docs": procdocs.suggest(q.get("name", "")), "roots": [str(r) for r in procdocs.roots()]})
+        elif url.path == "/api/docs/preview":
+            from . import procdocs
+            self._dispatch(lambda: procdocs.preview(q.get("path", "")))
+        elif url.path == "/api/docs/file":
+            from . import procdocs
+            try:
+                raw, mime = procdocs.file_bytes(q.get("path", ""))
+            except (ValueError, FileNotFoundError) as exc:
+                self._send(404, {"error": str(exc)})
+                return
+            self._send(200, raw, mime)
         elif url.path == "/api/routines/history":
             from . import routines
             self._dispatch(lambda: {"history": routines.history(q.get("id", ""), 6, _month_or_current(q.get("month", "")))})
@@ -3481,6 +3495,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: add_note_task(str(body.get("text", "")), bool(body.get("star"))))
         elif url.path == "/api/assist":
             self._dispatch(lambda: assist_prompt(str(body.get("kind", "")), dict(body.get("ref") or {})))
+        elif url.path == "/api/routines/assignee":
+            from . import routines
+            self._dispatch(lambda: routines.set_assignee(str(body.get("id", "")), str(body.get("assignee", "")),
+                                                         str(body.get("month") or "")))
+        elif url.path == "/api/routines/docs":
+            from . import routines
+            self._dispatch(lambda: {"docs": routines.set_docs(str(body.get("id", "")), str(body.get("path", "")),
+                                                             body.get("add", True) is not False)})
+        elif url.path == "/api/docs/reveal":
+            from . import procdocs
+            self._dispatch(lambda: procdocs.reveal(str(body.get("path", ""))))
         elif url.path == "/api/routines/status":
             from . import routines
             self._dispatch(lambda: routines.set_progress(str(body.get("id", "")), str(body.get("month", "")), str(body.get("status", ""))))

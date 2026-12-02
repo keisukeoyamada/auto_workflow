@@ -78,6 +78,7 @@ class Fleet:
     todo_note: dict[str, Any] = field(default_factory=dict)  # hand-written ToDo note synced both ways
     overtime: dict[str, Any] = field(default_factory=dict)  # overtime log / 18:00 reminder settings
     timesheet: dict[str, Any] = field(default_factory=dict)  # 勤務表: salary basis for overtime pay (nakama/work/timesheet.py)
+    procedure_docs: dict[str, Any] = field(default_factory=dict)  # 手順書のフォルダ (nakama/procdocs.py)
     deck_prep: Any = None  # 定例資料の準備: meetings whose deck is made from last week's folder (nakama/work/deckprep.py)
     wbs: dict[str, Any] = field(default_factory=dict)  # WBS Excel discovery (roots, owner_aliases)
     decks: dict[str, Any] = field(default_factory=dict)  # recurring-meeting deck folders (Tensaku)
@@ -137,6 +138,7 @@ def load_fleet(path: Path | None = None) -> Fleet:
         overtime=raw.get("overtime") or {},
         timesheet=raw.get("timesheet") or {},
         deck_prep=raw.get("deck_prep") or [],
+        procedure_docs=raw.get("procedure_docs") or {},
         wbs=raw.get("wbs") or {},
         decks=raw.get("decks") or {},
         scripts=raw.get("scripts") or [],
