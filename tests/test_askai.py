@@ -13,7 +13,7 @@ def box(monkeypatch, tmp_path):
     monkeypatch.setattr(askai, "DIR", tmp_path / "askai")
     seen = []
 
-    def fake(space, turns):
+    def fake(space, turns, tid=""):
         seen.append((space, [m["text"] for m in turns]))
         return f"回答{len(seen)}", 0.0
 
@@ -70,7 +70,7 @@ def test_errors_and_input_checks(box, monkeypatch):
         askai.ask("nowhere", "x")
     with pytest.raises(askai.AskError):
         askai.get("../etc")
-    monkeypatch.setattr(askai, "answer", lambda s, t: (_ for _ in ()).throw(RuntimeError("down")))
+    monkeypatch.setattr(askai, "answer", lambda s, t, tid="": (_ for _ in ()).throw(RuntimeError("down")))
     t = askai.get(askai.ask("personal", "x")["id"])
     assert t["status"] == "error" and "down" in t["error"]
     askai.delete(t["id"])
@@ -81,7 +81,7 @@ def test_errors_and_input_checks(box, monkeypatch):
 def test_no_follow_up_while_answering(box, monkeypatch):
     monkeypatch.setattr(askai.threading, "Thread", _REAL_THREAD)  # real thread: stays "thinking"
     gate = threading.Event()
-    monkeypatch.setattr(askai, "answer", lambda s, t: (gate.wait(5), ("ok", 0.0))[1])
+    monkeypatch.setattr(askai, "answer", lambda s, t, tid="": (gate.wait(5), ("ok", 0.0))[1])
     t = askai.ask("personal", "長い質問")
     with pytest.raises(askai.AskError):
         askai.ask("personal", "続き", t["id"])
@@ -91,3 +91,30 @@ def test_no_follow_up_while_answering(box, monkeypatch):
             break
         threading.Event().wait(0.05)
     assert askai.get(t["id"])["status"] == "done"
+
+
+def test_files_made_by_the_tools_are_listed_and_served(box, tmp_path):
+    from nakama import askai_out as out
+    t = askai.ask("work", "比較を Excel に")
+    folder = out.files_dir(askai.DIR, t["id"])
+    x = out.write_xlsx(folder, "../比較 表.xlsx", [{"name": "比較", "rows": [["項目", "A"], ["価格", 1000]]}])
+    askai._record_file(t["id"], x)
+    c = out.write_chart(folder, "売上", "bar", "売上", ["4月", "5月"], [{"name": "A", "values": [1, 2]}])
+    askai._record_file(t["id"], c)
+    assert x.name == "比較_表.xlsx" and x.parent == folder                  # no folder escape
+    assert [f["name"] for f in askai.get(t["id"])["files"]] == ["比較_表.xlsx", "売上.svg"]
+    assert c.read_text(encoding="utf-8").startswith("<svg") and askai.file_path(t["id"], "売上.svg") == c
+    with pytest.raises(FileNotFoundError):
+        askai.file_path(t["id"], "other.svg")
+    with pytest.raises(out.OutError):
+        out.write_text(folder, "x.exe", "MZ")
+    assert out.write_text(folder, "a.csv", "名前,値\n").read_bytes().startswith(b"\xef\xbb\xbf")  # BOM for Excel
+    askai.delete(t["id"])
+    assert not folder.exists()
+
+
+def test_chart_kinds_render():
+    from nakama import askai_out as out
+    for kind in ("bar", "line", "pie"):
+        svg = out.chart_svg(kind, "t<", ["a", "b"], [{"name": "s", "values": [3, 1]}], unit="円")
+        assert svg.endswith("</svg>") and "t&lt;" in svg

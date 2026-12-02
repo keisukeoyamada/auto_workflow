@@ -383,6 +383,12 @@ __NAKAMA_ICON_HEAD__
   .kj-histbox > summary::marker { content: "▸ "; }
   .kj-histbox[open] > summary::marker { content: "▾ "; }
   /* askai: AI に聞く / 調べ物 */
+  .home-top { display: flex; gap: 16px; align-items: stretch; margin-bottom: 16px; } .home-top > .tiles { margin: 0; flex: none; }
+  #askslot { flex: 1; min-width: 0; display: none; } #askslot:has(#askhost) { display: block; }
+  #askslot #askhost { padding: 0; height: 100%; } #askslot #askhost > .card { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; margin: 0; }
+  #askslot #ask-thread { flex: 1; overflow-y: auto; min-height: 0; max-height: 330px; }
+  .ask-files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .ask-files img { max-width: 100%; max-height: 260px; background: #fff; border-radius: 6px; display: block; margin-top: 4px; }
+  .ask-file { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 100%; }
   .ask-q { background: var(--panel2, rgba(127,127,127,.12)); border-radius: 8px; padding: 6px 10px; margin: 8px 0 4px; white-space: pre-wrap; }
   .ask-a { padding: 2px 4px 6px; }
   .ask-in { display: flex; gap: 8px; align-items: flex-end; }
@@ -1650,8 +1656,9 @@ function renderHome() {
       <td class="num">${usd(a.cost_today)}</td>
       <td><button class="btn" data-run="${esc(a.name)}" ${a.running ? "disabled" : ""}>今すぐ実行</button></td>
     </tr>`).join("");
+  askPark();
   document.getElementById("main").innerHTML = `
-    <div class="tiles home-tiles">
+    <div class="home-top"><div class="tiles home-tiles">
       ${tile("レビュー待ちの下書き", o.counts.drafts, "drafts")}
       ${tile("要対応（open）", o.counts.action_items_open, "action_items")}
       ${tile("新着メール", o.counts.inbox_new, "inbox")}
@@ -1661,7 +1668,7 @@ function renderHome() {
       ${tile("🔁 今月のルーティン残", o.checks.routine_left, "routine")}
       ${tile("WBS の転記待ち", o.checks.wbs_pending, "wbs")}
       ${tile("🛠 システム改善要望", o.checks.devreq_open, "devreq")}` : ""}
-    </div>
+    </div><div id="askslot"></div></div>
     <div class="card" id="briefcard"><details ${store.get("briefOpen") === "1" ? "open" : ""} id="brief-details"><summary><strong>☀️ 今日のブリーフ</strong>
       <span class="cal-legend" id="brief-date" style="display:inline;margin-left:8px"></span>
       <button class="btn right" id="brief-run" title="Asa に今すぐ作らせる（平日 8:30 に自動）">今すぐ作る</button></summary>
@@ -1695,6 +1702,7 @@ function renderHome() {
       <div class="card small" style="grid-area:sched"><h2>今日のスケジュール <a href="#settings" data-tab="settings" class="cal-legend" style="font-weight:400">cron の読み方</a></h2><div id="sched">${state.cache.sched || '<div class="empty">読み込み中…</div>'}</div></div>
       <div class="card" style="grid-area:recent"><h2>最新レポート</h2><div id="recent" class="md">${state.cache.recent || '<div class="empty">読み込み中…</div>'}</div></div>
     </div>`;
+  askDock();
   if (isMobile()) mobilizeHome(o);
   fillCalendar("calstrip", calendarStrip).then(() => setMobileSummary("cal", state.calSummary));
   loadNotifications();
@@ -3335,6 +3343,11 @@ async function openVaultFile(rel) {
 // ---------- rongo: the Analects, one chapter a day ----------
 // ---------- q170: AI に聞く (each space's home) / 調べ物 (saved threads) ----------
 // The ask card lives in #askhost (outside #main), so the home's own re-renders keep the typed text and the open thread.
+// the same mark as the floating chat button (#fl-chat), as an inline SVG of any size
+function claudeIcon(px) {
+  const ray = a => `<rect x="-1.6" y="-14" width="3.2" height="11" rx="1.6" transform="rotate(${a})"/>`;
+  return `<svg viewBox="0 0 32 32" width="${px}" height="${px}" aria-hidden="true" style="flex:none"><g fill="#d97757" transform="translate(16 16)">${[0, 40, 80, 120, 160, 200, 240, 280, 320].map(ray).join("")}</g></svg>`;
+}
 const ASK_HOMES = { home: "work", personal: "personal", fhome: "family" };
 state.ask = state.ask || {};   // space -> { tid, list }
 function askLinkify(html) { return html.replace(/(https?:\/\/[^\s<)」]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>'); }
@@ -3343,7 +3356,27 @@ function askTurns(t) {
     : `<div class="ask-a md">${askLinkify(renderMarkdown(m.text))}</div>`).join("");
   const wait = t.status === "thinking" ? `<div class="cal-legend">🤔 調べています…（Web 検索ありだと 1〜2 分かかることがあります）</div>` : "";
   const err = t.status === "error" ? `<div class="cal-legend" style="color:var(--bad)">${esc(t.error || "失敗しました")}</div>` : "";
-  return turns + wait + err;
+  const files = (t.files || []).length ? `<div class="ask-files">${t.files.map(f => `<div class="ask-file">
+      <button class="btn" data-askfile="${esc(f.name)}" title="ダウンロード">⬇ ${esc(f.name)}</button> <span class="cal-legend" style="margin:0">${Math.max(1, Math.round(f.size / 1024))} KB</span>
+      ${f.name.endsWith(".svg") ? `<img alt="${esc(f.name)}" data-askprev="${esc(f.name)}">` : ""}</div>`).join("")}</div>` : "";
+  return turns + files + wait + err;
+}
+async function askBlob(tid, name) {
+  const res = await fetch(`/api/askai/file?id=${encodeURIComponent(tid)}&name=${encodeURIComponent(name)}`, { headers: { "X-Nakama-Token": TOKEN } });
+  if (!res.ok) throw new Error(`ファイルを取得できません（${res.status}）`);
+  return URL.createObjectURL(await res.blob());
+}
+function askPreviews(box, tid) {
+  box.querySelectorAll("img[data-askprev]").forEach(async img => { try { img.src = await askBlob(tid, img.dataset.askprev); } catch { img.remove(); } });
+}
+// The Work home's slot (PC only): park the card outside #main before a re-render, dock it again after.
+function askPark() {
+  const host = document.getElementById("askhost"), main = document.getElementById("main");
+  if (host && host.parentElement !== document.body) document.body.insertBefore(host, main);
+}
+function askDock() {
+  const host = document.getElementById("askhost"), slot = document.getElementById("askslot");
+  if (host && slot && !isMobile() && host.dataset.space === "work") slot.appendChild(host);
 }
 function askActions(t, owner) {
   if (!owner) return "";
@@ -3361,6 +3394,8 @@ function askThreadBox(box, t, { owner = true, onChange = () => {} } = {}) {
       <button class="btn primary" data-ask="send" ${t.status === "thinking" ? "disabled" : ""}>続けて聞く</button></div>` : ""}`;
   const call = async (path, body) => { try { return await api(path, body); } catch (e) { toast(e.message); return null; } };
   box.onclick = async e => {
+    const f = e.target.closest("[data-askfile]");
+    if (f) { try { const a = document.createElement("a"); a.href = await askBlob(t.id, f.dataset.askfile); a.download = f.dataset.askfile; a.click(); } catch (er) { toast(er.message); } return; }
     const b = e.target.closest("[data-ask]"); if (!b || b.tagName === "TEXTAREA" || b.type === "checkbox") return;
     const k = b.dataset.ask;
     if (k === "save") { const r = await call("/api/askai/update", { id: t.id, saved: !t.saved }); if (r) { toast(r.saved ? "調べ物に保存しました" : "調べ物から外しました"); onChange(r); } }
@@ -3384,17 +3419,19 @@ function askThreadBox(box, t, { owner = true, onChange = () => {} } = {}) {
     }, 3000);
   }
   box.dataset.tid = t.id;
+  askPreviews(box, t.id);
 }
 async function mountAsk(tabId) {
   const host = document.getElementById("askhost"), space = ASK_HOMES[tabId];
+  askPark();
   if (!space || GUEST_TABS.length) { host.innerHTML = ""; host.dataset.space = ""; return; }
   if (host.dataset.space === space && host.firstChild) return;   // already there: keep the draft
   host.dataset.space = space;
   const web = space !== "work";
-  host.innerHTML = `<div class="card"><div class="nhead"><h2 style="margin:0">🤖 AI に聞く</h2>
+  host.innerHTML = `<div class="card"><div class="nhead"><h2 style="margin:0;display:flex;align-items:center;gap:6px">${claudeIcon(20)} AI に聞く</h2>
       <span class="pill ${web ? "ok" : ""}" title="${web ? "最新情報が要る質問は Web 検索して出典を付けます" : "仕事の質問は外部の検索エンジンに出しません"}">${web ? "Web 検索あり" : "Web 検索なし"}</span>
       <span style="margin-left:auto"></span><button class="btn" data-tab="askai">📁 調べ物</button></div>
-    <div class="ask-in" style="margin-top:8px"><textarea id="ask-text" placeholder="${web ? "例: 〇〇と△△を比べて表にして／週末の天気と服装" : "例: この手順を箇条書きに／〇〇のメリット・デメリット"}（Ctrl+Enter で送信）"></textarea>
+    <div class="ask-in" style="margin-top:8px"><textarea id="ask-text" placeholder="${web ? "例: 〇〇と△△を比べて表にして／比較を Excel で" : "例: メリット・デメリットを表に／この数字を棒グラフに／Excel にして"}（Ctrl+Enter で送信）"></textarea>
       <button class="btn primary" id="ask-go">聞く</button></div>
     <div id="ask-thread" style="margin-top:6px"></div>
     <div class="ask-list cal-legend" id="ask-recent" style="margin:6px 0 0"></div></div>`;

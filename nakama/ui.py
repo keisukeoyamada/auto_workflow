@@ -3161,6 +3161,17 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/askai/thread":
             from . import askai
             self._dispatch(lambda: askai.get(q.get("id", ""), guest=self._role() == "guest"))
+        elif url.path == "/api/askai/file":  # a file the model made (fetched with the token, shown via a blob URL)
+            from . import askai, askai_out
+            try:
+                path = askai.file_path(q.get("id", ""), q.get("name", ""), guest=self._role() == "guest")
+            except (FileNotFoundError, ValueError):
+                self._send(404, {"error": "not found"})
+                return
+            except PermissionError:
+                self._send(403, {"error": "forbidden"})
+                return
+            self._send(200, path.read_bytes(), askai_out.MIME[path.suffix[1:]])
         elif url.path == "/api/tasks/all":
             self._dispatch(lambda: unified_tasks(q.get("done") == "1", q.get("month", "")))
         elif url.path == "/api/note/raw":

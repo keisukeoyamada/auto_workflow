@@ -13,12 +13,14 @@ import asyncio
 import json
 import re
 import secrets
+import shutil
 import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from . import askai_out
 from .config import WORKSPACE_DIR
 
 DIR = WORKSPACE_DIR / "askai"
@@ -36,6 +38,8 @@ SYSTEM = (
     "- 分からないことは分からないと書き、推測なら推測と書く。\n"
 )
 WEB_NOTE = "- 必要なら Web 検索で最新情報を確かめ、使った情報源の URL を最後に「出典」として並べる。\n"
+OUT_NOTE = ("- Excel・グラフ・ファイルを頼まれたら（または表が大きく保存向きなら）mcp__out__save_xlsx / save_chart / save_text で作る。"
+            "図解は save_text で .svg を書く。作ったファイル名を回答の最後に「📎 ファイル」として並べる（画面にダウンロードボタンが出る）。\n")
 WORK_NOTE = "- Web 検索は使えません（仕事の質問は外部の検索に出さない）。一般的な知識で答え、最新情報が要るならそう伝える。\n"
 
 _lock = threading.Lock()
@@ -95,7 +99,7 @@ def listing(space: str, guest: bool = False) -> dict[str, Any]:
             rows.append(t)
     rows.sort(key=lambda t: t.get("updated", ""), reverse=True)
     head = lambda t: {k: t.get(k) for k in ("id", "title", "status", "saved", "shared", "updated", "created")} | {  # noqa: E731
-        "turns": len(t.get("turns") or []), "question": ((t.get("turns") or [{}])[0].get("text") or "")[:120]}
+        "turns": len(t.get("turns") or []), "files": len(t.get("files") or []), "question": ((t.get("turns") or [{}])[0].get("text") or "")[:120]}
     return {"space": space, "web": space in WEB_SPACES, "max_input": MAX_INPUT,
             "saved": [head(t) for t in rows if t.get("saved")],
             "recent": [head(t) for t in rows if not t.get("saved")][:RECENT]}
@@ -134,7 +138,7 @@ def ask(space: str, text: str, tid: str = "", by: str = "owner") -> dict[str, An
 def _answer(tid: str) -> None:
     t = _read(tid)
     try:
-        reply, cost = answer(t["space"], t["turns"])
+        reply, cost = answer(t["space"], t["turns"], tid)
         err = ""
     except Exception as exc:  # noqa: BLE001 - the thread shows the error, the server keeps running
         reply, cost, err = "", 0.0, f"回答できませんでした: {exc}"
@@ -161,7 +165,28 @@ def _prompt(turns: list[dict[str, Any]]) -> str:
     return ("これまでのやり取り:\n" + "\n\n".join(lines) + "\n\n" if lines else "") + "質問: " + last
 
 
-def _call_claude(space: str, turns: list[dict[str, Any]]) -> tuple[str, float]:
+def _record_file(tid: str, path: Path) -> None:
+    """A tool wrote a file: list it on the thread (a rewrite of the same name just refreshes its entry)."""
+    with _lock:
+        t = _read(tid)
+        files = [f for f in t.get("files") or [] if f["name"] != path.name]
+        files.append({"name": path.name, "size": path.stat().st_size, "at": _now(), "turn": len(t["turns"])})
+        t["files"] = files
+        _write(t)
+
+
+def file_path(tid: str, name: str, guest: bool = False) -> Path:
+    """A file of a thread, for download (the name must be one the thread lists)."""
+    t = get(tid, guest=guest)
+    if name not in {f["name"] for f in t.get("files") or []}:
+        raise FileNotFoundError(name)
+    p = askai_out.files_dir(DIR, tid) / name
+    if not p.is_file():
+        raise FileNotFoundError(name)
+    return p
+
+
+def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "") -> tuple[str, float]:
     from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
 
     from .config import load_fleet
@@ -169,14 +194,15 @@ def _call_claude(space: str, turns: list[dict[str, Any]]) -> tuple[str, float]:
 
     resolve_auth(load_fleet())
     web = space in WEB_SPACES
-    tools = list(WEB_TOOLS) if web else []
-    system = SYSTEM + (WEB_NOTE if web else WORK_NOTE)
+    tools = (list(WEB_TOOLS) if web else []) + (askai_out.OUT_TOOLS if tid else [])
+    system = SYSTEM + (WEB_NOTE if web else WORK_NOTE) + (OUT_NOTE if tid else "")
+    servers = {"out": askai_out.mcp_server(askai_out.files_dir(DIR, tid), lambda p: _record_file(tid, p))} if tid else {}
 
     async def run() -> tuple[str, float]:
         with tempfile.TemporaryDirectory() as empty:  # an empty working directory: no files to read
             options = ClaudeAgentOptions(model=MODEL, system_prompt=system, tools=tools, allowed_tools=tools,
                                          permission_mode="dontAsk", cwd=empty, setting_sources=[],
-                                         strict_mcp_config=True, mcp_servers={}, max_turns=12 if web else 1,
+                                         strict_mcp_config=True, mcp_servers=servers, max_turns=16 if (web or tid) else 1,
                                          extra_args={"no-session-persistence": None})
             text, cost = "", 0.0
             async for msg in query(prompt=_prompt(turns), options=options):
@@ -195,7 +221,7 @@ def _call_claude(space: str, turns: list[dict[str, Any]]) -> tuple[str, float]:
     return asyncio.run(run())
 
 
-answer: Callable[[str, list[dict[str, Any]]], tuple[str, float]] = _call_claude  # replaced in tests
+answer: Callable[..., tuple[str, float]] = _call_claude  # replaced in tests
 
 
 def update(tid: str, *, saved: bool | None = None, shared: bool | None = None, title: str | None = None) -> dict[str, Any]:
@@ -221,4 +247,5 @@ def update(tid: str, *, saved: bool | None = None, shared: bool | None = None, t
 def delete(tid: str) -> dict[str, Any]:
     with _lock:
         _path(tid).unlink(missing_ok=True)
+        shutil.rmtree(askai_out.files_dir(DIR, tid), ignore_errors=True)
     return {"ok": True}
