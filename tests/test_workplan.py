@@ -64,3 +64,18 @@ def test_settings_reject_non_excel(monkeypatch, tmp_path):
     monkeypatch.setattr(wp, "SETTINGS", tmp_path / "s.json")
     with pytest.raises(wp.WorkplanError):
         wp.save_settings("C:/x/notes.txt", "Me")
+
+
+def test_elapsed_skips_lunch(monkeypatch):
+    monkeypatch.setattr(wp, "settings", lambda: {"day_start": "10:00", "lunch": "13:00-14:00"})
+    at = lambda h, m: wp.elapsed_hours("2026-12-02", datetime(2026, 12, 2, h, m))  # noqa: E731
+    assert (at(9, 30), at(12, 30), at(13, 30), at(16, 0)) == (0.0, 2.5, 3.0, 5.0)
+    assert wp.elapsed_hours("2026-12-01", datetime(2026, 12, 2, 16, 0)) is None   # past days: no clock
+
+
+def test_apply_gaps_writes_every_day_off_by_half_an_hour(book, monkeypatch):
+    written = {}
+    monkeypatch.setattr(wp, "apply_actuals", lambda day, values: written.setdefault(day, values))
+    r = wp.apply_gaps("2026-12", today=date(2026, 12, 3))     # 12/1: 4h vs 6h, 12/2: 0h vs 8h
+    assert [d["date"] for d in r["done"]] == ["2026-12-01", "2026-12-02"]
+    assert sum(written["2026-12-02"].values()) == 8.0

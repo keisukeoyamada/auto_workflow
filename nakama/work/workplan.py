@@ -52,7 +52,8 @@ def settings() -> dict[str, Any]:
     except (OSError, ValueError):
         pass
     return {"path": str(base.get("path") or ""), "member": str(base.get("member") or ""),
-            "sheet": str(base.get("sheet") or "Sheet1"), "header_row": int(base.get("header_row") or 3)}
+            "sheet": str(base.get("sheet") or "Sheet1"), "header_row": int(base.get("header_row") or 3),
+            "day_start": str(base.get("day_start") or "10:00"), "lunch": str(base.get("lunch") or "13:00-14:00")}
 
 
 def save_settings(path: str, member: str) -> dict[str, Any]:
@@ -242,7 +243,46 @@ def propose_actuals(day: str) -> dict[str, Any]:
         big = max(movable, key=lambda x: x["actual"] if rescale else x["plan"])
         big["proposed"] = max(0.0, round(big["proposed"] + diff, 2))
     note = "勤怠（勤務表）にこの日の実働がないので、見込どおりの案です" if target is None else         "Excel の実績の合計が勤怠と違うので、比率を保って勤怠に合わせた案です" if rescale else ""
-    return {"date": day, "rows": out, "target": target, "note": note}
+    return {"date": day, "rows": out, "target": target, "note": note,
+            "plan_total": round(sum(r["plan"] for r in rows), 2), "actual_total": round(fixed, 2),
+            "elapsed": elapsed_hours(day)}
+
+
+def _hm(text: str) -> float:
+    h, m = text.strip().split(":")
+    return int(h) + int(m) / 60
+
+
+def elapsed_hours(day: str, now: datetime | None = None) -> float | None:
+    """Working hours from the usual start until now, without the lunch break (today only, else None)."""
+    now = now or datetime.now()
+    if day != now.date().isoformat():
+        return None
+    s = settings()
+    try:
+        start = _hm(s.get("day_start") or "10:00")
+        l0, l1 = (_hm(x) for x in (s.get("lunch") or "13:00-14:00").split("-"))
+    except ValueError:
+        return None
+    cur = now.hour + now.minute / 60
+    worked = max(0.0, cur - start) - max(0.0, min(cur, l1) - max(start, l0))
+    return round(max(0.0, worked), 2)
+
+
+def apply_gaps(month: str, today: date | None = None) -> dict[str, Any]:
+    """Every past day of the month whose actuals differ from 勤怠 by 0.5h or more: write the proposal."""
+    today = today or date.today()
+    done, skipped = [], []
+    for d in summary(month, today)["days"]:
+        if d["gap"] is None or abs(d["gap"]) < 0.5:
+            continue
+        prop = propose_actuals(d["date"])
+        if not prop["rows"] or prop["target"] is None:
+            skipped.append(d["date"])
+            continue
+        apply_actuals(d["date"], {str(r["row"]): r["proposed"] for r in prop["rows"]})
+        done.append({"date": d["date"], "from": d["actual"], "to": prop["target"]})
+    return {"month": month, "done": done, "skipped": skipped}
 
 
 def propose_plan(day: str) -> dict[str, Any]:

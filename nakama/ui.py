@@ -3549,6 +3549,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/workplan/apply_actuals":
             from .work import workplan
             self._dispatch(lambda: workplan.apply_actuals(str(body.get("date", ""))[:10], dict(body.get("values") or {})))
+        elif url.path == "/api/workplan/apply_gaps":
+            from .work import workplan
+            self._dispatch(lambda: workplan.apply_gaps(str(body.get("month", ""))[:7]))
         elif url.path == "/api/workplan/append_plan":
             from .work import workplan
             self._dispatch(lambda: workplan.append_plan(str(body.get("date", ""))[:10], list(body.get("rows") or [])))

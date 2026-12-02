@@ -1965,7 +1965,8 @@ async function renderWorkplan() {
     <div class="card"><h2>⏱ 実績 <input type="date" id="wp-adate" value="${state.wpActDate}"></h2><div id="wp-act">読み込み中…</div></div>
     <div class="card"><h2>📊 ${esc(s.month)} の集計
       <select id="wp-month" class="right">${s.months.map(m => `<option${m === s.month ? " selected" : ""}>${m}</option>`).join("")}</select></h2>
-      <div class="cal-legend" style="margin:0">見込 ${wpH(tot[0])}h ／ 実績 ${wpH(tot[1])}h ／ 差異 = 勤怠（勤務表）の実働 − Excel の実績（±0.5h 以上を赤）</div>
+      <div class="cal-legend" style="margin:0">見込 ${wpH(tot[0])}h ／ 実績 ${wpH(tot[1])}h ／ 差異 = 勤怠（勤務表）の実働 − Excel の実績（±0.5h 以上を赤）
+        ${s.days.some(bad) ? `<button class="btn primary" id="wp-gapall" style="margin-left:8px">✍ 差異のある ${s.days.filter(bad).length} 日をまとめて勤怠に合わせる</button>` : ""}</div>
       <div class="row" style="gap:16px;align-items:flex-start;flex-wrap:wrap">
         <div class="tablewrap" style="flex:1;min-width:280px"><table class="wp-tbl"><tr><th>日</th><th>見込</th><th>実績</th><th>勤怠</th><th>差異</th><th></th></tr>${days || '<tr><td colspan="6">行なし</td></tr>'}</table></div>
         <div style="flex:2;min-width:320px">
@@ -2023,7 +2024,11 @@ async function wpLoadAct() {
   let a; try { a = await api("/api/workplan/actuals?date=" + state.wpActDate); } catch (e) { box.textContent = e.message; return; }
   state.wpAct = a;
   if (!a.rows.length) { box.innerHTML = `<div class="empty">${esc(a.note)}</div>`; return; }
-  box.innerHTML = `<div class="cal-legend" style="margin:0">勤怠の実働: ${a.target === null ? "未取込" : wpH(a.target) + "h"}。入っていない行は勤怠の実働を見込の比で配分した案（0.5h 単位）${a.note ? "・" + esc(a.note) : ""}</div>
+  const el = a.elapsed;
+  box.innerHTML = `<div class="row" style="gap:18px;margin:0 0 4px;font-size:14px"><span>見込 計 <b>${wpH(a.plan_total)}h</b></span>
+      <span>Excel の実績 計 <b>${wpH(a.actual_total)}h</b></span>
+      ${el === null || el === undefined ? "" : `<span title="始業から今まで（昼休みを除く）">経過 <b>${wpH(el)}h</b>（見込との差 <b class="${Math.abs(a.plan_total - el) >= 0.5 ? "wp-gap" : ""}">${a.plan_total - el >= 0 ? "残り " + wpH(a.plan_total - el) : "超過 " + wpH(el - a.plan_total)}h</b>・実績との差 <b class="${Math.abs(el - a.actual_total) >= 0.5 ? "wp-gap" : ""}">${wpH(el - a.actual_total)}h</b>）</span>`}</div>
+    <div class="cal-legend" style="margin:0">勤怠の実働: ${a.target === null ? "未取込" : wpH(a.target) + "h"}。入っていない行は勤怠の実働を見込の比で配分した案（0.5h 単位）${a.note ? "・" + esc(a.note) : ""}</div>
     <div class="tablewrap"><table class="wp-tbl"><tr><th>行</th><th>作業名</th><th>内容</th><th>見込</th><th>Excel の実績</th><th>案</th></tr>
     ${a.rows.map(r => `<tr><td>${r.row}</td><td>${esc(r.task)}</td><td>${esc(r.content)}</td><td class="num">${wpH(r.plan)}</td><td class="num">${wpH(r.actual)}</td>
       <td><input class="num wp-ah" data-row="${r.row}" value="${wpH(r.proposed)}" inputmode="decimal"></td></tr>`).join("")}</table></div>
@@ -2068,6 +2073,13 @@ function wpWire(main) {
       if (!confirm(`${wpMd(state.wpPlanDate)} の予定 ${rows.length} 行を共有 Excel の末尾の空き行に書き込みます。よろしいですか？`)) return;
       try { const r = await api("/api/workplan/append_plan", { date: state.wpPlanDate, rows }); toast(`${r.first_row} 行目から ${r.count} 行書き込みました`); state.wpDrop = []; wpLoadPlan(); }
       catch (e) { toast(e.message); }
+    }
+    else if (b.id === "wp-gapall") {
+      if (!confirm(`${state.wpMonth} の差異のある日すべてを、案（勤怠の実働に合わせた配分）で共有 Excel に反映します。よろしいですか？`)) return;
+      b.disabled = true; b.textContent = "反映中…";
+      try { const r = await api("/api/workplan/apply_gaps", { month: state.wpMonth });
+            toast(`${r.done.length} 日反映しました${r.skipped.length ? `（行なしで飛ばした日: ${r.skipped.map(wpMd).join("・")}）` : ""}`); renderWorkplan(); }
+      catch (e) { toast(e.message); renderWorkplan(); }
     }
     else if (b.id === "wp-acopy") { await navigator.clipboard.writeText(Object.values(wpActVals()).join("\n")); toast("コピーしました（L 列の該当行の先頭に貼り付け）"); }
     else if (b.id === "wp-awrite") {
