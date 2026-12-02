@@ -994,13 +994,13 @@ const store = {  // per-browser UI preferences; storage may be unavailable (priv
 };
 // Two-level navigation: groups on top, the group's tabs below.
 const GROUPS = [
-  { id: "g-home", label: "ダッシュボード", tabs: ["home"] },
+  { id: "g-home", label: "ダッシュボード", tabs: ["home", "askai"] },
   { id: "g-work", label: "タスク", tabs: ["tasks", "completed", "wbs", "note", "vault", "routine", "kihyo"] },
   { id: "g-inbox", label: "対応", tabs: ["action_items", "drafts", "inbox", "memos", "requests"] },
   { id: "g-team", label: "勤怠", tabs: ["attendance", "overtime", "timesheet", "workplan"] },
   { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks", "deckprep", "slidereq"] },
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
-  { id: "g-rec", label: "記録", tabs: ["askai", "reports", "knowledge", "costs", "log"] },
+  { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
   // Personal / Family: a group whose tabs are all off (fleet.yaml) is not shown at all.
   { id: "g-personal", label: "ホーム", tabs: ["personal", "askai", "rongo"] },
   { id: "g-ptask", label: "タスク", tabs: ["tasks", "completed", "note", "vault", "routine"] },  // same task tabs as Work, own data
