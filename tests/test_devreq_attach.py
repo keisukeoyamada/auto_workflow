@@ -52,3 +52,13 @@ def test_add_with_attachments_and_without():
         devreq.add("偽物", attachments=["../x.png"])
     with pytest.raises(ValueError, match="枚まで"):
         devreq.add("多すぎ", attachments=[name] * (devreq.ATTACH_MAX_FILES + 1))
+
+
+def test_attach_ui_is_on_phone_layout_too():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "nakama" / "static" / "index.html").read_text(encoding="utf-8")
+    top = html.index("if (mob && !dqSt) {")
+    phone = html[top:html.index("if (dqSt) {", top)]
+    assert 'id="dq-file"' in phone and 'accept="image/*"' in phone and 'id="dq-previews"' in phone
+    assert "dqShowPreviews()" in phone
+    assert "dqShrink" in html and "dqAddFiles" in html
