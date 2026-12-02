@@ -3098,6 +3098,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/notes":
             from . import routines
             self._dispatch(lambda: {"notes": routines.notes(q.get("key", ""))})
+        elif url.path == "/api/routines/playbook":
+            from . import playbooks
+            self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
         elif url.path == "/api/tasks/all":
             self._dispatch(lambda: unified_tasks(q.get("done") == "1", q.get("month", "")))
         elif url.path == "/api/note/raw":
@@ -3514,6 +3517,21 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/schedule":
             from . import routines
             self._dispatch(lambda: routines.set_schedule(str(body.get("id", "")), str(body.get("text", ""))))
+        elif url.path == "/api/routines/playbook/step":
+            from . import playbooks
+            self._dispatch(lambda: playbooks.set_step(str(body.get("id", "")), str(body.get("month", "")),
+                                                      str(body.get("step", "")),
+                                                      None if body.get("status") is None else str(body["status"]),
+                                                      body.get("note") if isinstance(body.get("note"), str) else None))
+        elif url.path == "/api/routines/playbook/handover":
+            from . import playbooks
+            if body.get("item"):
+                self._dispatch(lambda: playbooks.close_handover(str(body.get("id", "")), str(body.get("month", "")),
+                                                                str(body["item"]), body.get("reopen") is True,
+                                                                str(body.get("result") or "")))
+            else:
+                self._dispatch(lambda: playbooks.add_handover(str(body.get("id", "")), str(body.get("month", "")),
+                                                              str(body.get("text", ""))))
         elif url.path == "/api/routines/docs":
             from . import routines
             self._dispatch(lambda: {"docs": routines.set_docs(str(body.get("id", "")), str(body.get("path", "")),

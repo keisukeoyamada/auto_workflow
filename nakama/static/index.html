@@ -4386,10 +4386,11 @@ async function openRoutine(id) {
     <div class="row" style="margin:4px 0"><span class="cal-legend" style="margin:0">この月の期日を変える:</span>
       <input type="date" id="r-due" value="${esc((r.windows[0] || [])[1] || "")}"><button class="btn" id="r-due-save">変更</button>
       <button class="btn" id="r-due-reset" title="規則どおりに戻す">戻す</button></div>
+    <div id="rplay"></div>
     <div id="rscript"></div>
     <h3 style="margin:10px 0 4px">前の月の対応</h3><div id="rhist" class="cal-legend">読み込み中…</div>
     <div class="notebox" id="notebox"></div>`;
-  loadRoutineScript(r.id);
+  loadRoutineScript(r.id).then(() => loadPlaybook(r.id));  // run buttons need the script list first
   renderRoutineDocs(r);
   const schedOut = document.getElementById("r-sched-out");
   const fmtWin = w => w.map(([a, b]) => a === b ? a.slice(5) : a.slice(5) + "〜" + b.slice(5)).join(" / ") || "なし";
@@ -4509,6 +4510,64 @@ async function previewDoc(path) {
   el.scrollIntoView({ block: "nearest" });
 }
 
+// ---------- playbook: the routine's steps (auto / gate / manual) and handover items (fleet.yaml playbooks:) ----------
+const PB_KIND = { auto: ["🤖", "自動"], gate: ["◆", "判断"], manual: ["✋", "手作業"] };
+async function loadPlaybook(rid) {
+  const box = document.getElementById("rplay"); if (!box) return;
+  let v; try { v = await api(`/api/routines/playbook?id=${encodeURIComponent(rid)}&month=${state.rmonth}`); } catch { box.innerHTML = ""; return; }
+  if (!v.total && !v.handover.length) { box.innerHTML = ""; box.dataset.rid = rid; return; }
+  box.dataset.rid = rid;
+  const steps = v.steps.map((s, i) => {
+    const [ic, kl] = PB_KIND[s.kind] || ["", ""], st = s.status || "", isNext = s.id === v.next;
+    const sc = s.script && state.scripts?.[s.script], last = sc?.last;
+    const run = s.kind === "auto" && sc ? `<button class="btn ${isNext ? "primary" : ""}" data-runscript="${esc(s.script)}" ${sc.running ? "disabled" : ""}>${sc.running ? "実行中…" : "▶ 実行"}</button>
+        ${last ? `<span class="cal-legend" style="margin:0">前回 ${esc((last.finished || "").replace("T", " ").slice(5, 16))} ${last.failed ? '<b style="color:var(--bad)">失敗</b>' : "成功"}</span>` : ""}` : "";
+    return `<tr class="${st ? "rdone" : ""}" style="${isNext ? "outline:2px solid var(--accent)" : ""}">
+      <td style="white-space:nowrap">${i + 1}. ${ic} <span class="cal-legend" style="margin:0">${kl}</span></td>
+      <td><b>${esc(s.title)}</b>${isNext ? ' <span class="pill">次はここ</span>' : ""}
+        ${s.hint ? `<div class="cal-legend" style="margin:2px 0">${esc(s.hint)}</div>` : ""}
+        ${s.command ? `<code style="font-size:11.5px;white-space:pre-wrap">${esc(s.command)}</code>` : ""}
+        <div class="row" style="gap:6px;margin-top:3px">${run}
+          <input class="pb-note" data-pbstep="${esc(s.id)}" value="${esc(s.note || "")}" placeholder="${s.kind === "gate" ? "判断の結果と根拠" : "メモ"}" style="flex:1;min-width:160px"></div></td>
+      <td style="white-space:nowrap"><button class="btn ${st === "done" ? "primary" : ""}" data-pbset="${esc(s.id)}" data-pbst="${st === "done" ? "" : "done"}">${st === "done" ? "✓ 済" : "済にする"}</button>
+        <button class="btn" data-pbset="${esc(s.id)}" data-pbst="${st === "skip" ? "" : "skip"}" title="今月は不要">${st === "skip" ? "↩ 戻す" : "不要"}</button>
+        ${s.ts ? `<div class="cal-legend" style="margin:0">${esc(s.ts.slice(5).replace("T", " "))}</div>` : ""}</td></tr>`;
+  }).join("");
+  const hand = v.handover.map(h => `<li style="${h.open ? "" : "opacity:.6"}">${esc(h.text)} <span class="cal-legend" style="margin:0">（${esc(h.month)}〜${h.open ? "" : "・" + esc(h.closed_month) + " 解決" + (h.result ? ": " + esc(h.result) : "")}）</span>
+      ${h.open ? `<button class="btn" data-pbclose="${esc(h.id)}">解決</button>` : `<button class="btn" data-pbreopen="${esc(h.id)}">戻す</button>`}</li>`).join("");
+  box.innerHTML = `<h3 style="margin:10px 0 4px">🧭 手順（${v.done}/${v.total}）${v.runbook ? ` <button class="btn" data-pbdoc="${esc(v.runbook)}" title="${esc(v.runbook)}">📖 ランブック</button>` : ""}</h3>
+    ${v.total ? `<div class="cal-legend" style="margin:0">◆判断 の手順は何も実行しません（根拠を見て自分で決め、結果をメモ）。🤖自動 は ▶ 実行 で動き、結果を確認してから「済」に。</div>
+    <div class="tablewrap"><table>${steps}</table></div>` : ""}
+    <h3 style="margin:10px 0 4px">📨 申し送り（解決するまで毎月表示）</h3>
+    ${hand ? `<ul style="margin:4px 0 4px 18px;padding:0">${hand}</ul>` : '<div class="cal-legend">なし</div>'}
+    <div class="row" style="gap:6px"><input id="pb-hand" placeholder="次回への申し送り（未決事項・注意点）" style="flex:1;min-width:200px"><button class="btn" id="pb-hand-add">追加</button></div>`;
+  // the step scripts' cards (logs / messages) fold under the steps instead of a long list of cards
+  const cards = document.getElementById("rscript");
+  if (cards && v.steps.some(s => s.script) && cards.children.length && !cards.querySelector(":scope > details")) {
+    const d = document.createElement("details");
+    d.innerHTML = `<summary class="cal-legend" style="margin:6px 0">🛠 各段の実行ログ・出力（${cards.children.length} 件）</summary>`;
+    [...cards.children].forEach(c => d.appendChild(c)); cards.appendChild(d);
+  }
+  if (!box.dataset.wired) {
+    box.dataset.wired = "1";
+    const post = async (path, body) => { try { await api(path, { id: box.dataset.rid, month: state.rmonth, ...body }); loadPlaybook(box.dataset.rid); } catch (e) { toast(e.message); } };
+    box.addEventListener("click", ev => {
+      const b = ev.target.closest("button"); if (!b) return;
+      if (b.dataset.pbset) { const note = box.querySelector(`.pb-note[data-pbstep="${CSS.escape(b.dataset.pbset)}"]`)?.value ?? null;
+        post("/api/routines/playbook/step", { step: b.dataset.pbset, status: b.dataset.pbst, note }); }
+      else if (b.id === "pb-hand-add") { const text = document.getElementById("pb-hand").value.trim(); if (text) post("/api/routines/playbook/handover", { text }); }
+      else if (b.dataset.pbclose) { const result = prompt("どう解決したか（空でも可）", ""); if (result !== null) post("/api/routines/playbook/handover", { item: b.dataset.pbclose, result }); }
+      else if (b.dataset.pbreopen) post("/api/routines/playbook/handover", { item: b.dataset.pbreopen, reopen: true });
+      else if (b.dataset.pbdoc) previewDoc(b.dataset.pbdoc);
+    });
+    box.addEventListener("change", ev => {  // the note is saved when the field loses focus, keeping the status
+      const inp = ev.target.closest(".pb-note"); if (!inp) return;
+      api("/api/routines/playbook/step", { id: box.dataset.rid, month: state.rmonth, step: inp.dataset.pbstep, note: inp.value })
+        .then(() => toast("メモを保存しました")).catch(e => toast(e.message));
+    });
+  }
+}
+
 // ---------- ops scripts linked to a routine (fleet.yaml scripts:) ----------
 async function loadRoutineScript(rid) {
   const box = document.getElementById("rscript"); if (!box) return;
@@ -4544,11 +4603,11 @@ function planBox(x) {
     ${missing.length ? `<span style="color:var(--warn)">未入力: ${missing.map(esc).join("・")}（文案は $XXXXX のまま）</span>` : ""}</div>`;
 }
 async function pollScript(id) {
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 2400; i++) {
     let r; try { r = await api("/api/scripts/result?id=" + encodeURIComponent(id)); } catch { return; }
     const el = document.getElementById("script-" + id); if (!el) return;
     el.outerHTML = scriptCard(state.scripts[id], r);
-    if (!r.running) { state.scripts[id].last = r.last; toast(r.last && !r.last.failed ? "実行が終わりました。文案を確認してください" : "実行が終わりました（エラーあり・ログを確認）"); return; }
+    if (!r.running) { state.scripts[id].last = r.last; if (state.rsel) loadPlaybook(state.rsel); toast(r.last && !r.last.failed ? "実行が終わりました。文案を確認してください" : "実行が終わりました（エラーあり・ログを確認）"); return; }
     await new Promise(ok => setTimeout(ok, 3000));
   }
 }
