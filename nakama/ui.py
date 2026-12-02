@@ -321,11 +321,8 @@ def overview(samples: bool = True) -> dict:
         items = _list_kind(kind, samples)
         return sum(1 for i in items if status is None or i["meta"].get("status") == status)
 
-    try:  # the ticket folder is optional and may be a slow synced drive: never break the overview
-        my_open = sum(1 for r in my_tasks()["tasks"] if r["status"] == "open") if fleet.ticketing.get("base") else 0
-    except Exception:  # noqa: BLE001
-        log.exception("my_tasks failed")
-        my_open = 0
+    # the ticket folder may be a slow synced drive (10 s+): counted in a thread, never blocks the overview
+    my_open = _my_open_nonblocking() if fleet.ticketing.get("base") else 0
     return {
         "now": datetime.now(tz).isoformat(timespec="minutes"),
         "timezone": fleet.timezone,
@@ -354,6 +351,29 @@ def overview(samples: bool = True) -> dict:
         "queues": _queues(fleet, samples),
         "checks": _checks_nonblocking(datetime.now(tz).date()),
     }
+
+
+_my_open_last: dict = {}
+_my_open_busy = threading.Event()
+
+
+def _my_open_nonblocking() -> int:
+    """Open ticket count from the last read; a stale value triggers a refresh in a thread (first call: 0)."""
+    if not _my_open_busy.is_set() and time.time() - _my_open_last.get("at", 0) > 60:
+        _my_open_busy.set()
+
+        def work():
+            try:
+                n = sum(1 for r in my_tasks()["tasks"] if r["status"] == "open")
+                _my_open_last.update(value=n, at=time.time())
+            except Exception:  # noqa: BLE001
+                log.exception("my_tasks failed")
+                _my_open_last["at"] = time.time()  # retry in a minute, not on every poll
+            finally:
+                _my_open_busy.clear()
+
+        threading.Thread(target=work, daemon=True).start()
+    return int(_my_open_last.get("value", 0))
 
 
 _checks_last: dict = {}
@@ -2473,6 +2493,8 @@ GUEST_TAB_APIS: dict[str, tuple[str, ...]] = {
     "rongo": ("/api/rongo",),
     "devreq": ("/api/devreq",),  # family requests only (devreq.for_family / update(guest=True))
     "kaji": ("/api/kaji",),  # chore whiteboard: the family uploads the photo and edits the board too
+    "askai": ("/api/askai",),  # 調べ物: shared Family threads, read-only (POST is refused for guests)
+    "fhome": ("/api/askai",),  # Family home: the same shared threads
 }
 
 # ---------- app icon (favicon / apple-touch-icon): the owner picks a preset or uploads one image ----------
@@ -3133,6 +3155,23 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/playbook":
             from . import playbooks
             self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
+        elif url.path == "/api/askai":  # q170: a space's threads (a guest sees shared Family ones only)
+            from . import askai
+            self._dispatch(lambda: askai.listing(q.get("space", ""), guest=self._role() == "guest"))
+        elif url.path == "/api/askai/thread":
+            from . import askai
+            self._dispatch(lambda: askai.get(q.get("id", ""), guest=self._role() == "guest"))
+        elif url.path == "/api/askai/file":  # a file the model made (fetched with the token, shown via a blob URL)
+            from . import askai, askai_out
+            try:
+                path = askai.file_path(q.get("id", ""), q.get("name", ""), guest=self._role() == "guest")
+            except (FileNotFoundError, ValueError):
+                self._send(404, {"error": "not found"})
+                return
+            except PermissionError:
+                self._send(403, {"error": "forbidden"})
+                return
+            self._send(200, path.read_bytes(), askai_out.MIME[path.suffix[1:]])
         elif url.path == "/api/tasks/all":
             self._dispatch(lambda: unified_tasks(q.get("done") == "1", q.get("month", "")))
         elif url.path == "/api/note/raw":
@@ -3558,6 +3597,20 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/workplan/apply_actuals":
             from .work import workplan
             self._dispatch(lambda: workplan.apply_actuals(str(body.get("date", ""))[:10], dict(body.get("values") or {})))
+        elif url.path.startswith("/api/askai/"):  # q170: asking / saving / sharing is the owner's
+            from . import askai
+            sub, tid = url.path[len("/api/askai/"):], str(body.get("id", ""))
+            if self._role() == "guest":
+                self._send(403, {"error": "forbidden for this login"})
+            elif sub == "ask":
+                self._dispatch(lambda: askai.ask(str(body.get("space", "")), str(body.get("text", "")), tid))
+            elif sub == "update":
+                self._dispatch(lambda: askai.update(tid, saved=body.get("saved"), shared=body.get("shared"),
+                                                    title=None if body.get("title") is None else str(body["title"])))
+            elif sub == "delete":
+                self._dispatch(lambda: askai.delete(tid))
+            else:
+                self._send(404, {"error": "not found"})
         elif url.path == "/api/workplan/apply_gaps":
             from .work import workplan
             self._dispatch(lambda: workplan.apply_gaps(str(body.get("month", ""))[:7]))

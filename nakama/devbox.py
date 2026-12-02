@@ -27,6 +27,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import subprocess
 import threading
 import time
@@ -78,6 +79,11 @@ Agent = Callable[[str, str, bool], Awaitable[str]]  # (system_prompt, prompt, re
 
 # ---------- small helpers ----------
 
+
+def _is_root() -> bool:
+    """Running as root (the NAS container). Windows has no euid: never root, so no chown / user switch."""
+    return getattr(os, "geteuid", lambda: -1)() == 0
+
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -92,7 +98,7 @@ def _write(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(path)
-    if os.geteuid() == 0:
+    if _is_root():
         uid, gid = _owner_ids()
         for p in (path, path.parent):
             try:
@@ -135,7 +141,7 @@ def run(cmd: list[str], cwd: Path | None = None, as_agent: bool = True, timeout:
     """Run a command, as the unprivileged user when this worker is root (git, pytest)."""
     kwargs: dict[str, Any] = {}
     base = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}
-    if as_agent and os.geteuid() == 0:
+    if as_agent and _is_root():
         kwargs["user"] = AGENT_USER
         base["HOME"] = f"/home/{AGENT_USER}"
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
@@ -199,7 +205,7 @@ async def claude_agent(system_prompt: str, prompt: str, read_only: bool, *, mode
     options = ClaudeAgentOptions(
         system_prompt=system_prompt, model=model, tools=tools, allowed_tools=allowed, permission_mode="dontAsk",
         max_turns=max_turns, max_budget_usd=budget, cwd=str(repo or WORK / "repo"), setting_sources=[],
-        user=AGENT_USER if os.geteuid() == 0 else None, env={"HOME": f"/home/{AGENT_USER}"},
+        user=AGENT_USER if _is_root() else None, env={"HOME": f"/home/{AGENT_USER}"},
         extra_args={"no-session-persistence": None},
     )
     text = ""
@@ -249,7 +255,7 @@ def prepare(slug: str, branch: str, repo: Path | None = None) -> None:
         if repo.exists():
             shutil.rmtree(repo)
         WORK.mkdir(parents=True, exist_ok=True)
-        if os.geteuid() == 0:
+        if _is_root():
             try:
                 shutil.chown(WORK, AGENT_USER)  # the clone belongs to the user Claude runs as
             except LookupError:
@@ -272,7 +278,7 @@ def changed_files(repo: Path | None = None) -> list[str]:
 def run_tests(repo: Path | None = None) -> tuple[bool, str]:
     repo = repo or WORK / "repo"
     # NAKAMA_HOME points at the app baked into the image (/app); tests must see the clone being changed.
-    r = run(["python", "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider"], cwd=repo,
+    r = run([sys.executable, "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider"], cwd=repo,
             timeout=1800, env={"NAKAMA_HOME": str(repo)})
     out = (r.stdout + r.stderr).strip()
     return r.returncode == 0, out[-3000:]
@@ -377,7 +383,7 @@ def _next_job() -> Path | None:
 def serve_forever() -> None:
     for d in ("jobs", "running", "results"):
         (QUEUE / d).mkdir(parents=True, exist_ok=True)
-    if os.geteuid() == 0:  # docker may have created the folders as root: hand them to the dashboard's user
+    if _is_root():  # docker may have created the folders as root: hand them to the dashboard's user
         uid, gid = _owner_ids()
         for p in (QUEUE, *(QUEUE / d for d in ("jobs", "running", "results"))):
             try:

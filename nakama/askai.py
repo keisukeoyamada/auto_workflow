@@ -1,0 +1,251 @@
+"""q170: 「AI に聞く」 on each space's home, and 「調べ物」 (saved threads) per space.
+
+- A question starts a thread; the answer is written in a background thread (the page polls the thread).
+- Follow-up questions go to the same thread (the model sees the earlier turns).
+- Personal / Family may search the web (WebSearch / WebFetch); Work never does (questions stay out of search engines).
+- 保存 moves a thread from the home's 「最近」 list to the 調べ物 tab. In Family a thread can be shared with the
+  family (the guest login sees shared Family threads, read-only).
+- Threads live in workspace/askai/<id>.json (git-ignored). Nothing here logs the content.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import secrets
+import shutil
+import tempfile
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+
+from . import askai_out
+from .config import WORKSPACE_DIR
+
+DIR = WORKSPACE_DIR / "askai"
+SPACES = ("work", "personal", "family")
+WEB_SPACES = frozenset({"personal", "family"})
+MODEL = "claude-sonnet-5-5"
+MAX_INPUT = 2000      # characters per question
+HISTORY_TURNS = 8     # earlier turns given to the model
+RECENT = 5            # unsaved threads shown on the home
+
+SYSTEM = (
+    "あなたはダッシュボードの「AI に聞く」欄の調べもの係です。日本語で、結論から簡潔に答えてください。\n"
+    "- 回答は Markdown。複数の候補・選択肢を比べるときは表（| 列 | 列 |）にまとめる。\n"
+    "- 手順は番号付きリスト。長くなる補足は最後に「補足」としてまとめる。\n"
+    "- 分からないことは分からないと書き、推測なら推測と書く。\n"
+)
+WEB_NOTE = "- 必要なら Web 検索で最新情報を確かめ、使った情報源の URL を最後に「出典」として並べる。\n"
+OUT_NOTE = ("- Excel・グラフ・ファイルを頼まれたら（または表が大きく保存向きなら）mcp__out__save_xlsx / save_chart / save_text で作る。"
+            "図解は save_text で .svg を書く。作ったファイル名を回答の最後に「📎 ファイル」として並べる（画面にダウンロードボタンが出る）。\n")
+WORK_NOTE = "- Web 検索は使えません（仕事の質問は外部の検索に出さない）。一般的な知識で答え、最新情報が要るならそう伝える。\n"
+
+_lock = threading.Lock()
+_ID = re.compile(r"^a\d{14}[0-9a-f]{4}$")
+
+
+class AskError(ValueError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _path(tid: str) -> Path:
+    if not _ID.match(tid or ""):
+        raise AskError("不正な id です")
+    return DIR / f"{tid}.json"
+
+
+def _read(tid: str) -> dict[str, Any]:
+    p = _path(tid)
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise AskError("見つかりません（削除された可能性があります）") from None
+
+
+def _write(t: dict[str, Any]) -> None:
+    DIR.mkdir(parents=True, exist_ok=True)
+    p = _path(t["id"])
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(t, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p)
+
+
+def _space(space: str) -> str:
+    if space not in SPACES:
+        raise AskError(f"space は {', '.join(SPACES)} のどれかです")
+    return space
+
+
+def _visible(t: dict[str, Any], guest: bool) -> bool:
+    return not guest or (t.get("space") == "family" and bool(t.get("shared")))
+
+
+def listing(space: str, guest: bool = False) -> dict[str, Any]:
+    """The space's threads, newest first: saved ones (調べ物) and the latest unsaved ones (home's 最近)."""
+    _space(space)
+    rows = []
+    for p in DIR.glob("a*.json") if DIR.exists() else []:
+        try:
+            t = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if t.get("space") == space and _visible(t, guest):
+            rows.append(t)
+    rows.sort(key=lambda t: t.get("updated", ""), reverse=True)
+    head = lambda t: {k: t.get(k) for k in ("id", "title", "status", "saved", "shared", "updated", "created")} | {  # noqa: E731
+        "turns": len(t.get("turns") or []), "files": len(t.get("files") or []), "question": ((t.get("turns") or [{}])[0].get("text") or "")[:120]}
+    return {"space": space, "web": space in WEB_SPACES, "max_input": MAX_INPUT,
+            "saved": [head(t) for t in rows if t.get("saved")],
+            "recent": [head(t) for t in rows if not t.get("saved")][:RECENT]}
+
+
+def get(tid: str, guest: bool = False) -> dict[str, Any]:
+    t = _read(tid)
+    if not _visible(t, guest):
+        raise PermissionError("共有されていません")
+    return t
+
+
+def ask(space: str, text: str, tid: str = "", by: str = "owner") -> dict[str, Any]:
+    """Add a question (new thread, or a follow-up) and start answering it in the background."""
+    text = (text or "").strip()
+    if not text:
+        raise AskError("質問を書いてください")
+    if len(text) > MAX_INPUT:
+        raise AskError(f"質問は {MAX_INPUT} 文字までです")
+    with _lock:
+        if tid:
+            t = _read(tid)
+            if t.get("status") == "thinking":
+                raise AskError("前の質問に回答中です。終わってから続けてください")
+        else:
+            now = datetime.now()
+            t = {"id": f"a{now:%Y%m%d%H%M%S}{secrets.token_hex(2)}", "space": _space(space), "title": text[:40],
+                 "turns": [], "saved": False, "shared": False, "created": _now(), "by": by}
+        t["turns"].append({"role": "user", "text": text, "at": _now()})
+        t.update(status="thinking", error="", updated=_now())
+        _write(t)
+    threading.Thread(target=_answer, args=(t["id"],), daemon=True).start()
+    return t
+
+
+def _answer(tid: str) -> None:
+    t = _read(tid)
+    try:
+        reply, cost = answer(t["space"], t["turns"], tid)
+        err = ""
+    except Exception as exc:  # noqa: BLE001 - the thread shows the error, the server keeps running
+        reply, cost, err = "", 0.0, f"回答できませんでした: {exc}"
+    with _lock:
+        try:
+            t = _read(tid)
+        except AskError:
+            return  # deleted while answering
+        if reply:
+            t["turns"].append({"role": "assistant", "text": reply, "at": _now()})
+        t.update(status="error" if err else "done", error=err, updated=_now(), cost=round(t.get("cost", 0) + cost, 4))
+        _write(t)
+    if cost:
+        try:
+            from .state import record_cost
+            record_cost("askai", datetime.now(), cost, 1, bool(err))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prompt(turns: list[dict[str, Any]]) -> str:
+    past, last = turns[:-1][-HISTORY_TURNS:], turns[-1]["text"]
+    lines = [("質問: " if m["role"] == "user" else "あなたの回答: ") + m["text"] for m in past]
+    return ("これまでのやり取り:\n" + "\n\n".join(lines) + "\n\n" if lines else "") + "質問: " + last
+
+
+def _record_file(tid: str, path: Path) -> None:
+    """A tool wrote a file: list it on the thread (a rewrite of the same name just refreshes its entry)."""
+    with _lock:
+        t = _read(tid)
+        files = [f for f in t.get("files") or [] if f["name"] != path.name]
+        files.append({"name": path.name, "size": path.stat().st_size, "at": _now(), "turn": len(t["turns"])})
+        t["files"] = files
+        _write(t)
+
+
+def file_path(tid: str, name: str, guest: bool = False) -> Path:
+    """A file of a thread, for download (the name must be one the thread lists)."""
+    t = get(tid, guest=guest)
+    if name not in {f["name"] for f in t.get("files") or []}:
+        raise FileNotFoundError(name)
+    p = askai_out.files_dir(DIR, tid) / name
+    if not p.is_file():
+        raise FileNotFoundError(name)
+    return p
+
+
+def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "") -> tuple[str, float]:
+    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
+
+    from .config import load_fleet
+    from .runner import WEB_TOOLS, resolve_auth
+
+    resolve_auth(load_fleet())
+    web = space in WEB_SPACES
+    tools = (list(WEB_TOOLS) if web else []) + (askai_out.OUT_TOOLS if tid else [])
+    system = SYSTEM + (WEB_NOTE if web else WORK_NOTE) + (OUT_NOTE if tid else "")
+    servers = {"out": askai_out.mcp_server(askai_out.files_dir(DIR, tid), lambda p: _record_file(tid, p))} if tid else {}
+
+    async def run() -> tuple[str, float]:
+        with tempfile.TemporaryDirectory() as empty:  # an empty working directory: no files to read
+            options = ClaudeAgentOptions(model=MODEL, system_prompt=system, tools=tools, allowed_tools=tools,
+                                         permission_mode="dontAsk", cwd=empty, setting_sources=[],
+                                         strict_mcp_config=True, mcp_servers=servers, max_turns=16 if (web or tid) else 1,
+                                         extra_args={"no-session-persistence": None})
+            text, cost = "", 0.0
+            async for msg in query(prompt=_prompt(turns), options=options):
+                if isinstance(msg, AssistantMessage):
+                    parts = [b.text for b in msg.content if isinstance(b, TextBlock)]
+                    if parts:
+                        text = "\n".join(parts)  # the last text is the answer (earlier ones narrate searching)
+                elif isinstance(msg, ResultMessage):
+                    cost = msg.total_cost_usd or 0.0
+                    if msg.is_error and not text:
+                        raise RuntimeError(f"Claude がエラーを返しました: {msg.subtype}")
+            if not text:
+                raise RuntimeError("回答が空でした")
+            return text, cost
+
+    return asyncio.run(run())
+
+
+answer: Callable[..., tuple[str, float]] = _call_claude  # replaced in tests
+
+
+def update(tid: str, *, saved: bool | None = None, shared: bool | None = None, title: str | None = None) -> dict[str, Any]:
+    """Save to / take out of 調べ物, share with the family (Family only), rename."""
+    with _lock:
+        t = _read(tid)
+        if saved is not None:
+            t["saved"] = bool(saved)
+        if shared is not None:
+            if t["space"] != "family":
+                raise AskError("家族への共有は Family の調べ物だけです")
+            t["shared"] = bool(shared)
+        if title is not None:
+            title = title.strip()[:80]
+            if not title:
+                raise AskError("タイトルを書いてください")
+            t["title"] = title
+        t["updated"] = _now()
+        _write(t)
+    return t
+
+
+def delete(tid: str) -> dict[str, Any]:
+    with _lock:
+        _path(tid).unlink(missing_ok=True)
+        shutil.rmtree(askai_out.files_dir(DIR, tid), ignore_errors=True)
+    return {"ok": True}

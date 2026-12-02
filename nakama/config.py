@@ -1,6 +1,7 @@
 """Load fleet / team / MCP configuration and resolve project paths."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -100,13 +101,28 @@ def _first_existing(*paths: Path) -> Path | None:
     return next((p for p in paths if p.exists()), None)
 
 
+_yaml_cache: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+
+
 def _load_yaml(path: Path) -> dict[str, Any]:
+    """Parse a YAML mapping; re-parsed only when the file changes (a big fleet.yaml takes ~0.15 s per parse,
+    and some views load the fleet once per row). A deep copy is returned, so callers may mutate it."""
+    try:
+        st = path.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        stamp = None
+    hit = _yaml_cache.get(str(path))
+    if stamp is not None and hit and hit[0] == stamp:
+        return copy.deepcopy(hit[1])
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         raise ConfigError(f"Invalid YAML in {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"{path} must contain a mapping at the top level")
+    if stamp is not None:
+        _yaml_cache[str(path)] = (stamp, copy.deepcopy(data))
     return data
 
 

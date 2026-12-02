@@ -86,7 +86,7 @@ def test_process_implements_tests_and_publishes(box):
     assert res["ok"] and res["pr"]["number"] == 42 and res["title"] == "引き算を追加"
     impl_prompts = [p for ro, p in calls if not ro]
     assert len(impl_prompts) == 2 and "テストが失敗しました" in impl_prompts[1]  # the test failure went back
-    log = subprocess.run(["git", "log", "-1", "--format=%an %s"], cwd=box / "work" / "repo", capture_output=True, text=True).stdout
+    log = subprocess.run(["git", "log", "-1", "--format=%an %s"], cwd=box / "work" / "repo", capture_output=True, text=True, encoding="utf-8").stdout
     assert log.startswith("devbox 要望 q007: 引き算を追加")
 
 
