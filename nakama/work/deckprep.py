@@ -205,7 +205,8 @@ def status(spec_id: str = "") -> dict[str, Any]:
             [_new_name(p.name, src.name, dst.name, s) for p in _source_decks(src, s)] if src else []
         fill = {"name": s.get("name") or "定例", "date_jp": md, "date": target.isoformat(), "folder": dst.name, "path": str(dst),
                 "date_slash": f"{target.year}/{target.month:02d}/{target.day:02d}({WD[target.weekday()]})",
-                "deck": decks[0] if decks else "", "agenda": ""}
+                "deck": decks[0] if decks else "", "agenda": "", "month": str(target.month),
+                "check_date": _check_date(sid, target)}
         if dst.is_dir() and s.get("mail_text"):
             fill["agenda"] = "\n".join(f"{i}. {x}" for i, x in enumerate(deck_agenda(dst / decks[0], s), 1)) if decks else ""
         text = _render(s.get("teams_text") or DEFAULT_TEAMS, fill)
@@ -218,6 +219,15 @@ def status(spec_id: str = "") -> dict[str, Any]:
                     "monthly": bool(s.get("monthly")), "rule": _rule_label(s),
                     "has_agenda_layout": bool(s.get("agenda_layout")), "has_houpa_check": bool(s.get("houpa_check"))})
     return {"today": today.isoformat(), "meetings": out}
+
+
+def _check_date(sid: str, target: date) -> str:
+    """{check_date}: the first meeting of the month of a weekly meeting that checks this one (houpa_check.from)."""
+    for o in specs():
+        if str((o.get("houpa_check") or {}).get("from") or "") == sid:
+            first = nth_weekday(target.year, target.month, 1, int(o.get("meeting_weekday", 4)))
+            return f"{first.month}/{first.day}"
+    return ""
 
 
 def _render(tpl: Any, fill: dict[str, str]) -> str:
