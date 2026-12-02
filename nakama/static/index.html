@@ -232,6 +232,7 @@ __NAKAMA_ICON_HEAD__
   /* routine month grid */
   /* routine calendar: a white sheet in both themes (as the WBS gantt) for legibility */
   .rgrid-sheet { background: #fff; color: #1d2330; border: 1px solid #d0d5dd; border-radius: 10px; }
+  .tablewrap.rgrid-sheet { max-height: 62vh; }  /* about 2/3 of the screen: the detail below stays in sight */
   table.rgrid { border-collapse: collapse; font-size: 11.5px; background: #fff; color: #1d2330; }
   table.rgrid th, table.rgrid td { border: 1px solid #dfe3e8; padding: 2px 3px; text-align: center; min-width: 26px; color: #1d2330; }
   table.rgrid th { background: #f3f5f8; font-weight: 600; }
@@ -4313,7 +4314,7 @@ async function renderRoutine() {
       <div class="tablewrap rgrid-sheet"><table class="rgrid"><tr><th class="nm">作業（日付・曜日の下は営業日）</th>${head}</tr>${rows || `<tr><td class="nm">対象なし</td></tr>`}</table></div>
       <div class="cal-legend"><span>青のマス＝実施枠（数字はその日の営業日）　✓ 完了</span><span style="color:var(--bad)">■ 祝日</span><span>灰 = 土日</span><span>作業名を押すと詳細・状態・メモ</span>
         <span>定義の編集は設定タブの routines.json</span></div></div>
-    <div class="card" id="rdetail"><div class="empty">左上の表で作業名を押してください</div></div>
+    <div class="card" id="rdetail"><div class="empty">👆 上の表で作業名を押すと、ここに詳細（状態・予定営業日・手順書・メモ）が出ます</div></div>
     <div class="cal-legend">祝日・会社休日は 設定 > 祝日・会社休日 タブで編集します。</div>
     <div class="src-list" id="routsrc"></div>`;
   showSources("routsrc", "routine");
