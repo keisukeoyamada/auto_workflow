@@ -34,9 +34,16 @@ class DocError(ValueError):
     pass
 
 
+_roots_cache: tuple[float, list[Path]] = (0.0, [])
+
+
 def roots() -> list[Path]:
-    cfg = getattr(load_fleet(), "procedure_docs", None) or {}
-    return [Path(os.path.expanduser(str(r))).resolve() for r in cfg.get("roots") or [] if str(r).strip()]
+    """fleet.yaml procedure_docs.roots (kept 10 s: one routine screen asks once per row)."""
+    global _roots_cache
+    if time.time() - _roots_cache[0] > 10:
+        cfg = getattr(load_fleet(), "procedure_docs", None) or {}
+        _roots_cache = (time.time(), [Path(os.path.expanduser(str(r))).resolve() for r in cfg.get("roots") or [] if str(r).strip()])
+    return list(_roots_cache[1])
 
 
 def index() -> list[Path]:
@@ -93,6 +100,40 @@ def suggest(name: str, limit: int = 5) -> list[dict[str, Any]]:
             best[key] = (score, p)
     scored = sorted(best.values(), key=lambda x: (-x[0], len(str(x[1]))))
     return [describe(p) | {"score": s} for s, p in scored[:limit]]
+
+
+_sug_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+
+def suggest_cached(name: str, limit: int = 5) -> list[dict[str, Any]]:
+    """suggest() kept 10 minutes per name: the routine screen shows every row's candidates at once."""
+    hit = _sug_cache.get(name)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    out = suggest(name, limit)
+    _sug_cache[name] = (time.time(), out)
+    return out
+
+
+def browse(path: str = "") -> dict[str, Any]:
+    """One folder under the roots: its sub-folders and documents (the first root when no path is given)."""
+    rs = roots()
+    if not rs:
+        raise DocError("fleet.yaml の procedure_docs.roots に手順書のフォルダを書いてください")
+    p = Path(path).expanduser().resolve() if path else rs[0]
+    if not p.is_dir() or not any(p.is_relative_to(r) for r in rs):
+        raise DocError(f"手順書のフォルダ（procedure_docs.roots）の外です: {path}")
+    root = next(r for r in rs if p.is_relative_to(r))
+    dirs, files = [], []
+    for c in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+        if c.is_dir() and c.name not in SKIP and not c.name.startswith("."):
+            dirs.append({"name": c.name, "path": str(c)})
+        elif c.is_file() and c.suffix.lower() in EXTS and not c.name.startswith("~$"):
+            files.append(describe(c))
+    return {"path": str(p), "root": str(root), "parent": str(p.parent) if p != root else "",
+            "crumbs": [{"name": x.name or str(x), "path": str(x)} for x in [root, *reversed([q for q in p.parents if q.is_relative_to(root) and q != root])]]
+            + ([{"name": p.name, "path": str(p)}] if p != root else []),
+            "dirs": dirs, "files": files, "roots": [str(r) for r in rs]}
 
 
 def describe(p: Path) -> dict[str, Any]:

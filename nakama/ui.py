@@ -3184,6 +3184,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/docs/suggest":
             from . import procdocs
             self._dispatch(lambda: {"docs": procdocs.suggest(q.get("name", "")), "roots": [str(r) for r in procdocs.roots()]})
+        elif url.path == "/api/docs/browse":
+            from . import procdocs
+            self._dispatch(lambda: procdocs.browse(q.get("path", "")))
         elif url.path == "/api/docs/preview":
             from . import procdocs
             self._dispatch(lambda: procdocs.preview(q.get("path", "")))
@@ -3690,6 +3693,15 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765, background: bool = False
             my_tasks()
         except Exception:  # noqa: BLE001 - warming is best effort
             log.debug("cache warm-up failed", exc_info=True)
+        try:  # procedure documents: index the folder and find each routine's candidates up front
+            from . import procdocs, routines
+
+            if procdocs.roots():
+                for r in routines.load_routines():
+                    if r.get("active") and not r.get("docs"):
+                        procdocs.suggest_cached(r["name"])
+        except Exception:  # noqa: BLE001
+            log.debug("procedure docs warm-up failed", exc_info=True)
 
     threading.Thread(target=warm, name="nakama-warm", daemon=True).start()
     if background:

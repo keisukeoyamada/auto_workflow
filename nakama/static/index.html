@@ -68,6 +68,7 @@ __NAKAMA_ICON_HEAD__
   .doc-row .p { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; flex-basis: 100%; }
   .doc-preview { margin-top: 8px; max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   .doc-preview table { font-size: 12px; }
+  .doc-preview a, .doc-row a { color: var(--accent); }
   .split { display: grid; grid-template-columns: minmax(240px, 360px) 1fr; gap: 16px; }
   .dq-mob { display: none; }
   .dq-filter { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
@@ -4289,7 +4290,7 @@ async function renderRoutine() {
     const who = `<select class="r-who" data-rwho="${esc(r.id)}" onclick="event.stopPropagation()" title="担当${r.assignee_month ? "（この月だけ変更中・元は " + esc(r.assignee_base) + "）" : ""}">
       ${opts.map(n => `<option${n === r.assignee ? " selected" : ""}>${esc(n)}</option>`).join("")}<option value="__other">その他…</option></select>${r.assignee_month ? '<span title="この月だけの担当">*</span>' : ""}`;
     return `<tr data-rid="${esc(r.id)}" class="${state.rsel === r.id ? "sel" : ""}"><td class="nm" title="${esc(r.schedule)}">${esc(r.name)}
-      <div class="cal-legend" style="margin:0">${pill(label, cls)} ${esc(r.rule_text)}${r.notes ? " 📝" + r.notes : ""}${r.docs && r.docs.length ? ` <span title="手順書">📖${r.docs.length}</span>` : ""}</div>
+      <div class="cal-legend" style="margin:0">${pill(label, cls)} ${esc(r.rule_text)}${r.notes ? " 📝" + r.notes : ""}${r.docs && r.docs.length ? ` <span title="手順書">📖${r.docs.length}</span>` : r.doc_suggest && r.doc_suggest.length ? ` <span class="muted" title="手順書の候補: ${esc(r.doc_suggest.map(x => x.name).join(" / "))}（作業名を押して 📎 で選ぶ）">📖候補${r.doc_suggest.length}</span>` : ""}</div>
       <div style="margin-top:2px">${who}</div></td>${cells}</tr>`;
   }).join("");
   const ym = m.month.split("-").map(Number);
@@ -4354,14 +4355,20 @@ async function renderRoutineDocs(r, query) {
   const box = document.getElementById("rdocs"); if (!box) return;
   const linked = r.docs || [];
   let sug = [], roots = [];
-  try { const s = await api("/api/docs/suggest?name=" + encodeURIComponent(query || r.name)); roots = s.roots; sug = s.docs.filter(x => !linked.some(l => l.path === x.path)); } catch { /* no folder */ }
+  if (!query && r.doc_suggest) { sug = r.doc_suggest; roots = ["(scanned)"]; }  // scanned up front with the routine list
+  else {
+    try { const s = await api("/api/docs/suggest?name=" + encodeURIComponent(query || r.name)); roots = s.roots; sug = s.docs; } catch { /* no folder */ }
+  }
+  sug = sug.filter(x => !linked.some(l => l.path === x.path));
   if (!roots.length && !linked.length) { box.innerHTML = '<div class="cal-legend">fleet.yaml の <code>procedure_docs.roots</code> に手順書のフォルダを書くと、ここに手順書が出ます。</div>'; return; }
   box.innerHTML = (linked.length ? linked.map(dc => docRow(dc, true, r.id)).join("") : '<div class="cal-legend">まだ紐づいた手順書はありません。下の候補から 📎 で選んでください。</div>')
-    + `<div class="row" style="margin:8px 0 2px;gap:6px"><input id="rdoc-q" placeholder="手順書を探す（ファイル名の言葉）" value="${esc(query || "")}" style="flex:1"><button class="btn" id="rdoc-search">探す</button></div>`
+    + `<div class="row" style="margin:8px 0 2px;gap:6px"><input id="rdoc-q" placeholder="手順書を探す（ファイル名の言葉）" value="${esc(query || "")}" style="flex:1"><button class="btn" id="rdoc-search">探す</button>
+        <button class="btn" id="rdoc-browse" title="手順書のフォルダを開いて選ぶ">📁 フォルダから選ぶ</button></div><div id="rdoc-browser"></div>`
     + `<div class="cal-legend" style="margin:2px 0">${query ? "検索の結果" : "候補（作業名と似た名前）"}</div>` + (sug.map(dc => docRow(dc, false, r.id)).join("") || '<div class="cal-legend">見つかりませんでした</div>')
     + '<div id="rdoc-preview"></div>';
   const go = () => renderRoutineDocs(r, document.getElementById("rdoc-q").value.trim());
   document.getElementById("rdoc-search").addEventListener("click", go);
+  document.getElementById("rdoc-browse").addEventListener("click", () => browseDocs(r, state.docDir || ""));
   document.getElementById("rdoc-q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) go(); });
   box.querySelectorAll("[data-doclink],[data-docunlink]").forEach(b => b.addEventListener("click", async () => {
     const add = !!b.dataset.doclink;
@@ -4379,6 +4386,34 @@ async function renderRoutineDocs(r, query) {
     try { await navigator.clipboard.writeText(b.dataset.doccopy); toast("パスをコピーしました"); } catch { toast("コピーできませんでした"); }
   }));
   box.querySelectorAll("[data-docprev]").forEach(b => b.addEventListener("click", () => previewDoc(b.dataset.docprev)));
+}
+// a folder browser under procedure_docs.roots: open folders, preview a file, 📎 to link it
+async function browseDocs(r, path) {
+  const box = document.getElementById("rdoc-browser"); if (!box) return;
+  let b;
+  try { b = await api("/api/docs/browse?path=" + encodeURIComponent(path || "")); } catch (e) { box.innerHTML = `<div class="cal-legend">${esc(e.message)}</div>`; return; }
+  state.docDir = b.path;
+  const linked = new Set((r.docs || []).map(x => x.path));
+  box.innerHTML = `<div class="doc-preview" style="max-height:50vh">
+      <div class="row" style="flex-wrap:wrap;gap:4px;margin-bottom:6px">${b.crumbs.map((c, i) => `${i ? "›" : "📁"} <a href="#" data-docdir="${esc(c.path)}">${esc(c.name)}</a>`).join(" ")}
+        <span class="right"><button class="btn" id="rdoc-browse-close">閉じる</button></span></div>
+      ${b.parent ? `<div class="doc-row"><a href="#" data-docdir="${esc(b.parent)}">⬆ 上のフォルダ</a></div>` : ""}
+      ${b.dirs.map(d => `<div class="doc-row"><a href="#" data-docdir="${esc(d.path)}">📁 ${esc(d.name)}</a></div>`).join("")}
+      ${b.files.map(dc => linked.has(dc.path) ? `<div class="doc-row"><b>${esc(dc.name)}</b><span class="muted">（紐づけ済み）</span></div>` : docRow(dc, false, r.id).replace('<div class="p">' + esc(dc.path) + "</div>", "")).join("")
+        || (b.dirs.length ? "" : '<div class="cal-legend">手順書になるファイルはありません</div>')}</div>`;
+  box.querySelectorAll("[data-docdir]").forEach(a => a.addEventListener("click", ev => { ev.preventDefault(); browseDocs(r, a.dataset.docdir); }));
+  document.getElementById("rdoc-browse-close").addEventListener("click", () => { box.innerHTML = ""; });
+  box.querySelectorAll("[data-docprev]").forEach(x => x.addEventListener("click", () => previewDoc(x.dataset.docprev)));
+  box.querySelectorAll("[data-docreveal]").forEach(x => x.addEventListener("click", async () => { try { await api("/api/docs/reveal", { path: x.dataset.docreveal }); } catch (e) { toast(e.message); } }));
+  box.querySelectorAll("[data-doccopy]").forEach(x => x.addEventListener("click", async () => { try { await navigator.clipboard.writeText(x.dataset.doccopy); toast("パスをコピーしました"); } catch { toast("コピーできませんでした"); } }));
+  box.querySelectorAll("[data-doclink]").forEach(x => x.addEventListener("click", async () => {
+    try { const res = await api("/api/routines/docs", { id: r.id, path: x.dataset.doclink, add: true });
+          const row = (state.rdata?.rows || []).find(y => y.id === r.id) || r;
+          const picked = b.files.find(f => f.path === x.dataset.doclink);
+          row.docs = res.docs.map(p => (row.docs || []).find(d => d.path === p) || (p === x.dataset.doclink && picked) || { path: p, name: p.split(/[\\/]/).pop() });
+          toast("手順書を紐づけました"); renderRoutineDocs(row); }
+    catch (e) { toast(e.message); }
+  }));
 }
 async function previewDoc(path) {
   const el = document.getElementById("rdoc-preview"); if (!el) return;

@@ -20,6 +20,7 @@ def docs(tmp_path, monkeypatch):
     (root / "ops" / ".obsidian" / "skip.md").write_text("x", encoding="utf-8")
     monkeypatch.setattr(procdocs, "roots", lambda: [root.resolve()])
     monkeypatch.setattr(procdocs, "_cache", (0.0, (), []))
+    monkeypatch.setattr(procdocs, "_sug_cache", {})
     return root
 
 
@@ -72,3 +73,13 @@ def test_link_docs(rt, docs):
     assert routines.set_docs("r1", routines.load_routines()[0]["docs"][0], add=False) == []
     with pytest.raises(ValueError):
         routines.set_docs("r1", str(rt / "routines.json"))  # outside the document folders
+
+
+def test_browse_stays_inside_the_roots(docs, tmp_path):
+    top = procdocs.browse()
+    assert {d["name"] for d in top["dirs"]} == {"ops", "export"} and top["parent"] == ""
+    ops = procdocs.browse(top["dirs"][1]["path"] if top["dirs"][1]["name"] == "ops" else top["dirs"][0]["path"])
+    assert ".obsidian" not in [d["name"] for d in ops["dirs"]] and {f["ext"] for f in ops["files"]} == {"md", "txt", "docx"}
+    assert [c["name"] for c in ops["crumbs"]][-1] == "ops" and ops["parent"] == str(docs.resolve())
+    with pytest.raises(procdocs.DocError):
+        procdocs.browse(str(tmp_path))

@@ -255,12 +255,22 @@ def month_view(month: str, mine_only: bool = True) -> dict[str, Any]:
         rows.append({"id": r["id"], "name": r["name"], "schedule": r.get("schedule_text") or describe(r["rule"]),
                      "rule_text": describe(r["rule"]), "assignee": who, "assignee_base": r.get("assignee", ""),
                      "assignee_month": month_who is not None, "manual": r.get("manual", ""), "docs": _docs(r),
+                     "doc_suggest": [] if r.get("docs") else _suggest(r["name"]),
                      "note": r.get("note", ""), "windows": [[a.isoformat(), b.isoformat()] for a, b in occ],
                      "status": prog.get(r["id"], {}).get("status", "todo"), "notes": note_count(routine_key(r["id"], month))})
     first_bd = lambda row: row["windows"][0][0] if row["windows"] else "9999"
     rows.sort(key=lambda x: (first_bd(x), x["name"]))
     return {"month": month, "days": calendar_month(year, mon), "rows": rows,
             "business_days": len(business_days_of_month(year, mon)), "assignees": assignee_options()}
+
+
+def _suggest(name: str) -> list[dict[str, Any]]:
+    from . import procdocs
+
+    try:
+        return procdocs.suggest_cached(name) if procdocs.roots() else []
+    except Exception:  # noqa: BLE001 - an unreachable folder must not break the routine screen
+        return []
 
 
 def _docs(r: dict[str, Any]) -> list[dict[str, Any]]:
