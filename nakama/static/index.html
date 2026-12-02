@@ -4987,7 +4987,7 @@ async function renderDeckprep() {
   }
   main.innerHTML = d.meetings.map(m => {
     const log = (x, what) => x ? `<div class="cal-legend" style="margin-top:8px">${esc(x.at.replace("T", " "))} に${what}:</div>
-      <ul style="margin:4px 0 0 18px;padding:0">${x.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ul>` : "";
+      <ul style="margin:4px 0 0 0;padding:4px 8px 4px 24px;max-height:120px;overflow-y:auto;border:1px solid var(--line);border-radius:8px">${x.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ul>` : "";
     const res = log(m.result, "作成") + log(m.todo_update, "ToDo とワッペンを更新");
     const files = m.ready ? `<div class="cal-legend" style="margin-top:6px">📁 ${esc(m.folder)}<br>${m.files.map(esc).join("<br>")}</div>` : "";
     const checks = m.checklist.map((c, i) => `<label style="display:block;margin:4px 0;cursor:pointer"><input type="checkbox" data-dpcheck="${esc(m.id)}|${i}" ${c.done ? "checked" : ""}> ${esc(c.text)}</label>`).join("");
@@ -5002,7 +5002,7 @@ async function renderDeckprep() {
         <button class="btn primary" data-dpmake="${esc(m.id)}" ${m.ready || !m.source ? "disabled" : ""}>📁 資料を作成</button>
         ${m.ready ? `<button class="btn" data-dptodo="${esc(m.id)}" title="作成済みの今週の資料に、前回の議事メモから ToDo スライドを書き直し、実施時期の行の色付けとワッペンをやり直す（ほかのスライドはそのまま）">🔄 ToDo・色付け・ワッペンを更新</button>` : ""}
         ${m.ready && m.has_agenda_layout ? `<button class="btn" data-dpagenda="${esc(m.id)}" title="アジェンダのレイアウトを今月分に複製し、実績月を 1 か月進める（今月分になっていれば何もしない）">📋 アジェンダを今月分に</button>` : ""}
-        ${m.ready && m.has_houpa_check ? `<button class="btn" data-dphoupa="${esc(m.id)}" title="「その他」の後ろに、別の定例の資料確認のページを入れる（月の最初の開催の回は作成時に自動で入る）">＋ 別定例の資料確認ページ</button>` : ""}
+        ${m.ready && m.has_houpa_check ? `<button class="btn" data-dphoupa="${esc(m.id)}" title="「その他」の後ろに、別の定例のアジェンダ確認ページを入れる（毎月 1 週目の回は作成時に自動で入る）。PowerPoint で開いたままでも可">＋ 別定例のアジェンダ確認ページ（毎月1週目）を追加</button>` : ""}
         ${m.ready ? `<button class="btn" data-dpunbadge="${esc(m.id)}" title="資料に貼った黄色のワッペン（更新済み・要対応）をすべて外す。会議の前に">🧽 ワッペンを外す</button>` : ""}
         <span class="cal-legend" style="margin:0">${m.source ? `コピー元: ${esc(m.source)} → ${esc(m.target.replaceAll("-", ""))}` : "コピー元のフォルダがありません"}・作成は毎週${esc(m.prep_day)}曜の想定</span></div>
       <div class="cal-legend">前回のフォルダをコピーして日付を直し、パワポは 2 週前以前のセクションを削除 → EOF 以降を Appendix へ → 前回のセクションを複製（前が今週・後ろが過去断面）→ 表紙の日付を更新 → 前回の議事メモから ToDo スライドを更新（Claude・数円）→ 実施時期が今回の行に色付け。
@@ -5034,7 +5034,7 @@ async function renderDeckprep() {
     if (state.tab === "deckprep") renderDeckprep();
   }));
   for (const [attr, url, ask] of [["dpagenda", "/api/deckprep/agenda", "アジェンダのレイアウトを今月分にして、実績月を 1 か月進めます"],
-                                  ["dphoupa", "/api/deckprep/houpa", "「その他」の後ろに、別の定例の資料確認のページを入れます"]]) {
+                                  ["dphoupa", "/api/deckprep/houpa", "「その他」の後ろに、別定例のアジェンダ確認ページ（毎月1週目）を入れます。PowerPoint で開いたままでも大丈夫です（開いている資料に入れて保存します）"]]) {
     main.querySelectorAll(`[data-${attr}]`).forEach(b => b.addEventListener("click", async () => {
       if (!confirm(ask)) return;
       b.disabled = true;

@@ -120,3 +120,13 @@ def test_bump_month_text():
     assert dp.bump_month_text("26年9月実績集計結果のご共有", pat) == "26年10月実績集計結果のご共有"
     assert dp.bump_month_text("26年12月実績", pat) == "27年1月実績"
     assert dp.bump_month_text("9月分の報告", pat) == "9月分の報告"  # not the pattern: unchanged
+
+
+def test_seasonal_agenda_reminder(monkeypatch):
+    from datetime import date
+
+    from nakama.work import deckprep as dp
+    monkeypatch.setattr(dp, "specs", lambda: [{"id": "w", "name": "週次", "houpa_check": {
+        "seasonal": [{"contains": "移管", "months": [3, 9], "note": "4月・10月から"}]}}])
+    assert [x["topic"] for x in dp.seasonal_reminders(date(2027, 3, 1))] == ["移管"]
+    assert dp.seasonal_reminders(date(2027, 4, 1)) == []

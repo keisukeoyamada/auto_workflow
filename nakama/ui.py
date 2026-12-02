@@ -1909,6 +1909,15 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
         for w in wp:
             add("workplan", w["title"], key=w["key"], when=today.isoformat(), tab="workplan", group="リマインド",
                 detail="勤怠 > 稼働予定/実績 で案を確認して、Excel に反映（または貼り付け）します。")
+        try:
+            seasonal = deckprep.seasonal_reminders(today)
+        except Exception:  # noqa: BLE001
+            log.exception("seasonal agenda reminder failed")
+            seasonal = []
+        for x in seasonal:
+            add("deckprep", f"{x['name']}: 今月は「{x['topic']}」をアジェンダに入れるか検討してください", key=f"seasonal-{x['id']}-{x['topic']}-{x['month']}",
+                when=today.isoformat(), tab="deckprep", group="リマインド",
+                detail=(x["note"] + "。" if x["note"] else "") + "普段はアドホックな行として転記から外しています（houpa_check.skip）。必要なら別定例のアジェンダ確認ページに手で足してください。")
         for d in preps:
             add("deckprep", f"{d['name']}の資料を用意してください（{int(d['target'][5:7])}/{int(d['target'][8:])} 開催）",
                 key=f"deckprep-{d['id']}-{d['target']}", when=d["target"], tab="deckprep", group="リマインド",
