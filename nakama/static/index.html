@@ -917,6 +917,7 @@ const TABS = [
   { id: "knowledge", label: "ナレッジ", desc: "全エージェントが読むルール・文体。ここを直すのが一番効く。", kind: "knowledge" },
   { id: "devreq", label: "要望", desc: "このシステムへの改善要望と対応状況。" },
   { id: "decks", label: "資料", desc: "定例資料のテンプレ保管と添削（Tensaku）。" },
+  { id: "slidereq", label: "スライド作成", desc: "作ってほしいスライドを依頼（既存スライドを手本に、WBS などから別ファイルで作成 → 見直し → 添削 → レポート）。" },
   { id: "deckprep", label: "定例資料", desc: "前回のフォルダから今週の定例資料を用意（日付・セクション・Appendix）。残りの手作業と Teams 投稿の文面も。" },
   { id: "prompts", label: "議事メモプロンプト", desc: "朝会・夕会の後に Copilot へ貼る議事メモ用プロンプト（Obsidian のノートをそのまま表示・編集）。" },
   { id: "agenda", label: "持ち越し課題", desc: "定例の持ち越し課題。次回触れるものを一覧に。" },
@@ -959,7 +960,7 @@ const GROUPS = [
   { id: "g-work", label: "タスク", tabs: ["tasks", "completed", "wbs", "note", "vault", "routine", "kihyo"] },
   { id: "g-inbox", label: "対応", tabs: ["action_items", "drafts", "inbox", "memos", "requests"] },
   { id: "g-team", label: "勤怠", tabs: ["attendance", "overtime", "timesheet"] },
-  { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks", "deckprep"] },
+  { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks", "deckprep", "slidereq"] },
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
   { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
   // Personal / Family: a group whose tabs are all off (fleet.yaml) is not shown at all.
@@ -4500,6 +4501,61 @@ async function openJob(job) {
 }
 
 // ---------- Cost page ----------
+// ---------- スライド作成の依頼 (Zuhan) ----------
+async function renderSlidereq() {
+  const main = document.getElementById("main");
+  let d;
+  try { d = await api("/api/slidereq"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (state.tab !== "slidereq") return;
+  const f = state.srForm || {};
+  const st = { done: ["完了", "done"], running: ["作成中", "running"], stopped: ["止まった", "waiting"] };
+  const jobs = d.jobs.map(j => `<div class="card"><h2>${esc(j.request.text || "").slice(0, 60)}<span class="right">${pill(...(st[j.status] || [j.status, ""]))}</span></h2>
+      <div class="cal-legend">${esc(j.job)}・手本: ${esc((j.request.deck || "").split(/[\\/]/).pop())}${j.request.model_slide ? ` の ${j.request.model_slide} 枚目` : ""}${j.out ? `・出力: <code>${esc(j.out)}</code>` : ""}</div>
+      <div class="sr-pngs" data-srjob="${esc(j.job)}" data-srpngs="${esc(j.pngs.join("|"))}"></div>
+      ${j.report ? `<details${j === d.jobs[0] ? " open" : ""}><summary class="cal-legend" style="cursor:pointer">経過レポート</summary><div class="md">${renderMarkdown(j.report)}</div></details>` : ""}</div>`).join("");
+  main.innerHTML = `<div class="card"><h2>作ってほしいスライドの依頼</h2>
+      <textarea id="sr-text" placeholder="例: 手本のスライドを踏襲して、WBS を反映した実装スケジュールのスライドを別で作ってほしい。A環境・C環境の切替とテストも入れて" style="min-height:90px">${esc(f.text || "")}</textarea>
+      <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+        <label>手本の資料 <select id="sr-deck">${d.decks.map(x => `<option value="${esc(x)}"${x === f.deck ? " selected" : ""}>${esc(x.split(/[\\/]/).slice(-2).join("/"))}</option>`).join("")}</select></label>
+        <label>手本のスライド <select id="sr-slide"><option value="">（選ぶ）</option></select></label>
+        <label>添削の定例 <select id="sr-meeting">${d.meetings.map(m => `<option${m === f.meeting ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label></div>
+      <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+        <label>元データ（WBS） <select id="sr-wbs" multiple size="3" style="min-width:320px">${d.wbs.map(x => `<option value="${esc(x)}">${esc(x.split(/[\\/]/).pop())}</option>`).join("")}</select></label>
+        <label style="flex:1">元データ（貼り付け: Planner のタスク一覧など）<textarea id="sr-pasted" style="min-height:60px">${esc(f.pasted || "")}</textarea></label></div>
+      <div class="row" style="margin-top:8px;gap:8px"><input id="sr-out" placeholder="出力ファイル名（任意）" value="${esc(f.out || "")}" style="width:280px">
+        <button class="btn primary" id="sr-start" ${d.running ? "disabled" : ""}>${d.running ? "⏳ 作成中…" : "依頼する"}</button></div>
+      <div class="cal-legend">Zuhan が手本の資料のコピーで作ります（元の資料は読むだけ・前後でハッシュ確認）。出来上がりは別ファイル（workspace/deckprep/out/）。
+        作成 → 画像で見直し → 検査 → Tensaku の添削 → 指摘の反映 → 経過レポート、まで自動。10〜20 分・数十円〜数百円。今はスケジュール（ガント）型のスライドに対応。</div></div>${jobs}`;
+  const deckSel = document.getElementById("sr-deck"), slideSel = document.getElementById("sr-slide");
+  const loadSlides = async () => {
+    slideSel.innerHTML = '<option value="">読み込み中…</option>';
+    try { const r = await api("/api/slidereq/slides?deck=" + encodeURIComponent(deckSel.value));
+      slideSel.innerHTML = '<option value="">（Zuhan に任せる）</option>' + r.slides.map(s => `<option value="${s.no}"${String(s.no) === String(f.slide) ? " selected" : ""}>${s.no}. ${esc(s.title || "（題名なし）")}</option>`).join(""); }
+    catch (e) { slideSel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
+  };
+  if (deckSel.value) loadSlides();
+  deckSel.addEventListener("change", loadSlides);
+  const keep = () => { state.srForm = { text: document.getElementById("sr-text").value, deck: deckSel.value, slide: slideSel.value,
+    meeting: document.getElementById("sr-meeting").value, pasted: document.getElementById("sr-pasted").value, out: document.getElementById("sr-out").value }; };
+  main.querySelectorAll("#sr-text,#sr-pasted,#sr-out").forEach(el => el.addEventListener("input", keep));
+  document.getElementById("sr-start").addEventListener("click", async () => {
+    keep();
+    const wbs = [...document.getElementById("sr-wbs").selectedOptions].map(o => o.value);
+    try { const r = await api("/api/slidereq/start", { text: state.srForm.text, deck: state.srForm.deck, model_slide: Number(state.srForm.slide || 0),
+            meeting: state.srForm.meeting, sources: wbs, pasted: state.srForm.pasted, out_name: state.srForm.out });
+          toast(`依頼しました（${r.job}）。できたらここに出ます`); state.srForm = {}; renderSlidereq(); }
+    catch (e) { toast(e.message); }
+  });
+  for (const box of main.querySelectorAll("[data-srpngs]")) {  // previews (the token is a header, so fetch -> blob)
+    for (const name of box.dataset.srpngs.split("|").filter(Boolean).slice(-2)) {
+      try { const res = await fetch(`/api/slidereq/file?job=${encodeURIComponent(box.dataset.srjob)}&name=${encodeURIComponent(name)}`, { headers: { "X-Nakama-Token": TOKEN } });
+        if (!res.ok) continue;
+        const img = document.createElement("img"); img.src = URL.createObjectURL(await res.blob()); img.alt = name; img.style.cssText = "max-width:100%;border:1px solid var(--line);border-radius:8px;margin-top:8px";
+        box.appendChild(img); } catch { /* preview is optional */ }
+    }
+  }
+  if (d.running) setTimeout(() => { if (state.tab === "slidereq") renderSlidereq(); }, 20000);
+}
 // ---------- 定例資料の準備: last week's folder -> this week's deck, then the hand work and the post text ----------
 async function renderDeckprep() {
   const main = document.getElementById("main");
@@ -4765,6 +4821,7 @@ async function render() {
   else if (tab.id === "completed") renderCompleted();
   else if (tab.id === "decks") renderDecks();
   else if (tab.id === "deckprep") renderDeckprep();
+  else if (tab.id === "slidereq") renderSlidereq();
   else if (tab.id === "agenda") renderAgenda();
   else if (tab.id === "devreq") renderDevreq();
   else if (tab.id === "overtime") renderOvertime();
