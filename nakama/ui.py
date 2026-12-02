@@ -321,11 +321,8 @@ def overview(samples: bool = True) -> dict:
         items = _list_kind(kind, samples)
         return sum(1 for i in items if status is None or i["meta"].get("status") == status)
 
-    try:  # the ticket folder is optional and may be a slow synced drive: never break the overview
-        my_open = sum(1 for r in my_tasks()["tasks"] if r["status"] == "open") if fleet.ticketing.get("base") else 0
-    except Exception:  # noqa: BLE001
-        log.exception("my_tasks failed")
-        my_open = 0
+    # the ticket folder may be a slow synced drive (10 s+): counted in a thread, never blocks the overview
+    my_open = _my_open_nonblocking() if fleet.ticketing.get("base") else 0
     return {
         "now": datetime.now(tz).isoformat(timespec="minutes"),
         "timezone": fleet.timezone,
@@ -354,6 +351,29 @@ def overview(samples: bool = True) -> dict:
         "queues": _queues(fleet, samples),
         "checks": _checks_nonblocking(datetime.now(tz).date()),
     }
+
+
+_my_open_last: dict = {}
+_my_open_busy = threading.Event()
+
+
+def _my_open_nonblocking() -> int:
+    """Open ticket count from the last read; a stale value triggers a refresh in a thread (first call: 0)."""
+    if not _my_open_busy.is_set() and time.time() - _my_open_last.get("at", 0) > 60:
+        _my_open_busy.set()
+
+        def work():
+            try:
+                n = sum(1 for r in my_tasks()["tasks"] if r["status"] == "open")
+                _my_open_last.update(value=n, at=time.time())
+            except Exception:  # noqa: BLE001
+                log.exception("my_tasks failed")
+                _my_open_last["at"] = time.time()  # retry in a minute, not on every poll
+            finally:
+                _my_open_busy.clear()
+
+        threading.Thread(target=work, daemon=True).start()
+    return int(_my_open_last.get("value", 0))
 
 
 _checks_last: dict = {}
