@@ -1,0 +1,361 @@
+"""稼働予定/実績: the member's rows in a shared daily work-record workbook (plan hours and actual hours per task).
+
+config/fleet.yaml (local):
+  workplan:
+    path: C:/path/to/work_record.xlsx   # shared workbook (often open in Excel by someone, AutoSave)
+    member: "Name"                      # 作業者 column value to read / update
+    sheet: Sheet1                       # the daily rows (default Sheet1)
+    header_row: 3
+
+The tab can change path / member (workspace/workplan/settings.json wins over fleet.yaml).
+Columns (1-based): B 作業分類 C 大分類 D 小分類 E 作業概要 G 作業名 H 内容 I 見込/実績 J 対応日
+K 見込工数 L 実績工数 N 作業者. Rows of one day are grouped per person; below the last dated row the
+sheet keeps blank rows that already carry the formulas, so new rows are written there (no insert).
+
+Reading uses the workbook open in Excel (COM) when it is open, else a copy of the file (openpyxl).
+Writing only ever happens through Excel (the open workbook, or the file opened in Excel the way a
+person would), only on explicit request, and every target cell is re-checked right before writing.
+"""
+from __future__ import annotations
+
+import difflib
+import json
+import shutil
+import tempfile
+import threading
+import time
+import unicodedata
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from ..config import WORKSPACE_DIR, load_fleet
+
+SETTINGS = WORKSPACE_DIR / "workplan" / "settings.json"
+COLS = {"kind": 2, "major": 3, "minor": 4, "menu": 5, "task": 7, "content": 8, "flag": 9, "date": 10,
+        "plan": 11, "actual": 12, "who": 14}
+TEXT_KEYS = ("kind", "major", "minor", "menu", "task", "content", "flag")
+_cache: dict[str, Any] = {}
+_lock = threading.Lock()
+
+
+class WorkplanError(ValueError):
+    pass
+
+
+# ---------- settings ----------
+
+def settings() -> dict[str, Any]:
+    base = dict(getattr(load_fleet(), "workplan", None) or {})
+    try:
+        base.update({k: v for k, v in json.loads(SETTINGS.read_text(encoding="utf-8")).items() if v})
+    except (OSError, ValueError):
+        pass
+    return {"path": str(base.get("path") or ""), "member": str(base.get("member") or ""),
+            "sheet": str(base.get("sheet") or "Sheet1"), "header_row": int(base.get("header_row") or 3)}
+
+
+def save_settings(path: str, member: str) -> dict[str, Any]:
+    path, member = path.strip().strip('"'), member.strip()
+    if path and not path.lower().endswith((".xlsx", ".xlsm")):
+        raise WorkplanError("Excel ファイル（.xlsx / .xlsm）のパスを入れてください")
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS.write_text(json.dumps({"path": path, "member": member}, ensure_ascii=False, indent=1), encoding="utf-8")
+    _cache.clear()
+    return settings()
+
+
+# ---------- reading ----------
+
+def _nfc(s: str) -> str:
+    return unicodedata.normalize("NFC", s or "")
+
+
+def _as_date(v: Any) -> date | None:
+    if isinstance(v, datetime):
+        return date(v.year, v.month, v.day)
+    if isinstance(v, date):
+        return v
+    if isinstance(v, (int, float)) and 30000 < v < 80000:  # Excel serial day
+        return date(1899, 12, 30) + timedelta(days=int(v))
+    return None
+
+
+def _num(v: Any) -> float:
+    try:
+        return round(float(v), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _open_book(path: str, open_if_closed: bool):
+    """The workbook in the running Excel (matched by file name), else None / opened in Excel on request."""
+    import pythoncom
+    import win32com.client
+
+    pythoncom.CoInitialize()
+    name = _nfc(Path(path).name)
+    try:
+        xl = win32com.client.GetObject(Class="Excel.Application")
+    except Exception:  # noqa: BLE001 - Excel is not running
+        xl = None
+    if xl is not None:
+        for wb in xl.Workbooks:
+            if _nfc(wb.Name) == name:
+                return wb
+    if not open_if_closed:
+        return None
+    if xl is None:
+        xl = win32com.client.Dispatch("Excel.Application")
+    xl.Visible = True  # opened the way a person would, so co-authoring / AutoSave behave as usual
+    return xl.Workbooks.Open(path)
+
+
+def _values_com(path: str, sheet: str) -> list[tuple] | None:
+    wb = _open_book(path, open_if_closed=False)
+    if wb is None:
+        return None
+    ws = wb.Worksheets(sheet)
+    last = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
+    return list(ws.Range(ws.Cells(1, 1), ws.Cells(last, 15)).Value)  # one COM call for the whole block
+
+
+def _values_copy(path: str, sheet: str) -> list[tuple]:
+    from openpyxl import load_workbook
+
+    if not Path(path).is_file():
+        raise WorkplanError(f"Excel が見つかりません: {path}")
+    tmp = Path(tempfile.mkdtemp()) / "book.xlsx"
+    try:
+        shutil.copyfile(path, tmp)  # the original may be locked by Excel / sync
+        wb = load_workbook(tmp, read_only=True, data_only=True)
+        rows = [tuple(r[:15]) for r in wb[sheet].iter_rows(values_only=True)]
+        wb.close()
+        return rows
+    finally:
+        shutil.rmtree(tmp.parent, ignore_errors=True)
+
+
+def load(force: bool = False) -> dict[str, Any]:
+    """All rows of the member + where the blank rows start; cached for 60 s."""
+    s = settings()
+    if not s["path"] or not s["member"]:
+        raise WorkplanError("Excel のパスと作業者名を設定してください（このタブの ⚙ 設定）")
+    key = s["path"] + "|" + s["member"]
+    with _lock:
+        hit = _cache.get(key)
+        if hit and not force and time.time() - hit["at"] < 60:
+            return hit["data"]
+        vals, source = None, "open"
+        try:
+            vals = _values_com(s["path"], s["sheet"])
+        except Exception:  # noqa: BLE001 - COM trouble: fall back to the file
+            vals = None
+        if vals is None:
+            vals, source = _values_copy(s["path"], s["sheet"]), "file"
+        rows, last_dated, catalog = [], s["header_row"], {}
+        for i, v in enumerate(vals, start=1):
+            if i <= s["header_row"]:
+                continue
+            v = tuple(v) + (None,) * (15 - len(v))
+            day = _as_date(v[COLS["date"] - 1])
+            if day:
+                last_dated = i
+                task = str(v[COLS["task"] - 1] or "").strip()
+                if task:  # categories of every task name (anyone's rows), newest wins
+                    catalog[task] = {k: str(v[COLS[k] - 1] or "").strip() for k in ("kind", "major", "minor", "menu")}
+            if not day or s["member"] not in str(v[COLS["who"] - 1] or ""):
+                continue
+            row = {k: str(v[c - 1] or "").strip() for k, c in COLS.items() if k in TEXT_KEYS}
+            row.update(row=i, date=day.isoformat(), plan=_num(v[COLS["plan"] - 1]), actual=_num(v[COLS["actual"] - 1]))
+            rows.append(row)
+        data = {"rows": rows, "catalog": catalog, "last_dated": last_dated, "source": source, "read_at": datetime.now().isoformat(timespec="seconds")}
+        _cache[key] = {"at": time.time(), "data": data}
+        return data
+
+
+# ---------- views ----------
+
+def _working_hours() -> dict[str, float]:
+    from . import timesheet
+
+    return {d: float(v.get("working") or 0) for d, v in timesheet.load()["days"].items()}
+
+
+def summary(month: str = "", today: date | None = None) -> dict[str, Any]:
+    today = today or date.today()
+    month = month or today.strftime("%Y-%m")
+    data = load()
+    rows = [r for r in data["rows"] if r["date"].startswith(month)]
+    worked = _working_hours()
+    days: dict[str, dict[str, float]] = {}
+    for r in rows:
+        d = days.setdefault(r["date"], {"plan": 0.0, "actual": 0.0})
+        d["plan"] += r["plan"]
+        d["actual"] += r["actual"]
+    out_days = []
+    for d in sorted(days):
+        w = worked.get(d)
+        gap = None if w is None or d >= today.isoformat() else round(w - days[d]["actual"], 2)
+        out_days.append({"date": d, "plan": round(days[d]["plan"], 2), "actual": round(days[d]["actual"], 2),
+                         "working": w, "gap": gap})
+
+    def group(key: str) -> list[dict[str, Any]]:
+        g: dict[str, dict[str, float]] = {}
+        for r in rows:
+            x = g.setdefault(r[key] or "（空欄）", {"plan": 0.0, "actual": 0.0})
+            x["plan"] += r["plan"]
+            x["actual"] += r["actual"]
+        return sorted(({"name": k, "plan": round(v["plan"], 2), "actual": round(v["actual"], 2)} for k, v in g.items()),
+                      key=lambda x: -x["actual"] - x["plan"])
+
+    months = sorted({r["date"][:7] for r in data["rows"]}, reverse=True)
+    return {"settings": settings(), "source": data["source"], "read_at": data["read_at"], "month": month, "months": months,
+            "days": out_days, "by_task": group("task"), "by_menu": group("menu"), "by_content": group("content")[:15]}
+
+
+def _round_half(x: float) -> float:
+    return round(x * 2) / 2
+
+
+def propose_actuals(day: str) -> dict[str, Any]:
+    """Actual hours for the day's rows: keep entered ones, spread the rest of the 勤怠 hours by the plan."""
+    rows = [r for r in load()["rows"] if r["date"] == day]
+    if not rows:
+        return {"date": day, "rows": [], "target": None, "note": "この日の行がありません（先に予定を入れてください）"}
+    target = _working_hours().get(day)
+    fixed = sum(r["actual"] for r in rows if r["actual"])
+    open_rows = [r for r in rows if not r["actual"]]
+    plan_sum = sum(r["plan"] for r in open_rows) or 1.0
+    rest = (target - fixed) if target is not None else sum(r["plan"] for r in open_rows)
+    rescale = target is not None and not open_rows and fixed and abs(target - fixed) >= 0.05
+    out = []
+    for r in rows:
+        if rescale:  # every row is filled but the day differs from 勤怠: scale them all
+            new = _round_half(r["actual"] * target / fixed)
+        else:
+            new = r["actual"] if r["actual"] else _round_half(max(0.0, rest) * r["plan"] / plan_sum)
+        out.append({**r, "proposed": new})
+    movable = out if rescale else [x for x in out if not x["actual"]]
+    if target is not None and movable:  # put the rounding remainder on the biggest movable row
+        diff = round(target - sum(x["proposed"] for x in out), 2)
+        big = max(movable, key=lambda x: x["actual"] if rescale else x["plan"])
+        big["proposed"] = max(0.0, round(big["proposed"] + diff, 2))
+    note = "勤怠（勤務表）にこの日の実働がないので、見込どおりの案です" if target is None else         "Excel の実績の合計が勤怠と違うので、比率を保って勤怠に合わせた案です" if rescale else ""
+    return {"date": day, "rows": out, "target": target, "note": note}
+
+
+def propose_plan(day: str) -> dict[str, Any]:
+    """Plan rows for a day: the member's rows of the latest earlier day, with yesterday's actual as the estimate."""
+    data = load()
+    have = [r for r in data["rows"] if r["date"] == day]
+    if have:
+        return {"date": day, "exists": True, "rows": have, "tsv": ""}
+    before = sorted({r["date"] for r in data["rows"] if r["date"] < day})
+    if not before:
+        return {"date": day, "exists": False, "rows": [], "tsv": ""}
+    base = [r for r in data["rows"] if r["date"] == before[-1]]
+    rows = [{**{k: r[k] for k in TEXT_KEYS}, "date": day, "plan": r["actual"] or r["plan"], "actual": 0.0} for r in base]
+    return {"date": day, "exists": False, "from": before[-1], "rows": rows, "tsv": to_tsv(rows)}
+
+
+def to_tsv(rows: list[dict[str, Any]]) -> str:
+    """B..L as tab-separated text, pasted at column B of the first blank rows (作業者 is column N)."""
+    lines = []
+    for r in rows:
+        d = r["date"].replace("-", "/")
+        cells = [r["kind"], r["major"], r["minor"], r["menu"], "", r["task"], r["content"], r["flag"], d,
+                 f"{r['plan']:g}", f"{r['actual']:g}"]
+        lines.append("\t".join(c.replace("\t", " ").replace("\n", " ") for c in cells))
+    return "\n".join(lines)
+
+
+def suggest(text: str, limit: int = 3) -> list[dict[str, Any]]:
+    """Categories for a new task: the member's past rows with a similar 作業名 (B..E come from them)."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    catalog = load()["catalog"]
+    hits = [n for n in catalog if text in n or n in text]  # substring first, then fuzzy
+    hits += [n for n in difflib.get_close_matches(text, list(catalog), n=limit * 2, cutoff=0.3) if n not in hits]
+    return [{"task": n, **catalog[n]} for n in hits[:limit]]
+
+
+# ---------- writing (through Excel, on request only) ----------
+
+def _sheet_for_write():
+    s = settings()
+    wb = _open_book(s["path"], open_if_closed=True)
+    return s, wb.Worksheets(s["sheet"])
+
+
+def apply_actuals(day: str, values: dict[str, float]) -> dict[str, Any]:
+    """Write 実績工数 into the member's existing rows of the day; each row is re-checked before writing."""
+    s, ws = _sheet_for_write()
+    done = []
+    for row_s, hours in values.items():
+        r = int(row_s)
+        who = str(ws.Cells(r, COLS["who"]).Value or "")
+        d = _as_date(ws.Cells(r, COLS["date"]).Value)
+        if s["member"] not in who or not d or d.isoformat() != day:
+            raise WorkplanError(f"{r} 行目が {day} の {s['member']} さんの行ではなくなっています（並べ替え等）。読み直してください")
+        h = float(hours)
+        if not 0 <= h <= 24:
+            raise WorkplanError(f"{r} 行目の時間が範囲外です: {h}")
+        ws.Cells(r, COLS["actual"]).Value = h
+        done.append(r)
+    _cache.clear()
+    return {"date": day, "rows": done}
+
+
+def append_plan(day: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Write new plan rows into the blank rows below the last dated row (one blank row as a separator)."""
+    if not rows:
+        raise WorkplanError("書く行がありません")
+    s, ws = _sheet_for_write()
+    last = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
+    r = s["header_row"] + 1
+    vals = ws.Range(ws.Cells(1, COLS["date"]), ws.Cells(last, COLS["who"])).Value  # J..N
+    for i, v in enumerate(vals, start=1):
+        d = _as_date(v[0])
+        if d:
+            r = i
+            if d.isoformat() == day and s["member"] in str(v[-1] or ""):  # never write the same day twice
+                raise WorkplanError(f"{day} の {s['member']} さんの行はもうあります（{i} 行目）。読み直してください")
+    start = r + 2  # keep one blank row between people / days
+    for k in range(len(rows)):  # every target row must be empty in B..L and N
+        rr = start + k
+        if any(ws.Cells(rr, c).Value not in (None, "") for c in list(range(2, 13)) + [COLS["who"]]):
+            raise WorkplanError(f"{rr} 行目が空いていません（誰かが書き込み中かもしれません）。読み直してください")
+    serial = (date.fromisoformat(day) - date(1899, 12, 30)).days  # a serial day: pywin32 shifts datetimes by the timezone
+    for k, row in enumerate(rows):
+        rr = start + k
+        for key in TEXT_KEYS:
+            ws.Cells(rr, COLS[key]).Value = row.get(key) or ""
+        ws.Cells(rr, COLS["date"]).Value = serial
+        ws.Cells(rr, COLS["plan"]).Value = float(row.get("plan") or 0)
+        ws.Cells(rr, COLS["actual"]).Value = float(row.get("actual") or 0)
+        ws.Cells(rr, COLS["who"]).Value = s["member"]
+    _cache.clear()
+    return {"date": day, "first_row": start, "count": len(rows)}
+
+
+# ---------- reminders (the notice feed) ----------
+
+def reminders(now: datetime) -> list[dict[str, str]]:
+    """Morning: today's plan (and yesterday's actuals) by 10:15. Afternoon: today's actuals as of 15:00."""
+    hm = now.strftime("%H:%M")
+    if not ("09:30" <= hm < "11:00" or "14:45" <= hm < "16:00"):
+        return []
+    today = now.date().isoformat()
+    rows = load()["rows"]
+    out = []
+    if hm < "11:00":
+        if not any(r["date"] == today for r in rows):
+            out.append({"key": f"workplan-plan-{today}", "title": "今日の稼働予定を Excel に入れてください（10:15 まで）"})
+        prev = sorted({r["date"] for r in rows if r["date"] < today})
+        if prev and not sum(r["actual"] for r in rows if r["date"] == prev[-1]):
+            out.append({"key": f"workplan-actual-{prev[-1]}", "title": f"{prev[-1][5:].replace('-', '/')} の実績工数が空です"})
+    elif any(r["date"] == today for r in rows) and not sum(r["actual"] for r in rows if r["date"] == today):
+        out.append({"key": f"workplan-actual-{today}", "title": "今日の実績工数（15:00 時点）を入れてください"})
+    return out

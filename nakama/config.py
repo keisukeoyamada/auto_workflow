@@ -84,6 +84,7 @@ class Fleet:
     decks: dict[str, Any] = field(default_factory=dict)  # recurring-meeting deck folders (Tensaku)
     scripts: list[Any] = field(default_factory=list)  # ops scripts runnable from the dashboard (nakama/scripts.py)
     playbooks: dict[str, Any] = field(default_factory=dict)  # step list + handover per routine (nakama/playbooks.py)
+    workplan: dict[str, Any] = field(default_factory=dict)  # shared work-record workbook (nakama/work/workplan.py)
     meeting_prompts: list[Any] = field(default_factory=list)  # "take AI minutes" nudges around recurring meetings
     credit: dict[str, Any] = field(default_factory=dict)  # credit card statement split tab (off by default)
     rongo: dict[str, Any] = field(default_factory=dict)  # the Analects, one chapter a day (off by default)
@@ -144,6 +145,7 @@ def load_fleet(path: Path | None = None) -> Fleet:
         decks=raw.get("decks") or {},
         scripts=raw.get("scripts") or [],
         playbooks=raw.get("playbooks") or {},
+        workplan=raw.get("workplan") or {},
         meeting_prompts=raw.get("meeting_prompts") or [],
         credit=raw.get("credit") or {},
         rongo=raw.get("rongo") or {},
