@@ -63,6 +63,8 @@ __NAKAMA_ICON_HEAD__
   button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.btn:disabled { opacity: .5; cursor: default; }
   select.task-who { padding: 2px 4px; font-size: 12px; max-width: 110px; border-radius: 6px; }
+  nav button[draggable="true"] { cursor: grab; } nav button.dragging { opacity: .4; }
+  nav button.dropto { box-shadow: inset 3px 0 0 var(--accent); }
   select.r-who { padding: 1px 4px; font-size: 11.5px; max-width: 150px; border-radius: 6px; }
   .doc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--line); }
   .doc-row .p { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; flex-basis: 100%; }
@@ -1226,17 +1228,56 @@ function renderHeader() {
   const active = groupOf(state.tab);
   (state.spaceLast ||= {})[curSpace()] = state.tab;
   renderSpaceBar(o);
-  setHTMLCached("nav", "<nav>" + spaceGroups().filter(g => g.tabs.some(id => byId[id])).map(g => {
+  const groups = tabOrdered(spaceGroups().filter(g => g.tabs.some(id => byId[id])), g => g.id, "groups:" + curSpace());
+  setHTMLCached("nav", "<nav>" + groups.map(g => {
     const n = g.tabs.reduce((a, id) => a + (byId[id] ? badge(byId[id]) : 0), 0);
-    return `<button data-tab="${state.groupLast?.[g.id] || g.tabs[0]}" class="${g === active ? "active" : ""}">${g.label}${n ? `<span class="badge" data-badge="g:${g.id}">${n}</span>` : ""}</button>`;
-  }).join("") + (active.tabs.length > 1 ? `</nav><nav class="sub">` + active.tabs.map(id => {
+    return `<button data-tab="${state.groupLast?.[g.id] || tabOrdered(g.tabs, x => x, "tabs:" + g.id)[0]}" class="${g === active ? "active" : ""}" draggable="true" data-dragnav="groups:${curSpace()}" data-dragid="${g.id}">${g.label}${n ? `<span class="badge" data-badge="g:${g.id}">${n}</span>` : ""}</button>`;
+  }).join("") + (active.tabs.length > 1 ? `</nav><nav class="sub">` + tabOrdered(active.tabs, x => x, "tabs:" + active.id).map(id => {
     const t = byId[id]; if (!t) return ""; const n = badge(t);
-    return `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}">${t.label}${n ? `<span class="badge" data-badge="${t.id}">${n}</span>` : ""}</button>`;
+    return `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}" draggable="true" data-dragnav="tabs:${active.id}" data-dragid="${t.id}">${t.label}${n ? `<span class="badge" data-badge="${t.id}">${n}</span>` : ""}</button>`;
   }).join("") : "") + "</nav>");
   renderBottomNav(byId, badge, active);
   if (!ONLY) renderStatusBar();
   if (!ONLY) renderQuickBar(byId, badge);  // owner only: guests / ?only= never get the bar
 }
+
+// ---------- tab order (drag a tab onto another; kept in this browser) ----------
+function tabOrdered(list, key, name) {
+  let saved = [];
+  try { saved = JSON.parse(store.get("taborder:" + name) || "[]"); } catch { saved = []; }
+  const pos = id => { const i = saved.indexOf(id); return i < 0 ? 1e6 : i; };
+  return list.map((x, i) => [x, i]).sort((a, b) => pos(key(a[0])) - pos(key(b[0])) || a[1] - b[1]).map(([x]) => x);
+}
+let tabDrag = null;
+document.addEventListener("dragstart", ev => {
+  const b = ev.target.closest && ev.target.closest("[data-dragnav]"); if (!b) return;
+  tabDrag = { nav: b.dataset.dragnav, id: b.dataset.dragid };
+  ev.dataTransfer.effectAllowed = "move";
+  try { ev.dataTransfer.setData("text/plain", b.dataset.dragid); } catch { /* some browsers */ }
+  b.classList.add("dragging");
+});
+document.addEventListener("dragover", ev => {
+  const b = ev.target.closest && ev.target.closest("[data-dragnav]");
+  if (!b || !tabDrag || b.dataset.dragnav !== tabDrag.nav) return;
+  ev.preventDefault();  // a drop target of the same row
+  document.querySelectorAll("[data-dragnav].dropto").forEach(x => x !== b && x.classList.remove("dropto"));
+  b.classList.add("dropto");
+});
+document.addEventListener("drop", ev => {
+  const b = ev.target.closest && ev.target.closest("[data-dragnav]");
+  if (!b || !tabDrag || b.dataset.dragnav !== tabDrag.nav) return;
+  ev.preventDefault();
+  const ids = [...document.querySelectorAll(`[data-dragnav="${tabDrag.nav}"]`)].map(x => x.dataset.dragid);
+  const from = ids.indexOf(tabDrag.id), to = ids.indexOf(b.dataset.dragid);
+  if (from < 0 || to < 0 || from === to) return;
+  ids.splice(to, 0, ids.splice(from, 1)[0]);
+  store.set("taborder:" + tabDrag.nav, JSON.stringify(ids));
+  renderHeader();
+});
+document.addEventListener("dragend", () => {
+  tabDrag = null;
+  document.querySelectorAll("[data-dragnav].dragging,[data-dragnav].dropto").forEach(x => x.classList.remove("dragging", "dropto"));
+});
 
 // ---------- spaces ----------
 // A tab of another served space (link, badge, URL) switches to that space; a tab served nowhere here goes home.
