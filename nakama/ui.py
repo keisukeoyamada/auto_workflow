@@ -1899,6 +1899,25 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
         except Exception:  # noqa: BLE001 - an unreachable share must not break the feed
             log.exception("deck prep reminder failed")
             preps = []
+        from .work import workplan
+
+        try:
+            wp = _ttl(("workplan", now.strftime("%Y-%m-%d %H")), 600, lambda: workplan.reminders(now))                 if bizdays.is_business_day(today) and workplan.settings()["path"] else []
+        except Exception:  # noqa: BLE001 - an unreadable workbook must not break the feed
+            log.exception("workplan reminder failed")
+            wp = []
+        for w in wp:
+            add("workplan", w["title"], key=w["key"], when=today.isoformat(), tab="workplan", group="リマインド",
+                detail="勤怠 > 稼働予定/実績 で案を確認して、Excel に反映（または貼り付け）します。")
+        try:
+            seasonal = deckprep.seasonal_reminders(today)
+        except Exception:  # noqa: BLE001
+            log.exception("seasonal agenda reminder failed")
+            seasonal = []
+        for x in seasonal:
+            add("deckprep", f"{x['name']}: 今月は「{x['topic']}」をアジェンダに入れるか検討してください", key=f"seasonal-{x['id']}-{x['topic']}-{x['month']}",
+                when=today.isoformat(), tab="deckprep", group="リマインド",
+                detail=(x["note"] + "。" if x["note"] else "") + "普段はアドホックな行として転記から外しています（houpa_check.skip）。必要なら別定例のアジェンダ確認ページに手で足してください。")
         for d in preps:
             add("deckprep", f"{d['name']}の資料を用意してください（{int(d['target'][5:7])}/{int(d['target'][8:])} 開催）",
                 key=f"deckprep-{d['id']}-{d['target']}", when=d["target"], tab="deckprep", group="リマインド",
@@ -3098,6 +3117,19 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/notes":
             from . import routines
             self._dispatch(lambda: {"notes": routines.notes(q.get("key", ""))})
+        elif url.path.startswith("/api/workplan"):
+            from .work import workplan
+            sub = url.path[len("/api/workplan"):]
+            if sub == "":
+                self._dispatch(lambda: workplan.summary(str(q.get("month", ""))[:7]))
+            elif sub == "/plan":
+                self._dispatch(lambda: workplan.propose_plan(str(q.get("date", ""))[:10] or date.today().isoformat()))
+            elif sub == "/actuals":
+                self._dispatch(lambda: workplan.propose_actuals(str(q.get("date", ""))[:10] or date.today().isoformat()))
+            elif sub == "/suggest":
+                self._dispatch(lambda: {"items": workplan.suggest(str(q.get("q", ""))[:200])})
+            else:
+                self._send(404, {"error": "not found"})
         elif url.path == "/api/routines/playbook":
             from . import playbooks
             self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
@@ -3517,6 +3549,21 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/schedule":
             from . import routines
             self._dispatch(lambda: routines.set_schedule(str(body.get("id", "")), str(body.get("text", ""))))
+        elif url.path == "/api/workplan/settings":
+            from .work import workplan
+            self._dispatch(lambda: workplan.save_settings(str(body.get("path", "")), str(body.get("member", ""))))
+        elif url.path == "/api/workplan/reload":
+            from .work import workplan
+            self._dispatch(lambda: {"ok": bool(workplan.load(force=True))})
+        elif url.path == "/api/workplan/apply_actuals":
+            from .work import workplan
+            self._dispatch(lambda: workplan.apply_actuals(str(body.get("date", ""))[:10], dict(body.get("values") or {})))
+        elif url.path == "/api/workplan/apply_gaps":
+            from .work import workplan
+            self._dispatch(lambda: workplan.apply_gaps(str(body.get("month", ""))[:7]))
+        elif url.path == "/api/workplan/append_plan":
+            from .work import workplan
+            self._dispatch(lambda: workplan.append_plan(str(body.get("date", ""))[:10], list(body.get("rows") or [])))
         elif url.path == "/api/routines/playbook/step":
             from . import playbooks
             self._dispatch(lambda: playbooks.set_step(str(body.get("id", "")), str(body.get("month", "")),

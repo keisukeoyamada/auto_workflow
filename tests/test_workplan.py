@@ -1,0 +1,81 @@
+"""Offline tests for 稼働予定/実績 (shared work-record workbook): proposals, summary, suggestions, reminders."""
+from datetime import date, datetime
+
+import pytest
+
+from nakama.work import workplan as wp
+
+
+def _row(n, day, task, plan, actual, menu="運用作業"):
+    return {"row": n, "date": day, "kind": "運用", "major": "-", "minor": "-", "menu": menu, "task": task,
+            "content": task + "の内容", "flag": "", "plan": plan, "actual": actual}
+
+
+@pytest.fixture()
+def book(monkeypatch):
+    rows = [_row(10, "2026-11-30", "定例", 2.0, 2.0), _row(11, "2026-11-30", "調査", 4.0, 5.0, "問合せ"),
+            _row(20, "2026-12-01", "定例", 1.0, 1.0), _row(21, "2026-12-01", "調査", 3.0, 3.0, "問合せ"),
+            _row(30, "2026-12-02", "定例", 1.0, 0.0), _row(31, "2026-12-02", "調査", 3.0, 0.0, "問合せ")]
+    data = {"rows": rows, "catalog": {"Web証明書更新対応": {"kind": "運用", "major": "インフラ対応", "minor": "-", "menu": "基盤"},
+                                       "定例": {"kind": "管理", "major": "-", "minor": "-", "menu": "MTG"}},
+            "last_dated": 31, "source": "open", "read_at": "2026-12-02T09:00:00"}
+    monkeypatch.setattr(wp, "load", lambda force=False: data)
+    monkeypatch.setattr(wp, "settings", lambda: {"path": "x.xlsx", "member": "Me", "sheet": "s", "header_row": 3})
+    hours = {"2026-11-30": 7.0, "2026-12-01": 6.0, "2026-12-02": 8.0}
+    monkeypatch.setattr(wp, "_working_hours", lambda: hours)
+    return data
+
+
+def test_summary_flags_the_gap_with_kintai(book):
+    s = wp.summary("2026-12", today=date(2026, 12, 2))
+    assert [(d["date"], d["actual"], d["gap"]) for d in s["days"]] == [("2026-12-01", 4.0, 2.0), ("2026-12-02", 0.0, None)]
+    assert s["by_task"][0]["name"] == "調査" and s["months"] == ["2026-12", "2026-11"]
+
+
+def test_actuals_spread_kintai_hours_by_plan(book):
+    a = wp.propose_actuals("2026-12-02")             # nothing entered yet: 8h spread 1:3
+    assert [r["proposed"] for r in a["rows"]] == [2.0, 6.0] and a["note"] == ""
+    a = wp.propose_actuals("2026-12-01")             # filled but 4h vs 勤怠 6h: scaled up, total matches
+    assert sum(r["proposed"] for r in a["rows"]) == 6.0 and "勤怠に合わせた" in a["note"]
+    assert wp.propose_actuals("2026-12-05")["rows"] == []
+
+
+def test_plan_copies_the_latest_day_with_its_actuals(book):
+    p = wp.propose_plan("2026-12-03")
+    assert p["from"] == "2026-12-02" and not p["exists"]
+    assert [(r["task"], r["plan"], r["actual"], r["date"]) for r in p["rows"]] == [("定例", 1.0, 0.0, "2026-12-03"), ("調査", 3.0, 0.0, "2026-12-03")]
+    assert p["tsv"].splitlines()[0].split("\t") == ["運用", "-", "-", "運用作業", "", "定例", "定例の内容", "", "2026/12/03", "1", "0"]
+    assert wp.propose_plan("2026-12-02")["exists"] is True
+
+
+def test_suggest_from_every_task_name(book):
+    assert [x["task"] for x in wp.suggest("証明書更新")] == ["Web証明書更新対応"]
+    assert wp.suggest("") == []
+
+
+def test_reminders_morning_and_afternoon(book):
+    keys = [r["key"] for r in wp.reminders(datetime(2026, 12, 3, 9, 45))]
+    assert keys == ["workplan-plan-2026-12-03", "workplan-actual-2026-12-02"]
+    assert [r["key"] for r in wp.reminders(datetime(2026, 12, 2, 15, 0))] == ["workplan-actual-2026-12-02"]
+    assert wp.reminders(datetime(2026, 12, 2, 12, 0)) == []
+
+
+def test_settings_reject_non_excel(monkeypatch, tmp_path):
+    monkeypatch.setattr(wp, "SETTINGS", tmp_path / "s.json")
+    with pytest.raises(wp.WorkplanError):
+        wp.save_settings("C:/x/notes.txt", "Me")
+
+
+def test_elapsed_skips_lunch(monkeypatch):
+    monkeypatch.setattr(wp, "settings", lambda: {"day_start": "10:00", "lunch": "13:00-14:00"})
+    at = lambda h, m: wp.elapsed_hours("2026-12-02", datetime(2026, 12, 2, h, m))  # noqa: E731
+    assert (at(9, 30), at(12, 30), at(13, 30), at(16, 0)) == (0.0, 2.5, 3.0, 5.0)
+    assert wp.elapsed_hours("2026-12-01", datetime(2026, 12, 2, 16, 0)) is None   # past days: no clock
+
+
+def test_apply_gaps_writes_every_day_off_by_half_an_hour(book, monkeypatch):
+    written = {}
+    monkeypatch.setattr(wp, "apply_actuals", lambda day, values: written.setdefault(day, values))
+    r = wp.apply_gaps("2026-12", today=date(2026, 12, 3))     # 12/1: 4h vs 6h, 12/2: 0h vs 8h
+    assert [d["date"] for d in r["done"]] == ["2026-12-01", "2026-12-02"]
+    assert sum(written["2026-12-02"].values()) == 8.0

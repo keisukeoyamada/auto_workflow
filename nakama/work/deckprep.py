@@ -292,6 +292,21 @@ def due_reminders(today: date | None = None) -> list[dict[str, Any]]:
     return out
 
 
+def seasonal_reminders(today: date | None = None) -> list[dict[str, Any]]:
+    """houpa_check.seasonal: in the given months, remind to put a recurring topic on the agenda.
+
+      seasonal: [{contains: "Topic", months: [3, 9], note: "starts in April / October"}]
+    """
+    today = today or _today()
+    out = []
+    for s in specs():
+        for x in (s.get("houpa_check") or {}).get("seasonal") or []:
+            if today.month in [int(m) for m in x.get("months") or []] and x.get("contains"):
+                out.append({"id": str(s.get("id") or "default"), "name": str(s.get("name") or "定例"),
+                            "topic": str(x["contains"]), "note": str(x.get("note") or ""), "month": today.strftime("%Y-%m")})
+    return out
+
+
 def check(spec_id: str, index: int, done: bool) -> dict[str, Any]:
     s = spec(spec_id)
     target = target_date(s).isoformat()
@@ -779,6 +794,11 @@ def _houpa_check(app, pres, s: dict[str, Any], sec: str, new_date: date, steps: 
         steps.append(f"⚠ {oname}の資料確認ページ: 元にする資料がありません")
         return
     items = agenda_items(app, decks[0], other, bump)
+    skip = [str(x) for x in cfg.get("skip") or [] if str(x)]  # one-off agenda lines not to carry over
+    dropped = [t for _, t in items if any(k in t for k in skip)]
+    items = [(lv, t) for lv, t in items if not any(k in t for k in skip)]
+    if dropped:
+        steps.append(f"✂ 転記しなかった行: {' / '.join(dropped)}（houpa_check.skip）")
     marker = str(cfg.get("marker") or "定例資料確認")
     # the page of an earlier month: the newest deck of this meeting that has the marker text
     model = None
