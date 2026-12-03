@@ -69,6 +69,42 @@ def test_gurume_context_has_the_shop_list_and_no_tools(box, monkeypatch):
     assert "テスト亭" not in agentdesk.system_for("furiwake")      # only Gurume sees the list
 
 
+def test_websearch_is_the_only_web_agent_and_only_gurume_may_call_it():
+    from nakama.config import load_fleet
+    agents = load_fleet().agents
+    assert [n for n, a in agents.items() if a.web] == ["websearch"]       # gurume holds no web tools itself
+    ws = agents["websearch"]
+    assert ws.schedule == [] and ws.writes == [] and ws.environment == "private" and ws.max_turns <= 6
+    assert agentdesk.callable_agents("gurume") == ["websearch"]
+    assert agentdesk.may_call("gurume", "websearch")
+    assert not any(agentdesk.may_call(n, "websearch") for n in agents if n != "gurume")
+    assert agentdesk.callable_agents("websearch") == []
+
+
+def test_websearch_is_listed_read_only_and_asked_alone(box):
+    row = next(r for r in agentdesk.listing()["agents"] if r["name"] == "websearch")
+    assert row["space"] == "personal" and row["icon"].startswith("<svg")
+    d = agentdesk.detail("websearch")
+    assert "出典" in d["instructions"] and d["shops"] is False and d["can_call"] == []
+    t = askai.get(agentdesk.ask("websearch", "渋谷 イタリアン 個室")["id"])
+    assert t["agent"] == "websearch" and box[-1] == ("personal", {"agent": "websearch"})
+    assert "テスト亭" not in agentdesk.system_for("websearch")            # no shop list for the search agent
+
+
+def test_websearch_cannot_write_files():
+    from nakama import guard
+    from nakama.config import load_fleet
+    spec = load_fleet().agents["websearch"]
+    assert guard.check_tool_call(spec, "Write", {"file_path": "workspace/x.md"})
+    assert guard.check_tool_call(spec, "Edit", {"file_path": "knowledge/rulebook.md"})
+
+
+def test_gurume_prompt_hands_searches_over_and_admits_failure():
+    system = agentdesk.system_for("gurume")
+    assert "websearch" in system and "検索できなかった" in system
+    assert "Agent ツール" in system
+
+
 def test_model_choice_is_saved_on_the_thread_and_followups_keep_it(box):
     opus = "claude-opus-5-5"
     t = askai.ask("personal", "比べて", model=opus)

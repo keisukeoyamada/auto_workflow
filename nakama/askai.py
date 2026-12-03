@@ -167,7 +167,8 @@ def _answer(tid: str) -> None:
     if cost:
         try:
             from .state import record_cost
-            record_cost("askai", datetime.now(), cost, 1, bool(err))
+            # an agent's question is booked to that agent (a hand-off's cost is inside its caller's total)
+            record_cost(t.get("agent") or "askai", datetime.now(), cost, 1, bool(err))
         except Exception:  # noqa: BLE001
             pass
 
@@ -210,16 +211,30 @@ def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "", model: 
     tools = (list(WEB_TOOLS) if web else []) + (askai_out.OUT_TOOLS if tid else [])
     system = SYSTEM + (WEB_NOTE if web else WORK_NOTE) + (OUT_NOTE if tid else "")
     servers = {"out": askai_out.mcp_server(askai_out.files_dir(DIR, tid), lambda p: _record_file(tid, p))} if tid else {}
-    if agent:  # a question to one agent: its instructions + knowledge, no tools at all (read-only, nothing runs)
+    subagents, agent_turns = None, 1
+    if agent:  # a question to one agent: its instructions + knowledge; no file tools, nothing is written or run
+        from claude_agent_sdk import AgentDefinition
+
         from . import agentdesk
+        from .config import load_fleet as _fleet
+        spec = _fleet().agents[agent]
         system, tools, servers, web = agentdesk.system_for(agent), [], {}, False
+        if spec.web and space in WEB_SPACES:  # the search agent itself: web search / fetch only
+            tools, agent_turns = list(WEB_TOOLS), spec.max_turns
+        called = agentdesk.callable_agents(agent) if space in WEB_SPACES else []
+        if called:  # hand-off: only the allow-listed agents, each with only its own tools (gurume holds no web tools)
+            tools, agent_turns = ["Agent"], spec.max_turns
+            subagents = {c: AgentDefinition(description=agentdesk.role_of(c), prompt=agentdesk.subagent_prompt(c),
+                                            tools=list(WEB_TOOLS), model=_fleet().agents[c].model) for c in called}
     model = model if model in MODELS else MODEL
 
     async def run() -> tuple[str, float]:
         with tempfile.TemporaryDirectory() as empty:  # an empty working directory: no files to read
-            options = ClaudeAgentOptions(model=model, system_prompt=system, tools=tools, allowed_tools=tools,
+            allowed = tools + (["Task"] if subagents else [])
+            options = ClaudeAgentOptions(model=model, system_prompt=system, tools=tools, allowed_tools=allowed, agents=subagents,
                                          permission_mode="dontAsk", cwd=empty, setting_sources=[],
-                                         strict_mcp_config=True, mcp_servers=servers, max_turns=16 if (web or (tid and not agent)) else 1,
+                                         strict_mcp_config=True, mcp_servers=servers,
+                                         max_turns=agent_turns if agent else (16 if (web or tid) else 1),
                                          extra_args={"no-session-persistence": None})
             text, cost = "", 0.0
             async for msg in query(prompt=_prompt(turns), options=options):
