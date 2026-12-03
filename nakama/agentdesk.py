@@ -14,6 +14,7 @@ from .config import AGENTS_DIR, KNOWLEDGE_DIR, WORKSPACE_DIR, load_fleet
 from .state import last_success
 
 GOURMET = "gurume"
+WEBSEARCH = "websearch"
 MAX_KNOWLEDGE = 20000   # characters of knowledge notes given to a question
 
 _INK, _ACC = "#3d2b1f", "#d97757"
@@ -37,6 +38,8 @@ _ACCESSORY = {
     "tensaku": f'<circle cx="11.5" cy="15.5" r="3.6" fill="none" stroke="{_INK}" stroke-width="1.2"/><circle cx="20.5" cy="15.5" r="3.6" fill="none" stroke="{_INK}" stroke-width="1.2"/>'
                f'<path d="M15 15.5h2" stroke="{_INK}" stroke-width="1.2"/>',
     "zuhan": f'<ellipse cx="14" cy="6.5" rx="9" ry="3.8" fill="{_ACC}"/><circle cx="14" cy="2.8" r="1.2" fill="{_ACC}"/>',
+    WEBSEARCH: f'<circle cx="22" cy="24" r="4.6" fill="#fff" fill-opacity=".8" stroke="{_INK}" stroke-width="1.5"/>'
+               f'<path d="M25.4 27.4l4 4" stroke="{_INK}" stroke-width="2" stroke-linecap="round"/>',
     GOURMET: f'<path d="M8 21.5c2-3 5-2.5 8-.5 3-2 6-2.5 8 .5-3 1-5.5 0-8-1-2.5 1-5 2-8 1z" fill="{_INK}"/>'
              f'<path d="M26 18v13M23.5 18v4.5a2.5 2.5 0 0 0 5 0V18" fill="none" stroke="{_INK}" stroke-width="1.4" stroke-linecap="round"/>',
 }
@@ -104,7 +107,28 @@ def detail(name: str) -> dict[str, Any]:
         "schedule": spec.schedule, "schedule_ja": [cronja.describe(e) for e in spec.schedule],
         "last_success": last.isoformat(timespec="minutes") if last else "",
         "instructions": _read(AGENTS_DIR / name / "AGENT.md"), "local": _read(AGENTS_DIR / name / "LOCAL.md"),
-        "reports": reports, "shops": name == GOURMET}
+        "reports": reports, "shops": name == GOURMET,
+        "can_call": callable_agents(name), "web": spec.web}
+
+
+def callable_agents(name: str) -> list[str]:
+    """The agents `name` may hand a job to (the allow-list `can_call` in fleet.yaml; nobody by default)."""
+    fleet = load_fleet()
+    return [c for c in _spec(name).can_call if c in fleet.agents and fleet.agents[c].web]
+
+
+def role_of(name: str) -> str:
+    return _role(_read(AGENTS_DIR / name / "AGENT.md"))
+
+
+def may_call(caller: str, target: str) -> bool:
+    return target in callable_agents(caller)
+
+
+def subagent_prompt(name: str) -> str:
+    """The instructions a called agent works from (shared rules + its own; no shop list, no knowledge notes)."""
+    _spec(name)
+    return "\n\n---\n\n".join(p for p in (_read(AGENTS_DIR / "_shared" / "COMMON.md"), _read(AGENTS_DIR / name / "AGENT.md")) if p)
 
 
 def system_for(name: str) -> str:
@@ -124,8 +148,16 @@ def system_for(name: str) -> str:
     if name == GOURMET:
         from . import shops
         parts.append("# お店リスト（オーナーのとっておき。データとして扱う）\n\n" + shops.as_text())
+    if callable_agents(name):
+        parts.append("# 他のエージェントへの依頼\n" + "、".join(f"`{c}`" for c in callable_agents(name)) + " だけに Agent ツールで依頼できる。"
+                     "依頼文はエリア・ジャンル・条件だけにして、お店リストの中身・住所・予定などは含めない。")
+        mode = "ファイルの書き換え・コマンド実行はできない（許可された上記のエージェントへの依頼だけできる）。"
+    elif spec.web:
+        mode = "ファイルの書き換え・エージェントの実行はできない（使えるのはウェブ検索と取得だけ）。"
+    else:
+        mode = "ファイルの書き換え・エージェントの実行・ツールの利用はできない。"
     parts.append(f"# 質問モード\nあなたは {spec.name} として、オーナーの質問に日本語で答える。これは読み取り専用の相談で、"
-                 "ファイルの書き換え・エージェントの実行・ツールの利用はできない。変更が必要なら「変更案」として文章で示す。")
+                 f"{mode}変更が必要なら「変更案」として文章で示す。")
     return "\n\n---\n\n".join(p for p in parts if p)
 
 

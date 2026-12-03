@@ -51,6 +51,8 @@ class AgentSpec:
     pin_version: int | None = None
     disallowed_tools: list[str] = field(default_factory=list)
     web: bool = False
+    # Agents this one may hand a job to (allow-list; e.g. gurume -> [websearch]). Empty = calls nobody.
+    can_call: list[str] = field(default_factory=list)
     # Do not run on holidays listed in config/holidays.json (weekday agents; cron cannot know holidays).
     skip_holidays: bool = False
     # Extra built-in helper tool bundles (e.g. ["ticketing"]; see nakama/helpers/).
@@ -143,6 +145,11 @@ def load_fleet(path: Path | None = None) -> Fleet:
         agents[name] = AgentSpec(name=name, **spec)
         if not (AGENTS_DIR / name / "AGENT.md").exists():
             raise ConfigError(f"agents/{name}/AGENT.md is missing")
+
+    for name, a in agents.items():
+        bad = [c for c in a.can_call if c not in agents or c == name]
+        if bad:
+            raise ConfigError(f"agents.{name}.can_call: unknown agents {bad} ({path})")
 
     auth = str(raw.get("auth", "auto"))
     if auth not in AUTH_MODES:
