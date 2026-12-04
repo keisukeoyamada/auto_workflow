@@ -696,7 +696,7 @@ __NAKAMA_ICON_HEAD__
     #fab-reload { display: flex; align-items: center; justify-content: center; position: fixed; right: 12px; z-index: 58;
       bottom: calc(128px + env(safe-area-inset-bottom, 0px)); width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--line);
       background: var(--accent); color: #fff; font-size: 22px; box-shadow: 0 3px 10px rgba(0,0,0,.3); cursor: pointer; padding: 0; }
-    body.hasq.mob #fab-reload { bottom: calc(176px + env(safe-area-inset-bottom, 0px)); }  /* above the quick-memo button (qbar screens) */
+    body.hasq.mob #fab-reload { bottom: calc(232px + env(safe-area-inset-bottom, 0px)); }  /* above the quick-memo button (qbar screens) */
     body.only:not(.guest) #fab-reload { display: none; }  /* owner single-view/embedded: no reload; guest only-view keeps it (header button is hidden on phones) */
     #fab-reload.busy { opacity: .5; pointer-events: none; }
     #fab-reload.busy span { display: inline-block; animation: fabspin .8s linear infinite; }
@@ -722,6 +722,8 @@ __NAKAMA_ICON_HEAD__
     body.mob #mhome.editing .mt-grip { display: inline-block; }
     body.mob #mhome.editing .mt-body { display: none; }
     body.mob .mt-body { display: none; padding: 0 8px 8px; max-height: 60vh; overflow-y: auto; }
+    body.mob .mt-body:has(.card.sq) { max-height: none; overflow: visible; }  /* q175: the agents list scrolls with the page, not in a box */
+    body.mob .mt-body .card.sq { aspect-ratio: auto; overflow: visible; }
     body.mob .mt.open .mt-body { display: block; }
     body.mob .mt-body .card { border: 0; margin-bottom: 8px; box-shadow: none; }
     body.mob .mt-body .tiles { grid-template-columns: 1fr; gap: 6px; margin: 0; }
@@ -788,17 +790,18 @@ __NAKAMA_ICON_HEAD__
     .qstat .spin, .qstat .hg, .pill.running::before { animation: none; }
   }
   @media (max-width: 640px) {
-    body.hasq.mob #qbar { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 60; flex-direction: column; align-items: stretch; gap: 4px;
-      padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); border-bottom: 0; box-shadow: 0 -2px 8px rgba(0,0,0,.12); }
+    /* q175: the quick bar sits right above the bottom nav (groups); hiding the nav left phones without group switching */
+    body.hasq.mob #qbar { position: fixed; top: auto; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); z-index: 60; flex-direction: column; align-items: stretch; gap: 4px;
+      padding: 4px; border-top: 1px solid var(--line); border-bottom: 0; box-shadow: 0 -2px 8px rgba(0,0,0,.12); }
     #sbar.show { padding: 3px 12px; }
     body.mob #nav { top: var(--sbar-h, 0px); }
     body.hasq.mob #qbar .qrow { gap: 2px; }
     body.hasq.mob #qbar .qrow button { flex: 1; min-width: 44px; min-height: 48px; padding: 0 2px; font-size: 12px; border-radius: 10px; overflow: hidden; text-overflow: ellipsis; }
-    body.hasq.mob #bnav, body.hasq.mob #moresheet { display: none !important; }
-    body.hasq.mob #main { padding-bottom: calc(236px + env(safe-area-inset-bottom, 0px)); }
+    body.hasq.mob #moresheet.show { bottom: calc(116px + env(safe-area-inset-bottom, 0px)); z-index: 61; }
+    body.hasq.mob #main { padding-bottom: calc(292px + env(safe-area-inset-bottom, 0px)); }
     body.hasq.mob.kbd #qbar { display: none; }
-    body.hasq.mob #toast, body.hasq.mob #qmemo-btn { bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
-    body.hasq.mob #qmemo { bottom: calc(170px + env(safe-area-inset-bottom, 0px)); }
+    body.hasq.mob #toast, body.hasq.mob #qmemo-btn { bottom: calc(176px + env(safe-area-inset-bottom, 0px)); }
+    body.hasq.mob #qmemo { bottom: calc(226px + env(safe-area-inset-bottom, 0px)); }
   }
   /* 共通ヒント: data-tip="説明" を付けた要素にホバー / タップ / フォーカスで浮かぶ補足カード */
   [data-tip] { cursor: help; }
@@ -6427,7 +6430,14 @@ if (!VISITOR) {
   if (!btns.length) return;
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const W = () => document.documentElement.clientWidth, H = () => window.innerHeight;
-  const clampX = x => Math.min(Math.max(0, x), Math.max(0, W() - SIZE)), clampY = y => Math.min(Math.max(0, y), Math.max(0, H() - SIZE));
+  // q175: on phones the bottom nav + quick bar are fixed at the bottom; the buttons stay above them
+  const bars = () => {
+    if (!document.body.classList.contains("mob")) return 0;
+    const tops = ["qbar", "bnav"].map(id => document.getElementById(id)).filter(Boolean)
+      .map(e => e.getBoundingClientRect()).filter(r => r.height > 0 && r.top > H() / 2).map(r => r.top);  // fixed at the bottom half
+    return tops.length ? Math.max(0, H() - Math.min(...tops) + 8) : 0;
+  };
+  const clampX = x => Math.min(Math.max(0, x), Math.max(0, W() - SIZE)), clampY = y => Math.min(Math.max(0, y), Math.max(0, H() - SIZE - bars()));
   let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch {}
   const pos = {};
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(pos)); } catch {} };
@@ -6439,6 +6449,10 @@ if (!VISITOR) {
   });
   const fit = () => { btns.forEach(b => { pos[b.id] = { x: clampX(pos[b.id].x), y: clampY(pos[b.id].y) }; place(b); }); save(); };
   addEventListener("resize", fit); addEventListener("orientationchange", fit);
+  if (window.ResizeObserver) {  // the bottom bars appear (and change height) after the first render
+    const ro = new ResizeObserver(() => fit());
+    ["qbar", "bnav"].forEach(id => { const e = document.getElementById(id); if (e) ro.observe(e); });
+  }
   let swallow = false;
   document.addEventListener("click", ev => {  // the click that ends a drag is not a tap
     if (swallow && ev.target.closest && ev.target.closest(".fbtn")) { ev.stopImmediatePropagation(); ev.preventDefault(); }
