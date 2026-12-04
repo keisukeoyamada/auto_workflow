@@ -251,17 +251,27 @@ def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "", model: 
                                             tools=list(WEB_TOOLS), model=_fleet().agents[c].model) for c in called}
     model = model if model in MODELS else MODEL
 
+    trace = _open_trace(agent) if agent else None
+
     async def run() -> tuple[str, float]:
         with tempfile.TemporaryDirectory() as empty:  # an empty working directory: no files to read
             allowed = tools + (["Task"] if subagents else [])
+            from claude_agent_sdk import HookMatcher
+            hooks = {"PreToolUse": [HookMatcher(matcher=None, hooks=[handoff_guard()])]} if subagents else None
             options = ClaudeAgentOptions(model=model, system_prompt=system, tools=tools, allowed_tools=allowed, agents=subagents,
                                          permission_mode="dontAsk", cwd=empty, setting_sources=[],
-                                         strict_mcp_config=True, mcp_servers=servers,
+                                         strict_mcp_config=True, mcp_servers=servers, hooks=hooks,
                                          max_turns=agent_turns if agent else (16 if (web or tid) else 1),
                                          extra_args={"no-session-persistence": None})
             text, cost = "", 0.0
             async for msg in query(prompt=_prompt(turns), options=options):
+                if trace:
+                    from .runner import _to_jsonable
+                    trace.write(json.dumps(_to_jsonable(msg), ensure_ascii=False, default=str) + "\n")
+                    trace.flush()
                 if isinstance(msg, AssistantMessage):
+                    if msg.parent_tool_use_id:
+                        continue  # the called agent's own narration is not the answer; the caller reinterprets it
                     parts = [b.text for b in msg.content if isinstance(b, TextBlock)]
                     if parts:
                         text = "\n".join(parts)  # the last text is the answer (earlier ones narrate searching)
@@ -273,7 +283,40 @@ def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "", model: 
                 raise RuntimeError("回答が空でした")
             return text, cost
 
-    return asyncio.run(run())
+    try:
+        return asyncio.run(run())
+    finally:
+        if trace:
+            trace.close()
+
+
+MAX_HANDOFFS = 2   # hand-offs (e.g. gurume -> websearch) per question; later ones are refused
+
+
+def handoff_guard(limit: int = MAX_HANDOFFS):
+    """PreToolUse hook: the first `limit` hand-offs pass, the rest are denied so the caller answers without searching."""
+    used = {"n": 0}
+
+    async def guard(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
+        if input_data.get("tool_name") not in ("Agent", "Task"):
+            return {}
+        used["n"] += 1
+        if used["n"] <= limit:
+            return {}
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": "検索依頼の上限に達しました。これ以上は依頼せず、"
+                                                                   "検索なしで分かる範囲で答え、「検索できなかった」旨を書いてください。"}}
+
+    return guard
+
+
+def _open_trace(agent: str):
+    """A question to an agent leaves a run trace (logs/runs, git-ignored) so 思考の流れ can show the hand-off."""
+    from .config import LOGS_DIR
+    now = datetime.now()
+    d = LOGS_DIR / "runs" / now.date().isoformat()
+    d.mkdir(parents=True, exist_ok=True)
+    return (d / f"{agent}-{now:%H%M%S}.jsonl").open("w", encoding="utf-8")
 
 
 answer: Callable[..., tuple[str, float]] = _call_claude  # replaced in tests

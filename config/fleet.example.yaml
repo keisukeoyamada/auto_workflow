@@ -215,7 +215,7 @@ agents:
     enabled: true
     model: claude-sonnet-5-5     # looks things up and summarises with source URLs
     effort: low
-    schedule: []                 # never runs by itself: called by gurume, or asked from the エージェント tab
+    schedule: []                 # never runs by itself: gurume hands searches over (auto, capped per question) and reinterprets the result
     max_turns: 6                 # caps the number of searches per request
     max_budget_usd: 0.20
     environment: private         # outside searches are never made for the work side
