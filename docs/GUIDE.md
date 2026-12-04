@@ -2,6 +2,9 @@
 
 このページは、ダッシュボードの「使い方」タブと同じ内容です。
 
+> 📰 **元にした記事**: Anthropic「[日本の Anthropic BDR が Claude Managed Agents を活用して日々の業務をどのように運営しているか](https://claude.com/ja/resources/articles/how-an-anthropic-japan-business-development-representative-runs-his-day)」
+> このワークフロー（複数エージェントが毎日決まった時刻に動き、人は下書きを読んで判断する）を自分の PC / NAS で再現したのがこのアプリです。
+
 ## 1. 全体像
 
 エージェントが **フォルダの中のファイルを読んで、別のフォルダに下書きを書く**。仕組みはこれだけです。

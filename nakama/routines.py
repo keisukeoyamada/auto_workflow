@@ -26,7 +26,7 @@ ROUTINE_DIR = WORKSPACE_DIR / "routine"
 ROUTINES_FILE = ROUTINE_DIR / "routines.json"
 PROGRESS_DIR = ROUTINE_DIR / "progress"
 NOTES_DIR = WORKSPACE_DIR / "notes"
-STATUSES = ("todo", "doing", "review", "pending", "done", "skip")
+STATUSES = ("todo", "urgent", "doing", "review", "pending", "done", "skip")  # urgent = 優先対応
 WEEKDAYS = "月火水木金"
 
 

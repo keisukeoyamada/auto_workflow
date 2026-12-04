@@ -78,4 +78,104 @@ def test_apply_gaps_writes_every_day_off_by_half_an_hour(book, monkeypatch):
     monkeypatch.setattr(wp, "apply_actuals", lambda day, values: written.setdefault(day, values))
     r = wp.apply_gaps("2026-12", today=date(2026, 12, 3))     # 12/1: 4h vs 6h, 12/2: 0h vs 8h
     assert [d["date"] for d in r["done"]] == ["2026-12-01", "2026-12-02"]
-    assert sum(written["2026-12-02"].values()) == 8.0
+    assert sum(v["actual"] for v in written["2026-12-02"].values()) == 8.0  # each row carries its 作業名 for the check
+
+
+class _Cell:
+    def __init__(self, grid, r, c):
+        self.grid, self.key = grid, (r, c)
+
+    @property
+    def Value(self):  # noqa: N802 - COM style
+        return self.grid.get(self.key)
+
+    @Value.setter
+    def Value(self, v):  # noqa: N802
+        self.grid[self.key] = v
+
+
+class _Sheet:
+    """Just enough of an Excel worksheet for append_plan: J..N values, Cells, UsedRange."""
+    def __init__(self, rows):  # rows: {row: (serial date, member)}
+        self.grid = {}
+        for r, (serial, who) in rows.items():
+            self.grid[(r, 10)], self.grid[(r, 7)], self.grid[(r, 14)] = serial, "x", who
+        self.last = max(rows) + 5
+        self.UsedRange = type("U", (), {"Row": 1, "Rows": type("R", (), {"Count": self.last})()})()
+
+    def Cells(self, r, c):  # noqa: N802
+        return _Cell(self.grid, r, c)
+
+    def Range(self, a, b):  # noqa: N802
+        rows = range(1, self.last + 1)
+        return type("V", (), {"Value": tuple(tuple(self.grid.get((r, c)) for c in range(10, 15)) for r in rows)})()
+
+
+def _serial(day):
+    return (date.fromisoformat(day) - date(1899, 12, 30)).days
+
+
+def test_extra_rows_are_inserted_below_my_rows_of_the_day(monkeypatch):
+    sheet = _Sheet({5: (_serial("2026-12-04"), "Me"), 6: (_serial("2026-12-04"), "Me"), 7: (_serial("2026-12-04"), "他の人")})
+    monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
+    inserted = []
+
+    def fake_insert(ws, at, count, like):  # shift everything from `at` down, like Excel's 行の挿入
+        inserted.append((at, count, like))
+        ws.grid = {((r + count if r >= at else r), c): v for (r, c), v in ws.grid.items()}
+        ws.last += count
+    monkeypatch.setattr(wp, "_insert_rows", fake_insert)
+    row = {"task": "定常運用問い合わせ（202612）", "plan": 1, "actual": 0.5}
+    with pytest.raises(wp.WorkplanError):
+        wp.append_plan("2026-12-04", [row])                       # the day's plan exists: refused
+    r = wp.append_plan("2026-12-04", [row], extra=True)
+    assert inserted == [(7, 1, 6)] and r["first_row"] == 7       # right below my last row of the day
+    assert sheet.grid[(7, 7)] == row["task"] and sheet.grid[(7, 12)] == 0.5
+    assert sheet.grid[(8, 14)] == "他の人"                          # the other person's row moved down
+    with pytest.raises(wp.WorkplanError):
+        wp.append_plan("2026-12-05", [row], extra=True)          # no plan yet for that day
+
+
+def test_columns_come_from_the_header_row(monkeypatch):
+    monkeypatch.setattr(wp, "settings", lambda: {"header_row": 3})
+    # the sheet after two columns were removed (no blank F, no 見込/実績)
+    header = ("#", "作業分類", "大分類", "小分類", "作業概要", "作業名", "内容", "対応日", "見込工数(h)", "実績工数(h)",
+              "GAP(h)※見積もりより超", "作業者", "備考")
+    cols = wp.detect_columns(header)
+    assert cols["task"] == 6 and cols["date"] == 8 and cols["who"] == 12 and "flag" not in cols
+    monkeypatch.setattr(wp, "COLS", dict(cols))
+    lay = wp.layout()
+    assert lay["keys"] == ["kind", "major", "minor", "menu", "task", "content", "date", "plan", "actual"] and lay["who"] == "L"
+    row = {"kind": "運用", "major": "問合せ", "minor": "-", "menu": "x", "task": "t", "content": "c", "date": "2026-12-04", "plan": 1, "actual": 0.5}
+    assert wp.to_tsv([row]).split("\t") == ["運用", "問合せ", "-", "x", "t", "c", "2026/12/04", "1", "0.5"]
+    with pytest.raises(wp.WorkplanError):
+        wp.detect_columns(("#", "作業名", "内容"))                                 # 作業者 etc. missing
+
+
+def test_a_header_change_is_reported_and_confirmed(tmp_path, monkeypatch):
+    monkeypatch.setattr(wp, "HEADER_FILE", tmp_path / "header.json")
+    old = ["#", "作業分類", "大分類", "小分類", "作業概要", "", "作業名", "内容", "見込/実績", "対応日", "見込工数(h)", "実績工数(h)", "GAP", "作業者"]
+    new = ["#", "作業分類", "大分類", "小分類", "作業概要", "作業名", "内容", "対応日", "見込工数(h)", "実績工数(h)", "GAP", "作業者"]
+    wp._note_header(old)
+    assert not wp.header_status()["changed"]                                  # first read: remembered
+    wp._note_header(new)
+    st = wp.header_status()
+    assert st["changed"] and "I 列「見込/実績」が無くなった" in st["changes"] and any("作業者" in c and "N 列 → L 列" in c for c in st["changes"])
+    wp.confirm_header()
+    assert not wp.header_status()["changed"]
+    wp._note_header(new)
+    assert not wp.header_status()["changed"]                                  # the confirmed layout is the new normal
+
+
+def test_actuals_check_the_task_and_read_back(monkeypatch):
+    sheet = _Sheet({5: (_serial("2026-12-04"), "Me")})
+    sheet.grid[(5, 7)] = "定例"
+    monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
+    monkeypatch.setattr(wp, "COLS", {"task": 7, "content": 8, "date": 10, "plan": 11, "actual": 12, "who": 14})
+    r = wp.apply_actuals("2026-12-04", {"5": {"actual": 1.5, "content": "西村さん問い合わせ", "task": "定例"}})
+    assert r["verified"] and sheet.grid[(5, 12)] == 1.5 and sheet.grid[(5, 8)] == "西村さん問い合わせ"
+    with pytest.raises(wp.WorkplanError):
+        wp.apply_actuals("2026-12-04", {"5": {"actual": 1, "task": "別の作業"}})   # the row is not the one on screen
+    with pytest.raises(wp.WorkplanError):
+        wp.apply_actuals("2026-12-04", {"5": {"actual": 1.25, "task": "定例"}})   # 0.5h steps only
+    assert sheet.grid[(5, 12)] == 1.5                                           # nothing written by the refusals

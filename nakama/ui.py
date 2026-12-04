@@ -294,6 +294,16 @@ def system_jobs() -> list[dict]:
                          + (f"・順番待ち {len(waiting)} 件" if waiting else "")})
     except Exception:  # noqa: BLE001
         log.exception("devbox job state")
+    try:
+        from .work import memoreview
+
+        if memoreview.config().get("enabled", True) and memoreview.skill_dir().joinpath("SKILL.md").exists():
+            m = memoreview.status()
+            jobs.append({"id": "memoreview", "label": "議事メモレビュー", "tab": "deckprep", "schedule_ja": "定例資料タブから実行",
+                         "running": m["running"], "last": m["last"], "error": m["error"],
+                         "detail": f"レビュー {m['count']} 件"})
+    except Exception:  # noqa: BLE001
+        log.exception("memo review job state")
     return jobs
 
 
@@ -815,15 +825,20 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
     current = month == today.strftime("%Y-%m")
     rows: list[dict] = []
     errors = []
+    # q154: ✓ / 🗑 on Planner and WBS rows are this app's own overrides (the source files are not changed)
+    closed_here, hidden, stale_done = _load_json_map(PLANNER_DONE_FILE), _load_json_map(HIDDEN_TASKS_FILE), []
 
     if (load_fleet().ticketing or {}).get("base"):
         planner = my_tasks(include_done=True)
         if planner.get("error"):
             errors.append(planner["error"])
-        closed_here = _load_json_map(PLANNER_DONE_FILE)
         for t in planner["tasks"]:
             key = routines.planner_key(t.get("link") or t["title"])
-            if key in closed_here and t["status"] != "done":  # closed in this app; Planner not updated (yet)
+            if key in hidden:
+                continue
+            if key in closed_here and t["status"] == "done":  # Planner caught up: the app's override is not needed
+                stale_done.append(key)
+            elif key in closed_here:  # closed in this app; Planner not updated (yet)
                 t = {**t, "status": "done", "closed_here": closed_here[key]}
             due = t.get("due") or ""
             in_month = due.startswith(month) or (current and (not due or due < month) and t["status"] != "done")
@@ -852,7 +867,15 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
             if not in_month or (w["done"] and not include_done):
                 continue
             key = routines.planner_key(f"wbs:{w['file']}:{w['sheet']}:{w['no']}")
-            rows.append({"source": "wbs", "title": f"{w['no']} {w['title']}", "due": due, "status": "done" if w["done"] else (w["status"] or "open"),
+            if key in hidden:
+                continue
+            here = "" if w["done"] else closed_here.get(key, "")
+            if w["done"] and key in closed_here:
+                stale_done.append(key)
+            if here and not include_done:
+                continue
+            rows.append({"source": "wbs", "title": f"{w['no']} {w['title']}", "due": due, "closed_here": here,
+                         "status": "done" if w["done"] or here else (w["status"] or "open"),
                          "wbs_file": w["file"], "wbs_sheet": w["sheet"], "wbs_row": w["row"], "wbs_no": w["no"],
                          "memo": f"{w['file_name']} / {w['owner']}",
                          "key": key, "notes": routines.note_count(key)})
@@ -868,6 +891,13 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
                      "star": i["star"], "section": i["section"], "line": i["line"], "raw": i["raw"],
                      "parent_line": i.get("parent_line", -1), "key": i["key"], "notes": routines.note_count(i["key"])})
 
+    if stale_done:
+        _save_json_map(PLANNER_DONE_FILE, {k: v for k, v in closed_here.items() if k not in stale_done})
+    # working status set in this app (作業中 / レビュー中 / 保留) for Planner / WBS / note rows, like a routine's progress
+    work_status = _load_json_map(TASK_STATUS_FILE)
+    for r in rows:
+        if r["source"] != "routine" and r.get("key") in work_status and r["status"] not in ("done", "skip"):
+            r["status"], r["status_here"] = work_status[r["key"]], True
     stars = _load_stars()
     related = _wbs_link_index()
     assignees = _load_json_map(ASSIGNEES_FILE)
@@ -882,7 +912,7 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
             r["star"] = bool(stars.get(r["key"]))
         if r["source"] != "wbs":
             r["related"] = _related_wbs(r["title"], related)
-    order = {"open": 0, "todo": 0, "doing": 0, "review": 0, "pending": 1, "unknown": 1, "done": 2, "skip": 2}
+    order = {"urgent": -1, "open": 0, "todo": 0, "doing": 0, "review": 0, "pending": 1, "unknown": 1, "done": 2, "skip": 2}
     rows.sort(key=lambda r: (not r.get("star"), order.get(r["status"], 1), r.get("due") or "9999", r["title"]))
     rows = _nest_note_rows(rows)
     idx = bizdays.business_day_index(today)
@@ -890,6 +920,7 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
             "current": current, "bd": idx, "bd_total": len(bizdays.business_days_of_month(today.year, today.month)),
             "holiday": bizdays.holidays().get(today.isoformat(), {}).get("name", ""),
             "note_configured": note.get("configured", False) or bool(todo_note.note_path()),
+            "hidden": len(hidden),
             "members": _member_names()}
 
 
@@ -899,6 +930,9 @@ def _member_names() -> list[str]:
 
 
 ASSIGNEES_FILE = WORKSPACE_DIR / "tasks" / "assignees.json"   # {task key: name} set from the task list
+TASK_STATUS_FILE = WORKSPACE_DIR / "tasks" / "status.json"  # {task key: todo|doing|review|pending} set in this app
+WORK_STATUSES = ("todo", "urgent", "doing", "review", "pending")  # urgent = 優先対応 (red, listed first)
+HIDDEN_TASKS_FILE = WORKSPACE_DIR / "tasks" / "hidden.json"  # {task key: {title, source, at}} Planner / WBS rows hidden here
 PLANNER_DONE_FILE = WORKSPACE_DIR / "tasks" / "planner_done.json"  # {task key: date} Planner cards closed in this app
 
 
@@ -1105,7 +1139,7 @@ def complete_task(body: dict) -> dict:
             return todo_note.set_done(int(body.get("line", -1)), str(body.get("raw", "")), done)
         except todo_note.NoteError as exc:
             raise ValueError(str(exc)) from exc
-    if source == "planner":
+    if source in ("planner", "wbs"):
         key = str(body.get("key", "")).strip()
         if not key:
             raise ValueError("key がありません")
@@ -1115,7 +1149,8 @@ def complete_task(body: dict) -> dict:
         else:
             data.pop(key, None)
         _save_json_map(PLANNER_DONE_FILE, data)
-        return {"ok": True, "note": "このアプリ上で完了にしました。Planner 側も完了にしてください" if done else "未完了に戻しました"}
+        where = "Planner" if source == "planner" else "WBS（Excel）"
+        return {"ok": True, "note": f"このアプリ上で完了にしました。{where} 側も完了にしてください" if done else "未完了に戻しました"}
     raise ValueError(f"この出典のタスクは完了にできません: {source}")
 
 
@@ -1138,7 +1173,49 @@ def delete_task(body: dict) -> dict:
         hit["active"] = False
         routines.save_routines(rows)
         return {"id": hit["id"], "active": False}
-    raise ValueError("Planner / WBS のタスクは元の場所（Planner・Excel）で削除してください")
+    if source in ("planner", "wbs"):  # q154: hidden in this app only; restored from the tasks tab
+        key = str(body.get("key", "")).strip()
+        if not key:
+            raise ValueError("key がありません")
+        data = _load_json_map(HIDDEN_TASKS_FILE)
+        data[key] = {"title": str(body.get("title", ""))[:200], "source": source,
+                     "at": datetime.now(ZoneInfo(load_fleet().timezone)).date().isoformat()}
+        _save_json_map(HIDDEN_TASKS_FILE, data)
+        return {"ok": True, "hidden": key}
+    raise ValueError(f"この出典のタスクは削除できません: {source}")
+
+
+def set_task_status(body: dict) -> dict:
+    """The status chip of a task row: a routine's monthly progress, or this app's own status for the other sources."""
+    from . import routines
+
+    status, source = str(body.get("status", "")), str(body.get("source", ""))
+    if source == "routine":
+        return routines.set_progress(str(body.get("id", "")), _month_or_current(str(body.get("month", ""))), status)
+    key = str(body.get("key", "")).strip()
+    if not key:
+        raise ValueError("key がありません")
+    if status and status not in WORK_STATUSES:
+        raise ValueError(f"status は {', '.join(WORK_STATUSES)} のどれか（空で元に戻す）")
+    data = _load_json_map(TASK_STATUS_FILE)
+    if status and status != "todo":
+        data[key] = status
+    else:
+        data.pop(key, None)
+    _save_json_map(TASK_STATUS_FILE, data)
+    return {"ok": True, "key": key, "status": status or "todo"}
+
+
+def hidden_tasks() -> dict:
+    return {"items": [{"key": k, **(v if isinstance(v, dict) else {"title": k})} for k, v in _load_json_map(HIDDEN_TASKS_FILE).items()]}
+
+
+def unhide_task(key: str) -> dict:
+    data = _load_json_map(HIDDEN_TASKS_FILE)
+    if data.pop(key, None) is None:
+        raise ValueError("非表示の一覧にありません")
+    _save_json_map(HIDDEN_TASKS_FILE, data)
+    return {"ok": True}
 
 
 def add_note_task(text: str, star: bool) -> dict:
@@ -1929,6 +2006,14 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
         for w in wp:
             add("workplan", w["title"], key=w["key"], when=today.isoformat(), tab="workplan", group="リマインド",
                 detail="勤怠 > 稼働予定/実績 で案を確認して、Excel に反映（または貼り付け）します。")
+        try:  # the shared workbook's columns changed: writes are stopped until the owner confirms
+            hs = workplan.header_status()
+        except Exception:  # noqa: BLE001
+            hs = {"changed": False}
+        if hs["changed"]:
+            add("workplan", "共有 Excel（稼働予定/実績）の列の構成が変わりました。確認するまで書き込みを止めています",
+                key=f"workplan-header-{hs['at']}", when=today.isoformat(), tab="workplan", group="要対応",
+                detail="／".join(hs["changes"]))
         try:
             seasonal = deckprep.seasonal_reminders(today)
         except Exception:  # noqa: BLE001
@@ -2379,27 +2464,32 @@ WEEKDAYS_JA = "月火水木金土日"
 MAX_CAL_PAST = 730  # days back the "all past" view may reach (keeps the grid a sane size)
 
 
-def _first_entry_offset(today) -> int:
-    """Days from today back to the earliest entry in calendar.json (0 if none / unreadable)."""
+def _entry_offset(today, pick=min) -> int:
+    """Days from today to the earliest (pick=min) / latest (pick=max) entry in calendar.json (0 if none / unreadable)."""
     try:
         data = json.loads(CALENDAR_JSON.read_text(encoding="utf-8"))
         dates = [str(e.get("date")) for e in data.get("entries") or [] if isinstance(e, dict)]
-        first = min(d for d in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d))
-        return date.fromisoformat(first).toordinal() - today.toordinal()
+        hit = pick(d for d in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d))
+        return date.fromisoformat(hit).toordinal() - today.toordinal()
     except (OSError, ValueError, json.JSONDecodeError, AttributeError):
         return 0
+
+
+def _first_entry_offset(today) -> int:
+    return _entry_offset(today, min)
 
 
 def attendance_calendar(days: int = 14, offset: int = 0, past_all: bool = False, ahead: int = 61) -> dict:
     """`days` days starting `offset` days from today, from Kintai's calendar.json, ready to draw as a grid.
 
-    past_all=True: start at the earliest recorded entry (at least 30 days back) and run `ahead` days past today.
+    past_all=True: start at the earliest recorded entry (at least 30 days back) and run `ahead` days past today,
+    or up to the latest recorded entry when that is further (q171: a leave months ahead is still shown; max 1 year).
     """
     tz = ZoneInfo(load_fleet().timezone)
     today = datetime.now(tz).date()
     if past_all:
         offset = max(-MAX_CAL_PAST, min(-30, _first_entry_offset(today)))
-        days = -offset + 1 + max(0, min(ahead, 366))
+        days = -offset + 1 + max(0, min(max(ahead, _entry_offset(today, max) + 7), 366))
     else:
         days, offset = max(1, min(days, 120)), max(-120, min(offset, 120))
     span = [today.fromordinal(today.toordinal() + offset + i) for i in range(days)]
@@ -3158,6 +3248,25 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/askai":  # q170: a space's threads (a guest sees shared Family ones only)
             from . import askai
             self._dispatch(lambda: askai.listing(q.get("space", ""), guest=self._role() == "guest"))
+        elif url.path == "/api/runs/trace":  # 思考の流れ: an agent's latest (or a chosen) run as events
+            from . import traces
+            agent = q.get("agent", "")
+
+            def run_flow():
+                runs = traces.recent(agent)
+                if not runs:
+                    return {"agent": agent, "runs": [], "events": [], "running": False}
+                f = q.get("file") or runs[0]["file"]
+                r = traces.flow(f)
+                r["running"] = r["running"] and f == runs[0]["file"] and _is_running(agent)  # a crashed run is not "running"
+                return r | {"agent": agent, "runs": runs}
+            self._dispatch(run_flow)
+        elif url.path == "/api/memoreview":  # q174: the skill and recent review sessions
+            from .work import memoreview
+            self._dispatch(memoreview.listing)
+        elif url.path == "/api/memoreview/session":
+            from .work import memoreview
+            self._dispatch(lambda: memoreview.get(q.get("id", "")))
         elif url.path == "/api/agents":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
             from . import agentdesk
             self._dispatch(agentdesk.listing)
@@ -3181,6 +3290,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, {"error": "forbidden"})
                 return
             self._send(200, path.read_bytes(), askai_out.MIME[path.suffix[1:]])
+        elif url.path == "/api/tasks/hidden":
+            self._dispatch(hidden_tasks)
         elif url.path == "/api/tasks/all":
             self._dispatch(lambda: unified_tasks(q.get("done") == "1", q.get("month", "")))
         elif url.path == "/api/note/raw":
@@ -3196,7 +3307,8 @@ class _Handler(BaseHTTPRequestHandler):
                                     "implement": {} if guest else devimpl.status()
                                     | {"schedule_ja": cronja.describe(devimpl.schedule())},
                                     "statuses": devreq.STATUSES, "guest": guest, "repo": build_info()["repo"],
-                                    "triage": devtriage.state() | {"schedule_ja": cronja.describe(devtriage.schedule())}})
+                                    "triage": devtriage.state() | {"schedule_ja": cronja.describe(devtriage.schedule()),
+                                                                                   "next": devtriage.next_run()}})
         elif url.path == "/api/devreq/image":  # owner only (_guard); fetched with the token, shown via a blob URL
             from . import devreq
             try:
@@ -3606,6 +3718,16 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/workplan/apply_actuals":
             from .work import workplan
             self._dispatch(lambda: workplan.apply_actuals(str(body.get("date", ""))[:10], dict(body.get("values") or {})))
+        elif url.path in ("/api/memoreview/ask", "/api/memoreview/delete"):  # owner only (not in GUEST_TAB_APIS)
+            from .work import memoreview
+            if url.path.endswith("/ask"):
+                self._dispatch(lambda: memoreview.ask(str(body.get("text", "")), str(body.get("id", "")), str(body.get("file", ""))))
+            else:
+                self._dispatch(lambda: memoreview.delete(str(body.get("id", ""))))
+        elif url.path == "/api/tasks/status":
+            self._dispatch(lambda: set_task_status(body))
+        elif url.path == "/api/tasks/unhide":
+            self._dispatch(lambda: unhide_task(str(body.get("key", ""))))
         elif url.path.startswith("/api/askai/"):  # q170: asking / saving / sharing is the owner's
             from . import askai
             sub, tid = url.path[len("/api/askai/"):], str(body.get("id", ""))
@@ -3613,7 +3735,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, {"error": "forbidden for this login"})
             elif sub == "ask":
                 self._dispatch(lambda: askai.ask(str(body.get("space", "")), str(body.get("text", "")), tid,
-                                                 model=str(body.get("model", ""))))
+                                                 model=str(body.get("model", "")), style=str(body.get("style", ""))))
             elif sub == "update":
                 self._dispatch(lambda: askai.update(tid, saved=body.get("saved"), shared=body.get("shared"),
                                                     title=None if body.get("title") is None else str(body["title"])))
@@ -3636,12 +3758,16 @@ class _Handler(BaseHTTPRequestHandler):
                 self._dispatch(lambda: shops.delete(str(body.get("id", ""))))
             else:
                 self._send(404, {"error": "not found"})
+        elif url.path == "/api/workplan/header_ok":
+            from .work import workplan
+            self._dispatch(workplan.confirm_header)
         elif url.path == "/api/workplan/apply_gaps":
             from .work import workplan
             self._dispatch(lambda: workplan.apply_gaps(str(body.get("month", ""))[:7]))
         elif url.path == "/api/workplan/append_plan":
             from .work import workplan
-            self._dispatch(lambda: workplan.append_plan(str(body.get("date", ""))[:10], list(body.get("rows") or [])))
+            self._dispatch(lambda: workplan.append_plan(str(body.get("date", ""))[:10], list(body.get("rows") or []),
+                                                            extra=bool(body.get("extra"))))
         elif url.path == "/api/routines/playbook/step":
             from . import playbooks
             self._dispatch(lambda: playbooks.set_step(str(body.get("id", "")), str(body.get("month", "")),

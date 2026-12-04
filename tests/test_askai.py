@@ -118,3 +118,14 @@ def test_chart_kinds_render():
     for kind in ("bar", "line", "pie"):
         svg = out.chart_svg(kind, "t<", ["a", "b"], [{"name": "s", "values": [3, 1]}], unit="円")
         assert svg.endswith("</svg>") and "t&lt;" in svg
+
+
+def test_answer_style_goes_into_that_question_only(box):
+    t = askai.ask("family", "週末の行き先候補", style="table")
+    assert t["turns"][0]["style"] == "table"
+    assert "回答の型: 比較表" in askai._prompt(askai.get(t["id"])["turns"][:1])
+    askai.ask("family", "もう少し詳しく", t["id"])                       # no style: a plain follow-up
+    turns = askai.get(t["id"])["turns"]
+    assert "回答の型" not in askai._prompt(turns[:3]) and askai.listing("family")["styles"]["share"] == "共有用まとめ"
+    with pytest.raises(askai.AskError):
+        askai.ask("family", "x", style="poem")

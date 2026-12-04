@@ -276,7 +276,11 @@ def test_system_jobs_list_only_enabled_ones(tmp_path, monkeypatch):
     monkeypatch.setattr(devreq, "FILE", tmp_path / "r.json")
     monkeypatch.setattr(devtriage, "STATE", tmp_path / "triage.json")
     monkeypatch.setattr(devimpl, "QUEUE", tmp_path / "devq")
-    (tmp_path / "triage.json").write_text(json.dumps({"running": True}))
+    from nakama.work import memoreview
+    monkeypatch.setattr(memoreview, "skill_dir", lambda: tmp_path / "no-skill")  # this PC may have the skill installed
+    from datetime import datetime
+    # a live run: started just now by another process (a run without pid / too old is shown as interrupted)
+    (tmp_path / "triage.json").write_text(json.dumps({"running": True, "started": datetime.now().isoformat(), "pid": -1}))
     jobs = {j["id"]: j for j in ui.system_jobs()}
     assert set(jobs) == {"devtriage", "devbox"}  # rongo is off
     assert jobs["devtriage"]["running"] and jobs["devbox"]["error"]  # no heartbeat from the devbox yet

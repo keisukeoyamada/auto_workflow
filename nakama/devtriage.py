@@ -15,10 +15,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import logging
 import re
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
@@ -27,7 +28,7 @@ from .config import ROOT, WORKSPACE_DIR, load_fleet
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SCHEDULE = "0 * * * *"  # hourly; override with schedule in config
+DEFAULT_SCHEDULE = "*/30 * * * *"  # every 30 minutes (q167); override with schedule in config
 DEFAULT_MODEL = "claude-sonnet-5-5"
 DEFAULT_MAX = 5
 TARGET = ("open", "partial", "consult")
@@ -205,12 +206,45 @@ def _write_state(data: dict[str, Any]) -> None:
     STATE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
+def next_run(now: datetime | None = None) -> str:
+    """The next scheduled start (ISO, minutes), or "" when the schedule is off or unreadable."""
+    if not enabled():
+        return ""
+    try:
+        from apscheduler.triggers.cron import CronTrigger
+
+        tz = ZoneInfo(load_fleet().timezone)
+        nxt = CronTrigger.from_crontab(schedule(), timezone=tz).get_next_fire_time(None, now or datetime.now(tz))
+        return nxt.isoformat(timespec="minutes") if nxt else ""
+    except Exception:  # noqa: BLE001 - a display helper never breaks the tab
+        return ""
+
+
 def state() -> dict[str, Any]:
     try:
         data = json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
-    return {"enabled": enabled(), "schedule": schedule(), "pending": len(pending()), **(data if isinstance(data, dict) else {})}
+    data = data if isinstance(data, dict) else {}
+    if data.get("running") and _stale(data):
+        # the process that wrote "running" is gone (server restarted / killed mid-run): never show it forever
+        data = {"running": False, "at": data.get("started", ""),
+                "error": f"前回の実行（{str(data.get('started', ''))[:16].replace('T', ' ')} 開始）はサーバーの再起動で中断されました。もう一度実行してください"}
+    return {"enabled": enabled(), "schedule": schedule(), "pending": len(pending()), **data}
+
+
+STALE_AFTER = timedelta(hours=2)  # a run started by another process (CLI) is assumed dead after this
+
+
+def _stale(data: dict[str, Any]) -> bool:
+    """A "running" record is stale when this process wrote it but holds no lock, or it is simply too old."""
+    if data.get("pid") == os.getpid():
+        return not _lock.locked()
+    try:
+        started = datetime.fromisoformat(str(data.get("started", "")))
+    except ValueError:
+        return True
+    return data.get("pid") is None or datetime.now() - started > STALE_AFTER
 
 
 def run(ids: list[str] | None = None, ask: Ask | None = None, manual: bool = False) -> dict[str, Any]:
@@ -221,7 +255,7 @@ def run(ids: list[str] | None = None, ask: Ask | None = None, manual: bool = Fal
     if not _lock.acquire(blocking=False):
         return {"skipped": True, "reason": "running"}
     try:
-        _write_state({"running": True, "started": datetime.now().isoformat(timespec="seconds")})
+        _write_state({"running": True, "started": datetime.now().isoformat(timespec="seconds"), "pid": os.getpid()})
         try:
             result = asyncio.run(triage(ids, ask))
             _write_state({"running": False, "at": datetime.now().isoformat(timespec="seconds"), **result})
