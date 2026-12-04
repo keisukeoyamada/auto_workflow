@@ -313,6 +313,10 @@ Personal スペースのホーム（「概要」タブ）には、使う人ご�
 - 個人データは `workspace/` の下（Git 対象外）に置かれます。設定ファイル `config/fleet.yaml` もコミットされません。
 - 新しい機能を足すときは、コードを `nakama/<スペース>/` に置き、画面の `TABS` に `feature: "<機能名>"` を付けたタブを追加して、そのスペースのグループ（`g-personal` / `g-family` など）に並べます。サーバー側は `nakama/spaces.py` の `FEATURE_SPACE` に機能名とスペースを足します。
 
+#### NAS の状態（`sysmon`）
+
+Personal の「概要」に、NAS の CPU・メモリ・ディスク・LAN（上り/下り）のグラフと、NAS で動かしているサービスのリンク一覧を出します（オーナーだけ。家族のログインには出ません）。`fleet.yaml` に `sysmon: {enabled: true}` を書くと有効になり、`interval`（採取間隔の秒）・`disks`・`net_interface`・`proc_root` で調整できます（`config/fleet.example.yaml` 参照）。値は標準ライブラリで `/proc` から取り、メモリ上に直近の履歴だけ保持します。Docker のままではコンテナ自身の値になるため、`compose.override.example.yaml` のとおり `/proc` と `/` を読み取り専用でマウントして `proc_root` / `disks` を指定してください。サービスは `config/services.json`（Git 対象外。`config/services.example.json` が見本）に `name` / `description` / `url` / `check`（`host:port`。入れると稼働中/停止を表示）を書きます。登録に誤りがある行は「不明」になり、画面全体は壊れません。docker.sock は使いません。
+
 #### 家事ボード（`kaji`）
 
 家のホワイトボード（行＝家事、列＝月〜日、右端に Done 列）を画面に再現し、同じ動きで計画と実績をつけます。
