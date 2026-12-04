@@ -258,6 +258,8 @@ __NAKAMA_ICON_HEAD__
   table.rgrid td.nm { cursor: pointer; } table.rgrid tr.sel td.nm { color: #1849a9; font-weight: 600; background: #f0f5ff; }
   /* a finished routine (完了) or one not needed this month (今月なし): the whole row greyed out (hatched); back to normal when reopened */
   table.rgrid tr.rdone td { background: repeating-linear-gradient(135deg, #f1f2f4 0 6px, #e7e9ed 6px 12px) !important; color: #98a2b3 !important; }
+  table.rgrid tr.rurgent td { background: #fde2e1 !important; }  /* 優先対応 */
+  table.rgrid tr.rurgent td.nm { color: #b42318; font-weight: 700; }
   table.rgrid tr.rdone td.nm { text-decoration: line-through; text-decoration-color: #b0b7c3; }
   table.rgrid tr.rdone td.nm .cal-legend, table.rgrid tr.rdone td.nm select { opacity: .7; text-decoration: none; }
   table.rgrid .bd { display: block; font-size: 10px; color: #475467; font-weight: 600; } table.rgrid th.hol .bd, table.rgrid th.we .bd { color: #98a2b3; }
@@ -414,6 +416,8 @@ __NAKAMA_ICON_HEAD__
   .tr-think .md { color: var(--muted); font-style: italic; }
   .tr-result code { color: var(--muted); } .tr-error code { color: var(--bad); }
   /* task rows tinted by status, like the routine table */
+  table.tasks tr.trow-urgent td { background: color-mix(in srgb, var(--bad) 20%, transparent); }
+  .pill.urgent { background: var(--bad); color: #fff; font-weight: 700; }
   table.tasks tr.trow-doing td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
   table.tasks tr.trow-review td { background: color-mix(in srgb, var(--warn, #b7791f) 16%, transparent); }
   table.tasks tr.trow-pending td { background: color-mix(in srgb, var(--muted) 12%, transparent); }
@@ -2466,7 +2470,7 @@ document.addEventListener("click", ev => {
   showReference(b.dataset.refpdf);
 });
 
-const R_STATUS = { todo: ["未着手", "open"], doing: ["作業中", "running"], review: ["レビュー中", "waiting"], pending: ["保留", "waiting"],
+const R_STATUS = { todo: ["未着手", "open"], urgent: ["🔥 優先対応", "urgent"], doing: ["作業中", "running"], review: ["レビュー中", "waiting"], pending: ["保留", "waiting"],
                    done: ["完了", "done"], skip: ["今月なし", "off"] };
 const SRC_ICON = { planner: ["🗂", "Planner（起票履歴）"], routine: ["🔁", "ルーティン"], note: ["📓", "手書きノート"], wbs: ["🧩", "WBS（Excel）"] };
 function unifiedTable(d, compact = false) {
@@ -2497,10 +2501,10 @@ function unifiedTable(d, compact = false) {
         : r.source === "wbs" ? `<a href="#wbs" data-gowbs="${esc(r.wbs_file)}" data-wbsrow="${r.wbs_row}">${esc(r.title)} →</a>` : esc(r.title);
       const bd = r.source === "routine" ? `${esc(r.window)}${r.bd ? `（期日 ${r.bd}営）` : ""}` : (r.bd ? `${r.bd}営` : r.source === "note" ? esc(r.section || "") : "");
       const rel = (r.related || []).map(w => ` <a href="#wbs" data-gowbs="${esc(w.id)}" data-wbsrow="0" title="関連する WBS: ${esc(w.name)}">🧩</a>`).join("");
-      const tint = { doing: "trow-doing", review: "trow-review", pending: "trow-pending" }[r.status] || (done ? "trow-done" : "");
+      const tint = { urgent: "trow-urgent", doing: "trow-doing", review: "trow-review", pending: "trow-pending" }[r.status] || (done ? "trow-done" : "");
       return `<tr class="${r.star ? "star" : ""} ${tint}"${r.source === "note" && r.depth ? " data-attach" : ""} data-note="${esc(r.key)}" data-notetitle="${esc(r.title)}" title="${esc(src)}${r.memo ? " / " + esc(r.memo) : ""}" style="cursor:pointer">
         <td class="src"><button class="ok-btn" data-taskstar="${i}" title="${r.star ? "★ を外す" : "★ で一番上に"}" style="border:0;padding:0 2px">${r.star ? "★" : "☆"}</button>${icon}</td>
-        <td><button class="ok-btn task-st" data-taskst="${i}" title="押すと状態を変える（未着手・作業中・レビュー中・保留）${r.source !== "routine" ? "。このアプリ上だけの記録" : ""}" style="border:0;padding:0;background:none">${pill(label, cls)}</button></td><td>${name}${rel}${compact && r.notes ? ` <span class="muted">📝${r.notes}</span>` : ""}</td>
+        <td><button class="ok-btn task-st" data-taskst="${i}" title="押すと状態を変える（未着手・優先対応・作業中・レビュー中・保留）${r.source !== "routine" ? "。このアプリ上だけの記録" : ""}" style="border:0;padding:0;background:none">${pill(label, cls)}</button></td><td>${name}${rel}${compact && r.notes ? ` <span class="muted">📝${r.notes}</span>` : ""}</td>
         <td class="due pick" data-duecell="${i}" title="${r.source === "planner" ? "押すと期日を変更（このアプリ上のみ。Planner 側も直すこと！）" : r.source === "wbs" ? "押すと終了予定を変更（WBS タブの転記で Excel へ）" : "押すとカレンダーで期日を変更"}" style="${overdue ? "color:var(--bad);font-weight:600" : ""}">${esc(md(r.due))}${overdue ? " ⚠" : ""}${r.planner_due !== undefined && r.planner_due !== r.due ? `<span title="Planner 上は ${esc(r.planner_due || "期日なし")}。Planner 側も直すこと！" style="color:var(--warn,#b7791f)"> ✎</span>` : ""}${compact && r.bd ? `<span class="muted"> ${r.bd}営</span>` : ""}</td>
         ${compact ? `<td>${done ? "" : doneBtn}</td>` : `<td>${who(r, i)}</td><td>${bd}</td><td>${r.notes ? "📝 " + r.notes : ""}</td>
         <td style="white-space:nowrap">${doneBtn}
@@ -2597,7 +2601,7 @@ document.addEventListener("click", async e => {
   e.stopPropagation();
   const r = (state.taskRows || [])[Number(b.dataset.taskst)]; if (!r || DONE_STATUS.has(r.status)) return;
   const m = document.createElement("div"); m.id = "taskst-menu"; m.className = "taskst-menu"; m.dataset.row = b.dataset.taskst;
-  m.innerHTML = ["todo", "doing", "review", "pending"].map(k => `<button class="ok-btn" data-stpick="${k}" style="border:0;background:none;display:block;padding:3px 6px">${pill(...R_STATUS[k])}</button>`).join("");
+  m.innerHTML = ["todo", "urgent", "doing", "review", "pending"].map(k => `<button class="ok-btn" data-stpick="${k}" style="border:0;background:none;display:block;padding:3px 6px">${pill(...R_STATUS[k])}</button>`).join("");
   const rc = b.getBoundingClientRect();
   Object.assign(m.style, { left: `${rc.left}px`, top: `${rc.bottom + 4}px` });
   document.body.appendChild(m);
@@ -5115,7 +5119,7 @@ async function renderRoutine() {
     const opts = (m.assignees || []).concat(r.assignee && !(m.assignees || []).includes(r.assignee) ? [r.assignee] : []);
     const who = `<select class="r-who" data-rwho="${esc(r.id)}" onclick="event.stopPropagation()" title="担当${r.assignee_month ? "（この月だけ変更中・元は " + esc(r.assignee_base) + "）" : ""}">
       ${opts.map(n => `<option${n === r.assignee ? " selected" : ""}>${esc(n)}</option>`).join("")}<option value="__other">その他…</option></select>${r.assignee_month ? '<span title="この月だけの担当">*</span>' : ""}`;
-    return `<tr data-rid="${esc(r.id)}" class="${state.rsel === r.id ? "sel" : ""} ${r.status === "done" || r.status === "skip" ? "rdone" : ""}"><td class="nm" title="${esc(r.schedule)}${r.status === "done" ? "（完了）" : r.status === "skip" ? "（今月なし）" : ""}">${esc(r.name)}
+    return `<tr data-rid="${esc(r.id)}" class="${state.rsel === r.id ? "sel" : ""} ${r.status === "done" || r.status === "skip" ? "rdone" : ""} ${r.status === "urgent" ? "rurgent" : ""}"><td class="nm" title="${esc(r.schedule)}${r.status === "done" ? "（完了）" : r.status === "skip" ? "（今月なし）" : ""}">${esc(r.name)}
       <div class="cal-legend" style="margin:0">${pill(label, cls)} ${esc(r.rule_text)}${r.notes ? " 📝" + r.notes : ""}${r.docs && r.docs.length ? ` <span title="手順書">📖${r.docs.length}</span>` : r.doc_suggest && r.doc_suggest.length ? ` <span class="muted" title="手順書の候補: ${esc(r.doc_suggest.map(x => x.name).join(" / "))}（作業名を押して 📎 で選ぶ）">📖候補${r.doc_suggest.length}</span>` : ""}</div>
       <div style="margin-top:2px">${who}</div></td>${cells}</tr>`;
   }).join("");

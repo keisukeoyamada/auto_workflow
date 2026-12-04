@@ -73,3 +73,5 @@ def test_work_status_of_planner_wbs_note_rows(files, monkeypatch):
     assert ui._load_json_map(files / "status.json") == {"wbs-1": "doing"}
     with pytest.raises(ValueError):
         ui.set_task_status({"source": "note", "key": "n1", "status": "done"})     # done is ✓, not a work status
+    ui.set_task_status({"source": "note", "key": "n2", "status": "urgent"})       # 優先対応
+    assert ui._load_json_map(files / "status.json")["n2"] == "urgent"

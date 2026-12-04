@@ -912,7 +912,7 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
             r["star"] = bool(stars.get(r["key"]))
         if r["source"] != "wbs":
             r["related"] = _related_wbs(r["title"], related)
-    order = {"open": 0, "todo": 0, "doing": 0, "review": 0, "pending": 1, "unknown": 1, "done": 2, "skip": 2}
+    order = {"urgent": -1, "open": 0, "todo": 0, "doing": 0, "review": 0, "pending": 1, "unknown": 1, "done": 2, "skip": 2}
     rows.sort(key=lambda r: (not r.get("star"), order.get(r["status"], 1), r.get("due") or "9999", r["title"]))
     rows = _nest_note_rows(rows)
     idx = bizdays.business_day_index(today)
@@ -931,7 +931,7 @@ def _member_names() -> list[str]:
 
 ASSIGNEES_FILE = WORKSPACE_DIR / "tasks" / "assignees.json"   # {task key: name} set from the task list
 TASK_STATUS_FILE = WORKSPACE_DIR / "tasks" / "status.json"  # {task key: todo|doing|review|pending} set in this app
-WORK_STATUSES = ("todo", "doing", "review", "pending")
+WORK_STATUSES = ("todo", "urgent", "doing", "review", "pending")  # urgent = 優先対応 (red, listed first)
 HIDDEN_TASKS_FILE = WORKSPACE_DIR / "tasks" / "hidden.json"  # {task key: {title, source, at}} Planner / WBS rows hidden here
 PLANNER_DONE_FILE = WORKSPACE_DIR / "tasks" / "planner_done.json"  # {task key: date} Planner cards closed in this app
 
