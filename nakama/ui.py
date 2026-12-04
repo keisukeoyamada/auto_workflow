@@ -3727,7 +3727,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, {"error": "forbidden for this login"})
             elif sub == "ask":
                 self._dispatch(lambda: askai.ask(str(body.get("space", "")), str(body.get("text", "")), tid,
-                                                 model=str(body.get("model", ""))))
+                                                 model=str(body.get("model", "")), style=str(body.get("style", ""))))
             elif sub == "update":
                 self._dispatch(lambda: askai.update(tid, saved=body.get("saved"), shared=body.get("shared"),
                                                     title=None if body.get("title") is None else str(body["title"])))

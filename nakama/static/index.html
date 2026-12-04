@@ -420,6 +420,7 @@ __NAKAMA_ICON_HEAD__
   table.tasks tr.trow-done td { opacity: .6; }
   .taskst-menu { position: fixed; z-index: 2147482600; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
     padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+  .home-core { align-items: start; margin: 12px 0; }
   .remind-later { padding: 0 8px; min-height: 0; font-size: 12px; margin-left: 6px; }
   .recent-tabs { margin-bottom: 12px; }
   .dp-fold { padding: 0 8px; min-height: 0; margin-right: 4px; }
@@ -2379,7 +2380,7 @@ document.addEventListener("paste", ev => {
 function renderPersonal() {
   const o = state.overview || {}, f = o.features || {};
   const on = TABS.filter(t => t.feature && f[t.feature]);
-  document.getElementById("main").innerHTML = `<div class="card"><h2>Personal</h2>
+  document.getElementById("main").innerHTML = (GUEST_TABS.length ? "" : homeCoreHtml(o)) + `<div class="card"><h2>Personal</h2>
     <div class="md">Personal スペースのホームです。config/fleet.yaml で機能を有効にすると、ここにタブが増えます（家事・クレジット精算は Family スペース）。</div>
     ${on.length ? `<div class="row" style="margin-top:10px">${on.map(t => `<button class="btn" data-tab="${t.id}">${esc(t.label)}</button>`).join("")}</div>`
       : '<div class="empty" style="text-align:left">まだ何も有効になっていません（使い方タブの「Personal」を参照）。</div>'}</div>
@@ -2387,6 +2388,7 @@ function renderPersonal() {
       <div class="md">ONにした機能は、スマホ（幅 640px 以下）のホームの上のほうに出ます。有効化（fleet.yaml）とは別の設定で、このサーバーだけに保存されます。</div>
       <div id="pri-list">${on.map(t => priSwitch(t)).join("")}</div></div>` : ""}`;
   if (on.length) loadMobile().then(changed => { if (changed && state.tab === "personal") renderPersonal(); });
+  if (!GUEST_TABS.length) homeCoreLoad();
   loadPrivateMcp();
 }
 // Private Gmail / Calendar card: owner only; while any gate is closed only a one-line 「無効：理由」 is drawn.
@@ -3630,6 +3632,11 @@ function askModelPick() { const v = store.get("askModel"); return ASK_MODELS[v] 
 function askModelSelect(id) {
   return `<select id="${id}" title="使うモデル（高性能側は費用が増えます）" style="max-width:150px">${Object.entries(ASK_MODELS).map(([k, l]) => `<option value="${k}" ${k === askModelPick() ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
 }
+// q170 phase 3: 回答の型 (the server owns the instructions; this is just the picker)
+const ASK_STYLES = { "": "回答の型: 自動", table: "比較表", steps: "手順", share: "共有用まとめ", procon: "メリット・デメリット" };
+function askStyleSelect(id, attr = "") {
+  return `<select ${id ? `id="${id}"` : ""} ${attr} title="回答の形をそろえる（比較表・手順・家族やチームに共有するまとめなど）" style="max-width:150px">${Object.entries(ASK_STYLES).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select>`;
+}
 state.ask = state.ask || {};   // space -> { tid, list }
 function askLinkify(html) { return html.replace(/(https?:\/\/[^\s<)」]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>'); }
 function askTurns(t) {
@@ -3672,7 +3679,7 @@ function askThreadBox(box, t, { owner = true, onChange = () => {} } = {}) {
   box.innerHTML = `<div class="nhead"><strong>${esc(t.title || "")}</strong>${t.saved ? ' <span class="pill ok">調べ物</span>' : ""}${t.shared ? ' <span class="pill">家族に共有</span>' : ""}${t.agent ? ` <span class="pill">🤖 ${esc(t.agent)}</span>` : ""} <span class="pill" title="この質問に使ったモデル">${esc(askModelLabel(t.model))}</span></div>
     <div class="ask-turns">${askTurns(t)}</div>${askActions(t, owner)}
     ${owner ? `<div class="ask-in" style="margin-top:8px"><textarea data-ask="follow" placeholder="続けて質問（深掘り）… Ctrl+Enter で送信" ${t.status === "thinking" ? "disabled" : ""}></textarea>
-      <button class="btn primary" data-ask="send" ${t.status === "thinking" ? "disabled" : ""}>続けて聞く</button></div>` : ""}`;
+      <div style="display:flex;flex-direction:column;gap:4px">${askStyleSelect("", 'data-ask="style"')}<button class="btn primary" data-ask="send" ${t.status === "thinking" ? "disabled" : ""}>続けて聞く</button></div></div>` : ""}`;
   const call = async (path, body) => { try { return await api(path, body); } catch (e) { toast(e.message); return null; } };
   box.onclick = async e => {
     const f = e.target.closest("[data-askfile]");
@@ -3684,7 +3691,7 @@ function askThreadBox(box, t, { owner = true, onChange = () => {} } = {}) {
     else if (k === "delete") { if (confirm("この質問と回答を削除しますか？")) { if (await call("/api/askai/delete", { id: t.id })) onChange(null); } }
     else if (k === "send") {
       const ta = box.querySelector('[data-ask="follow"]'), text = ta.value.trim(); if (!text) return;
-      const r = await call("/api/askai/ask", { space: t.space, id: t.id, text }); if (r) onChange(r);
+      const r = await call("/api/askai/ask", { space: t.space, id: t.id, text, style: (box.querySelector('[data-ask="style"]') || {}).value || "" }); if (r) onChange(r);
     }
   };
   box.onchange = async e => {
@@ -3713,13 +3720,14 @@ async function mountAsk(tabId) {
       <span class="pill ${web ? "ok" : ""}" title="${web ? "最新情報が要る質問は Web 検索して出典を付けます" : "仕事の質問は外部の検索エンジンに出しません"}">${web ? "Web 検索あり" : "Web 検索なし"}</span>
       <span style="margin-left:auto"></span><button class="btn" data-tab="askai">📁 調べ物</button></div>
     <div class="ask-in" style="margin-top:8px"><textarea id="ask-text" placeholder="${web ? "例: 〇〇と△△を比べて表にして／比較を Excel で" : "例: メリット・デメリットを表に／この数字を棒グラフに／Excel にして"}（Ctrl+Enter で送信）"></textarea>
-      <div style="display:flex;flex-direction:column;gap:4px">${askModelSelect("ask-model")}<button class="btn primary" id="ask-go">聞く</button></div></div>
+      <div style="display:flex;flex-direction:column;gap:4px">${askModelSelect("ask-model")}${askStyleSelect("ask-style")}<button class="btn primary" id="ask-go">聞く</button></div></div>
     <div id="ask-thread" style="margin-top:6px"></div>
     <div class="ask-list cal-legend" id="ask-recent" style="margin:6px 0 0"></div></div>`;
   const go = async () => {
     const ta = document.getElementById("ask-text"), text = ta.value.trim(); if (!text) return;
     const model = document.getElementById("ask-model").value; store.set("askModel", model);
-    try { const t = await api("/api/askai/ask", { space, text, model }); ta.value = ""; askShow(space, t); }
+    const style = document.getElementById("ask-style").value;
+    try { const t = await api("/api/askai/ask", { space, text, model, style }); ta.value = ""; askShow(space, t); }
     catch (e) { toast(e.message); }
   };
   document.getElementById("ask-go").onclick = go;
@@ -3775,14 +3783,72 @@ async function renderAskai() {
   try { show(await api("/api/askai/thread?id=" + encodeURIComponent(sel))); }
   catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
+// q169: the Work home's core boxes for Personal / Family (owner only: a family login has no task / notice APIs)
+function coreTilesInner(o) {
+  const c = o.checks || {};
+  const tile = (label, value, tab) => `<div class="tile" data-tab="${tab}"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+  return `${tile("期限切れのタスク", c.overdue ? `<span style="color:var(--bad)">${c.overdue}</span>` : (c.overdue ?? "…"), "tasks")}
+      ${tile("今日が期日", c.duetoday ?? "…", "tasks")}${tile("🔁 今月のルーティン残", c.routine_left ?? "…", "routine")}`;
+}
+function homeCoreHtml(o) {
+  return `<div class="tiles home-tiles core-tiles" style="margin-bottom:12px">${coreTilesInner(o)}</div>
+    <div class="card"><h2>自分のタスク（未完了・期日順） <button class="btn right" data-tab="tasks">すべて</button></h2>
+      <div id="taskmini">${state.cache.taskmini || '<div class="empty">読み込み中…</div>'}</div></div>
+    <div class="split home-core">
+      <div class="card esc"><div class="nhead"><h2 style="margin:0">エスカレ</h2><span class="pill open" id="esccount"></span>
+          <span style="margin-left:auto"></span><button class="btn" id="rem-add" title="日付つきのリマインドを追加">＋⏰</button>
+          <button class="btn" id="ack-all" title="表示中をすべて確認済みにする">すべて OK</button></div>
+          <div id="escbox">${state.cache.escbox || '<div class="empty">読み込み中…</div>'}</div></div>
+      <div class="card"><h2>メモ</h2><textarea id="memo-text" placeholder="気づいたこと（Ctrl+Enter で保存）"></textarea>
+        <div class="row" style="margin-top:6px"><button class="btn primary" id="memo-save">保存</button></div>
+        <div class="memo-list" id="memo-list">${state.cache.memos || ""}</div></div></div>`;
+}
+function homeCoreLoad() {
+  loadNotifications();
+  loadMemos();
+  api("/api/tasks/all").then(r => {
+    const html = unifiedTable({ ...r, tasks: r.tasks.filter(x => !DONE_STATUS.has(x.status)).slice(0, 10) }, true);
+    state.cache.taskmini = html;
+    const el = document.getElementById("taskmini"); if (el) el.innerHTML = html;
+  }).catch(() => {});
+}
+// q170 phase 2: the family's own summaries (credit settlement, this week's chore board) — family logins see them too
+async function familySummaryHtml() {
+  const o = state.overview || {}, f = o.features || {}, can = id => f[id] && (!GUEST_TABS.length || GUEST_TABS.includes(id));
+  const yen = n => (Number(n) || 0).toLocaleString("ja-JP") + " 円";
+  const cards = [];
+  if (can("credit")) {
+    try {
+      const m = ((await api("/api/credit/months")).months || [])[0];
+      cards.push(`<div class="card"><h2>💳 クレジット精算 <button class="btn right" data-tab="credit">開く</button></h2>${m
+        ? `<div style="font-size:15px"><b>${esc(m.month)}</b>：合計 <b>${yen(m.total)}</b>${m.unchecked ? `・<span style="color:var(--warn)">未振り分け ${m.unchecked} 件</span>` : "・振り分け済み"}${m.closed ? "・✅ 精算済み" : ""}</div>
+           ${m.settlement && typeof m.settlement === "object" ? `<div class="cal-legend" style="margin:4px 0 0">${Object.entries(m.settlement).filter(([, v]) => typeof v === "number").map(([k, v]) => `${esc(k)}: ${yen(v)}`).join("・")}</div>` : ""}`
+        : '<div class="empty" style="text-align:left">まだ明細がありません</div>'}</div>`);
+    } catch { /* the tab itself shows the error */ }
+  }
+  if (can("kaji")) {
+    try {
+      const k = await api("/api/kaji"), w = (k.weeks || [])[0];
+      const who = w ? Object.entries(w.counts || {}).map(([p, n]) => `${esc(p)} ${n} 回${w.minutes && w.minutes[p] ? `（${w.minutes[p]} 分）` : ""}`).join("・") : "";
+      cards.push(`<div class="card"><h2>🧹 家事ボード <button class="btn right" data-tab="kaji">開く</button></h2>${w
+        ? `<div style="font-size:15px"><b>${esc(w.week.slice(5).replace("-", "/"))} の週</b>：${who || "まだ記録なし"}</div>
+           <div class="cal-legend" style="margin:4px 0 0">家族のタスク（予定のまま）: <b>${w.plans_open || 0}</b> 件・済み ${w.plans_done || 0} 件${w.unfinished ? `・やり残し ${w.unfinished} 件` : ""}${w.updated_by ? `・最終更新 ${esc(w.updated_by)}` : ""}</div>`
+        : '<div class="empty" style="text-align:left">まだボードがありません</div>'}</div>`);
+    } catch { /* ignore */ }
+  }
+  return cards.length ? `<div class="split">${cards.join("")}</div>` : "";
+}
 // Family home (q170 phase 1): the ask card is on top (#askhost); below, the family's shortcuts and shared 調べ物.
 async function renderFhome() {
   const main = document.getElementById("main"), o = state.overview || {}, f = o.features || {};
   const links = [["kaji", "🧹 家事ボード"], ["credit", "💳 クレジット精算"]].filter(([id]) => f[id] && (!GUEST_TABS.length || GUEST_TABS.includes(id)));
   main.innerHTML = `<div class="card"><h2>🏡 家族のホーム</h2>
-    ${links.length ? `<div class="row">${links.map(([id, l]) => `<button class="btn" data-tab="${id}">${l}</button>`).join("")}</div>` : ""}
-    <div class="cal-legend" style="margin-top:8px">家事・精算のまとめや家族のタスクは、このあとここに並びます。</div></div>
-    <div class="card"><h2>📁 家族に共有した調べ物</h2><div id="fhome-shared"><div class="empty">読み込み中…</div></div></div>`;
+    ${links.length ? `<div class="row">${links.map(([id, l]) => `<button class="btn" data-tab="${id}">${l}</button>`).join("")}</div>` : ""}</div>
+    <div id="fhome-sum"></div>
+    <div class="card"><h2>📁 家族に共有した調べ物</h2><div id="fhome-shared"><div class="empty">読み込み中…</div></div></div>
+    ${GUEST_TABS.length ? "" : homeCoreHtml(o)}`;
+  if (!GUEST_TABS.length) homeCoreLoad();
+  familySummaryHtml().then(h => { const el = document.getElementById("fhome-sum"); if (el) el.innerHTML = h; });
   let l; try { l = await api("/api/askai?space=family"); } catch { return; }
   const el = document.getElementById("fhome-shared"); if (!el) return;
   const rows = l.saved.filter(r => r.shared);
@@ -6130,6 +6196,7 @@ async function refreshOverview(force = false) {
   state.overview = o; state.overviewKey = key;
   renderHeader();                                   // only patches what differs (see setHTML)
   if (changed && state.tab === "home") renderHome();
+  const ct = document.querySelector(".core-tiles"); if (ct && changed) ct.innerHTML = coreTilesInner(o);  // Personal / Family homes
 }
 
 // ---------- quick bar: pinned tabs + 「その他」(search all tabs) + back + what is running ----------

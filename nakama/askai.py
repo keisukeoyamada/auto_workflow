@@ -111,6 +111,7 @@ def listing(space: str, guest: bool = False) -> dict[str, Any]:
         "model": t.get("model") or MODEL, "turns": len(t.get("turns") or []), "files": len(t.get("files") or []),
         "question": ((t.get("turns") or [{}])[0].get("text") or "")[:120]}
     return {"space": space, "web": space in WEB_SPACES, "max_input": MAX_INPUT, "models": MODELS, "model": MODEL,
+            "styles": {k: v[0] for k, v in STYLES.items()},
             "saved": [head(t) for t in rows if t.get("saved")],
             "recent": [head(t) for t in rows if not t.get("saved")][:RECENT]}
 
@@ -122,7 +123,17 @@ def get(tid: str, guest: bool = False) -> dict[str, Any]:
     return t
 
 
-def ask(space: str, text: str, tid: str = "", by: str = "owner", model: str = "", agent: str = "") -> dict[str, Any]:
+# q170 phase 3: answer templates (the owner picks one per question; "" = the model decides)
+STYLES = {
+    "table": ("比較表", "回答は比較表を中心に。候補を列、比べる観点を行にした Markdown の表を最初に置き、その下に結論（どれを選ぶとよいか）を 3 行以内で。"),
+    "steps": ("手順", "回答は番号付きの手順で。各手順は 1 行、必要な準備・注意点は最後にまとめる。"),
+    "share": ("共有用まとめ", "家族・チームにそのまま共有できる要約で。見出し 1 行、要点 3〜5 個の箇条書き、最後に「次にやること」。専門用語は避ける。"),
+    "procon": ("メリット・デメリット", "メリットとデメリットを表（| 観点 | メリット | デメリット |）で整理し、最後に判断の目安を 2〜3 行で。"),
+}
+
+
+def ask(space: str, text: str, tid: str = "", by: str = "owner", model: str = "", agent: str = "",
+        style: str = "") -> dict[str, Any]:
     """Add a question (new thread, or a follow-up) and start answering it in the background.
 
     model: one of MODELS (empty = the thread's model, or the default for a new thread). A follow-up keeps the
@@ -135,6 +146,8 @@ def ask(space: str, text: str, tid: str = "", by: str = "owner", model: str = ""
         raise AskError(f"質問は {MAX_INPUT} 文字までです")
     if model and model not in MODELS:
         raise AskError("使えないモデルです")
+    if style and style not in STYLES:
+        raise AskError("使えない回答の型です")
     with _lock:
         if tid:
             t = _read(tid)
@@ -148,7 +161,7 @@ def ask(space: str, text: str, tid: str = "", by: str = "owner", model: str = ""
                  "turns": [], "saved": False, "shared": False, "created": _now(), "by": by, "model": model or MODEL}
             if agent:
                 t["agent"] = agent
-        t["turns"].append({"role": "user", "text": text, "at": _now()})
+        t["turns"].append({"role": "user", "text": text, "at": _now(), **({"style": style} if style else {})})
         t.update(status="thinking", error="", updated=_now())
         _write(t)
     threading.Thread(target=_answer, args=(t["id"],), daemon=True).start()
@@ -184,7 +197,9 @@ def _answer(tid: str) -> None:
 def _prompt(turns: list[dict[str, Any]]) -> str:
     past, last = turns[:-1][-HISTORY_TURNS:], turns[-1]["text"]
     lines = [("質問: " if m["role"] == "user" else "あなたの回答: ") + m["text"] for m in past]
-    return ("これまでのやり取り:\n" + "\n\n".join(lines) + "\n\n" if lines else "") + "質問: " + last
+    style = STYLES.get(turns[-1].get("style") or "")
+    how = f"\n\n（回答の型: {style[0]}。{style[1]}）" if style else ""
+    return ("これまでのやり取り:\n" + "\n\n".join(lines) + "\n\n" if lines else "") + "質問: " + last + how
 
 
 def _record_file(tid: str, path: Path) -> None:
