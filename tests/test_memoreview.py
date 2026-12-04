@@ -55,3 +55,27 @@ def test_review_then_follow_up(env):
         mr.ask("", file=str(env.tmp / "none.md"))
     with pytest.raises(mr.ReviewError):
         mr.ask("")
+
+
+def _docx(path, body_xml):
+    import zipfile
+    w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document {w}><w:body>{body_xml}</w:body></w:document>')
+
+
+def test_read_docx_numbers_paragraphs_and_marks_highlights(tmp_path):
+    from nakama.work import docx_tools
+    f = tmp_path / "memo.docx"
+    _docx(f, '<w:p><w:r><w:t>■ToDo</w:t></w:r></w:p>'
+             '<w:p><w:pPr><w:numPr/></w:pPr><w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t>確認する。</w:t></w:r>'
+             '<w:r><w:t>（内野）</w:t></w:r></w:p>'
+             '<w:p><w:r><w:txbxContent><w:p><w:r><w:t>text box</w:t></w:r></w:p></w:txbxContent></w:r></w:p>')
+    lines = docx_tools.read_docx(str(f)).splitlines()
+    assert lines[0] == "0001 ■ToDo" and lines[1] == "0002 • [[yellow:確認する。]]（内野）"
+    assert len(lines) == 3 and "text box" not in lines[2]                       # text boxes are not main paragraphs
+
+
+def test_docx_tools_are_allowed_and_check_their_own_paths(env):
+    assert mr.check("mcp__docx__read_docx", "") is None
+    assert mr.check("Write", str(env.tmp / "elsewhere" / "x.docx")) is not None   # edit_docx uses this rule

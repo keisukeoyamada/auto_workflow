@@ -26,7 +26,7 @@ from ..config import WORKSPACE_DIR, load_fleet
 
 DIR = WORKSPACE_DIR / "memoreview"
 DEFAULT_SKILL = "~/.claude/skills/meeting-memo-review"
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = "claude-opus-5-5"  # careful Japanese proofreading: Opus by default (fleet.yaml memo_review.model)
 READ_TOOLS = ["Read", "Glob", "Grep"]
 WRITE_TOOLS = ["Edit", "Write"]
 MAX_INPUT = 30000
@@ -93,6 +93,8 @@ def check(tool: str, raw: str, extra_root: str = "") -> str | None:
     writable = _deck_roots() + ([Path(extra_root).resolve()] if extra_root else [])
     if tool in WRITE_TOOLS:
         return None if any(_under(target, b) for b in writable) else "書き込めるのは定例資料のフォルダと、渡したファイルのフォルダだけです"
+    if tool.startswith("mcp__docx__"):
+        return None  # the docx tools check their own path (see _docx_server)
     if tool in READ_TOOLS:
         if target is not None and any(_under(target, b) for b in writable + [skill_dir().resolve()]):
             return None
@@ -240,7 +242,53 @@ def _system() -> str:
     files = "\n".join(f"- {sk['dir']}/{f}" for f in sk["files"])
     return (f"あなたは Claude Code のスキル「{sk['name']}」を実行しています。以下がスキルの指示です。\n\n{sk['body']}\n\n"
             f"スキルの付属ファイル（必要に応じて Read で読む。reference や examples の参照指示があれば必ず読む）:\n{files}\n\n"
+            "Word（.docx）は Read では読めないので mcp__docx__read_docx で読み、直すときは mcp__docx__edit_docx を使う"
+            "（自動で退避ファイルを作る。直した所は既定でピンクのハイライト）。"
             "ファイルの編集・書き込みは、利用者が明示的に頼んだときだけ行う（先に何をどう変えるか示す）。日本語で答える。")
+
+
+DOCX_TOOLS = ["mcp__docx__read_docx", "mcp__docx__edit_docx"]
+
+
+def _docx_server(extra_root: str):
+    """read_docx / edit_docx for Word files, with the same read / write rules as the other tools."""
+    from claude_agent_sdk import create_sdk_mcp_server, tool
+
+    from . import docx_tools
+
+    def ok(text: str) -> dict[str, Any]:
+        return {"content": [{"type": "text", "text": text}]}
+
+    def err(text: str) -> dict[str, Any]:
+        return {"content": [{"type": "text", "text": text}], "is_error": True}
+
+    async def read(args: dict[str, Any]) -> dict[str, Any]:
+        path = str(args.get("path", ""))
+        reason = check("Read", path, extra_root)
+        if reason:
+            return err(reason)
+        try:
+            return ok(await asyncio.to_thread(docx_tools.read_docx, path))
+        except Exception as exc:  # noqa: BLE001 - reported to the model
+            return err(f"読めませんでした: {exc}")
+
+    async def edit(args: dict[str, Any]) -> dict[str, Any]:
+        path = str(args.get("path", ""))
+        reason = check("Write", path, extra_root)
+        if reason:
+            return err(reason)
+        try:
+            r = await asyncio.to_thread(docx_tools.edit_docx, path, list(args.get("edits") or []), DIR / "backup")
+        except Exception as exc:  # noqa: BLE001
+            return err(f"直せませんでした（何も書き込んでいません）: {exc}")
+        return ok(json.dumps(r, ensure_ascii=False))
+
+    t_read = tool("read_docx", "Word(.docx) を読む。段落番号つき、ハイライトは [[yellow:…]] [[pink:…]]、箇条書きは「•」。",
+                  {"path": str})(read)
+    t_edit = tool("edit_docx", "Word(.docx) を直す（Windows）。自動で退避ファイルを作る。edits=[{para, old, new, highlight}] で"
+                  "段落 para の old を new に置換、{after, text, highlight} で段落 after の後に追加。highlight は pink(既定)/green/yellow/none。"
+                  "old は read_docx で読んだとおりの文字列（[[ ]] の印は含めない）。", {"path": str, "edits": list})(edit)
+    return create_sdk_mcp_server("docx", tools=[t_read, t_edit])
 
 
 def _call_claude(turns: list[dict[str, Any]], extra_root: str = "") -> tuple[str, float]:
@@ -252,12 +300,13 @@ def _call_claude(turns: list[dict[str, Any]], extra_root: str = "") -> tuple[str
     past, last = turns[:-1][-HISTORY_TURNS:], turns[-1]["text"]
     lines = [("利用者: " if m["role"] == "user" else "あなた: ") + m["text"] for m in past]
     prompt = ("これまでのやり取り:\n" + "\n\n".join(lines) + "\n\n" if lines else "") + "利用者: " + last
-    tools = READ_TOOLS + WRITE_TOOLS
+    tools = READ_TOOLS + WRITE_TOOLS + DOCX_TOOLS
 
     async def run() -> tuple[str, float]:
         options = ClaudeAgentOptions(
             model=str(config().get("model") or DEFAULT_MODEL), system_prompt=_system(), tools=tools, allowed_tools=tools,
-            permission_mode="dontAsk", cwd=str(skill_dir()), setting_sources=[], strict_mcp_config=True, mcp_servers={},
+            permission_mode="dontAsk", cwd=str(skill_dir()), setting_sources=[], strict_mcp_config=True,
+            mcp_servers={"docx": _docx_server(extra_root)},
             max_turns=24, hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[_hook(extra_root)])]},
             extra_args={"no-session-persistence": None})
         text, cost = "", 0.0

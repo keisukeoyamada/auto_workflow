@@ -299,5 +299,5 @@ agents:
 # スキルの中身はリポジトリに入れず、実行のたびにスキルのフォルダから読む。読み書きできる範囲は nakama/work/memoreview.py の説明を参照。
 # memo_review:
 #   skill: ~/.claude/skills/meeting-memo-review   # SKILL.md のあるフォルダ（既定）
-#   model: claude-sonnet-5-5
+#   model: claude-opus-5-5                       # 既定（校閲の精度優先）
 #   enabled: true                                 # false でエージェント欄から外す

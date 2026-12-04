@@ -404,6 +404,9 @@ __NAKAMA_ICON_HEAD__
   .wp-f.wp-rule input, .wp-f.wp-rule select { border: 1px dashed var(--line); background: transparent; color: var(--muted); }
   .wp-key { display: inline-block; padding: 1px 8px; border-radius: 6px; } .wp-key.wp-mine { border: 2px solid var(--accent); } .wp-key.wp-rule { border: 1px dashed var(--line); }
   .wp-tbl .wp-sumrow td { font-weight: 700; border-top: 2px solid var(--line); } .wp-tbl .wp-sumrow td.num { padding-right: 12px; }
+  .dp-fold { padding: 0 8px; min-height: 0; margin-right: 4px; }
+  .dp-meet.closed > .card:first-child > :not(h2), .dp-meet.closed > :not(.card:first-child) { display: none; }
+  .dp-meet.closed > .card:first-child { padding-bottom: 10px; }
   .dp-wrap { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; align-items: start; }
   .dp-right { position: sticky; top: 8px; } .dp-right .card { margin: 0; }
   #mr-turns { max-height: 60vh; overflow-y: auto; }
@@ -586,7 +589,13 @@ __NAKAMA_ICON_HEAD__
           display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; user-select: none;
           -webkit-user-select: none; font-size: 24px; line-height: 1; background: var(--panel); color: var(--text);
           box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+  /* q164: a ring in the text colour + a deeper shadow, so the buttons stand off a dark page as well as a light one */
+  .fbtn:not(#fl-reload) { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--text) 30%, transparent), 0 6px 18px rgba(0,0,0,.5); }
   .fbtn.dragging { cursor: grabbing; }
+  /* panels opened from a floating button grow out of it (position set by fabAnchor) */
+  .fanchored { animation: fabpop .16s ease-out; }
+  @keyframes fabpop { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .fanchored { animation: none; } }
   .fbtn svg { width: 30px; height: 30px; pointer-events: none; }
   #fl-reload { background: transparent; box-shadow: none; border: 0; font-size: 26px; }  /* skeleton: icon only */
   #fl-reload.busy { opacity: .5; pointer-events: none; }
@@ -5360,6 +5369,7 @@ async function mrRender() {
     state.mrPoll = setTimeout(() => { if (state.tab === "deckprep" && state.mr.sid === s.id) mrRender(); }, 4000);
   }
 }
+function dpFolded() { try { const v = JSON.parse(store.get("dpFold") || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } }
 async function renderDeckprep() {
   const main = document.getElementById("main");
   let d;
@@ -5380,7 +5390,8 @@ async function renderDeckprep() {
     const mail = m.mail_text ? `<div class="card"><h2>メールの文面<span class="right"><button class="btn" data-dpcopymail="${esc(m.id)}">📋 コピー</button></span></h2>
         <pre style="white-space:pre-wrap;margin:0">${esc(m.mail_text)}</pre>
         <div class="cal-legend">送信は自分で。{agenda} は作成した資料のアジェンダ（区切りスライドの次のスライドの題名）から入ります。</div></div>` : "";
-    return `<div class="card"><h2>${esc(m.name)}　${esc(m.target_label)} 開催分${m.monthly ? `<span class="cal-legend" style="margin-left:8px">（${esc(m.rule)}が基本）</span>` : ""}
+    const folded = dpFolded().includes(m.id);
+    return `<div class="dp-meet${folded ? " closed" : ""}" data-dpmeet="${esc(m.id)}"><div class="card"><h2><button class="btn dp-fold" data-dpfold="${esc(m.id)}" title="${folded ? "開く" : "折りたたむ"}（この定例の表示・非表示。ブラウザに記憶）">${folded ? "▸" : "▾"}</button> ${esc(m.name)}　${esc(m.target_label)} 開催分${m.monthly ? `<span class="cal-legend" style="margin-left:8px">（${esc(m.rule)}が基本）</span>` : ""}
         <span class="right">${m.ready ? pill("用意済み", "done") : pill("未作成", "waiting")}</span></h2>
       <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
         <button class="btn primary" data-dpmake="${esc(m.id)}" ${m.ready || !m.source ? "disabled" : ""}>📁 資料を作成</button>
@@ -5395,9 +5406,14 @@ async function renderDeckprep() {
     <div class="split"><div class="card"><h2>残りの手作業</h2>${checks}${todo}</div>
       <div class="card"><h2>Teams 投稿の文面<span class="right"><button class="btn" data-dpcopy="${esc(m.id)}">📋 コピー</button></span></h2>
         <pre style="white-space:pre-wrap;margin:0" id="dp-text-${esc(m.id)}">${esc(m.teams_text)}</pre>
-        <div class="cal-legend">投稿は自分で（この画面からは送りません）。文面は fleet.yaml の <code>teams_text</code> で変えられます。</div></div></div>${mail}`;
+        <div class="cal-legend">投稿は自分で（この画面からは送りません）。文面は fleet.yaml の <code>teams_text</code> で変えられます。</div></div></div>${mail}</div>`;
   }).join("") + '</div><div class="dp-right"><div class="card" id="mr-box"><div class="empty">読み込み中…</div></div></div></div>';
   mrRender();
+  main.querySelectorAll("[data-dpfold]").forEach(b => b.addEventListener("click", () => {
+    const id = b.dataset.dpfold, box = b.closest(".dp-meet"), closed = !box.classList.contains("closed");
+    box.classList.toggle("closed", closed); b.textContent = closed ? "▸" : "▾"; b.title = closed ? "開く" : "折りたたむ";
+    const s = new Set(dpFolded()); closed ? s.add(id) : s.delete(id); store.set("dpFold", JSON.stringify([...s]));
+  }));
   main.querySelectorAll("[data-dpmake]").forEach(b => b.addEventListener("click", async () => {
     const m = d.meetings.find(x => x.id === b.dataset.dpmake);
     let on = "";
@@ -6540,6 +6556,17 @@ if (!VISITOR) {
 }
 </script>
 <script>
+// q164: open a panel next to the floating button that opened it (above it in the lower half of the screen, below it
+// in the upper half), kept inside the screen, growing out of the button.
+function fabAnchor(panel, btn) {
+  const W = document.documentElement.clientWidth, H = window.innerHeight, b = btn.getBoundingClientRect(), gap = 8;
+  const w = Math.min(panel.offsetWidth || 380, W - 16), up = b.top + b.height / 2 > H / 2;
+  const left = Math.max(8, Math.min(b.left + b.width / 2 - w / 2, W - w - 8));
+  Object.assign(panel.style, { left: `${left}px`, right: "auto", top: up ? "auto" : `${b.bottom + gap}px`,
+    bottom: up ? `${H - b.top + gap}px` : "auto", maxHeight: `${Math.max(160, (up ? b.top : H - b.bottom) - gap - 8)}px`, overflowY: "auto",
+    transformOrigin: `${b.left + b.width / 2 - left}px ${up ? "100%" : "0"}` });
+  panel.classList.remove("fanchored"); void panel.offsetWidth; panel.classList.add("fanchored");
+}
 // ---------- floating buttons (reload / chat / memo): draggable, flickable, bounce off the edges ----------
 (() => {
   const SIZE = 48, KEY = "nkFab", TAP_PX = 6, TAP_MS = 600, FRICTION = 0.003, MIN_V = 0.02, FLING_V = 0.15;
@@ -6644,11 +6671,11 @@ if (!VISITOR) {
   const toggle = id => { const p = $(id), open = !p.classList.contains("open"); document.querySelectorAll(".gpanel.open").forEach(x => x.classList.remove("open")); p.classList.toggle("open", open); return open; };
   $("fl-chat").addEventListener("click", () => {
     if (!family) { chatOpen(!document.body.classList.contains("chat-open")); return; }
-    if (toggle("gchat")) loadGChat();
+    if (toggle("gchat")) { fabAnchor($("gchat"), $("fl-chat")); loadGChat(); }
   });
   $("fl-memo").addEventListener("click", () => {
-    if (!family) { const p = $("qmemo"); p.classList.toggle("open"); if (p.classList.contains("open")) $("qmemo-text").focus(); return; }
-    if (toggle("gmemo")) loadGMemo();
+    if (!family) { const p = $("qmemo"); p.classList.toggle("open"); if (p.classList.contains("open")) { fabAnchor(p, $("fl-memo")); $("qmemo-text").focus(); } return; }
+    if (toggle("gmemo")) { fabAnchor($("gmemo"), $("fl-memo")); loadGMemo(); }
   });
   if (!family) return;
   // ----- family chat and notes: the server keys them to the login, the page never sends an id -----
