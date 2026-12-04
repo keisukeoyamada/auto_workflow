@@ -2092,7 +2092,7 @@ async function renderWorkplan() {
     <div class="card"><h2>🏷 新しいタスクの分類・追加</h2>
       <div class="row" style="gap:6px"><input id="wp-sq" placeholder="作業名（例: 証明書更新）" style="flex:1"><button class="btn" id="wp-sgo">候補</button></div><div id="wp-sout"></div></div>
     <div class="card"><h2>⚙ 設定</h2>${wpSettings(s.settings)}
-      <div class="cal-legend">読込元: ${s.source === "open" ? "開いている Excel" : "ファイルのコピー（Excel で開いていない）"}・${esc(s.read_at.replace("T", " "))}
+      <div class="cal-legend">読込元: ${s.source === "open" ? "開いている Excel" : s.source === "cache" ? "前回の読み込み結果（ファイルは変わっていないので Excel を読まずに表示）" : "ファイルのコピー（Excel で開いていない）"}・${esc(s.read_at.replace("T", " "))}
         <button class="btn" id="wp-reload">🔄 読み直す</button></div></div>`;
   wpWire(main);
   wpLoadPlan(); wpLoadAct();
@@ -2116,7 +2116,7 @@ function wpPaintPlan() {
     return;
   }
   if (!p.rows.length) { box.innerHTML = '<div class="empty">元にする前の日の行がありません</div>'; return; }
-  box.innerHTML = `<div class="cal-legend" style="margin:0">${wpMd(p.from)} の行をもとにした案（見込＝その日の実績）。直してから書き込むか、コピーして Excel の B 列に貼り付け（作業者は N 列）</div>
+  box.innerHTML = `<div class="cal-legend" style="margin:0">${wpMd(p.from)} の行をもとにした案（見込＝その日の実績）。直してから書き込むか、コピーして Excel の B 列に貼り付け（作業者は ${esc(wpWhoCol())} 列）</div>
     <div class="tablewrap"><table class="wp-tbl"><tr><th>作業名</th><th>内容</th><th>見込(h)</th><th></th></tr>
     ${p.rows.map((r, i) => `<tr><td>${esc(r.task)}<div class="cal-legend" style="margin:0">${esc(r.kind)} / ${esc(r.menu)}</div></td>
       <td><input class="wp-pc" data-i="${i}" value="${esc(r.content)}" style="width:100%;min-width:200px"></td>
@@ -2185,10 +2185,12 @@ function wpPlanSum() {  // q172: live like an Excel SUM row, plus the line under
   const el = document.getElementById("wp-psum"); if (el) el.textContent = `見込 計 ${wpH(sum)}h`;
   const cell = document.getElementById("wp-psum-cell"); if (cell) cell.textContent = wpH(sum);
 }
-function wpTsv(rows) {
-  return rows.map(r => [r.kind, r.major, r.minor, r.menu, "", r.task, r.content, r.flag, r.date.replaceAll("-", "/"), r.plan, r.actual || 0]
+function wpTsv(rows) {  // the sheet's own column order (the server reads it from the header row)
+  const keys = ((state.wpPlan || {}).layout || {}).keys || ["kind", "major", "minor", "menu", "task", "content", "date", "plan", "actual"];
+  return rows.map(r => keys.map(k => k === "date" ? r.date.replaceAll("-", "/") : k === "actual" ? (r.actual || 0) : k ? r[k] : "")
     .map(c => String(c ?? "").replace(/[\t\n]/g, " ")).join("\t")).join("\n");
 }
+function wpWhoCol() { return (((state.wpPlan || {}).layout || {}).who) || "作業者の"; }
 async function wpLoadAct() {
   const box = document.getElementById("wp-act"); if (!box) return;
   let a; try { a = await api("/api/workplan/actuals?date=" + state.wpActDate); } catch (e) { box.textContent = e.message; return; }
@@ -2250,7 +2252,7 @@ function wpWire(main) {
     if (b.dataset.wpact) { state.wpActDate = b.dataset.wpact; document.getElementById("wp-adate").value = b.dataset.wpact; wpLoadAct();
       document.getElementById("wp-act").scrollIntoView({ block: "nearest" }); }
     else if (b.dataset.wpdrop) { state.wpDrop = [...(state.wpDrop || []), Number(b.dataset.wpdrop)]; b.closest("tr").remove(); wpPlanSum(); }
-    else if (b.id === "wp-pcopy") { await navigator.clipboard.writeText(wpTsv(wpPlanRows())); toast("コピーしました（Excel の B 列の空いた行に貼り付け、N 列に作業者名）"); }
+    else if (b.id === "wp-pcopy") { await navigator.clipboard.writeText(wpTsv(wpPlanRows())); toast(`コピーしました（Excel の B 列の空いた行に貼り付け、${wpWhoCol()} 列に作業者名）`); }
     else if (b.id === "wp-pwrite") {
       const rows = wpPlanRows();
       if (!confirm(`${wpMd(state.wpPlanDate)} の予定 ${rows.length} 行を共有 Excel の末尾の空き行に書き込みます。よろしいですか？`)) return;

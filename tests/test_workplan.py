@@ -134,3 +134,19 @@ def test_extra_rows_are_inserted_below_my_rows_of_the_day(monkeypatch):
     assert sheet.grid[(8, 14)] == "他の人"                          # the other person's row moved down
     with pytest.raises(wp.WorkplanError):
         wp.append_plan("2026-12-05", [row], extra=True)          # no plan yet for that day
+
+
+def test_columns_come_from_the_header_row(monkeypatch):
+    monkeypatch.setattr(wp, "settings", lambda: {"header_row": 3})
+    # the sheet after two columns were removed (no blank F, no 見込/実績)
+    header = ("#", "作業分類", "大分類", "小分類", "作業概要", "作業名", "内容", "対応日", "見込工数(h)", "実績工数(h)",
+              "GAP(h)※見積もりより超", "作業者", "備考")
+    cols = wp.detect_columns(header)
+    assert cols["task"] == 6 and cols["date"] == 8 and cols["who"] == 12 and "flag" not in cols
+    monkeypatch.setattr(wp, "COLS", dict(cols))
+    lay = wp.layout()
+    assert lay["keys"] == ["kind", "major", "minor", "menu", "task", "content", "date", "plan", "actual"] and lay["who"] == "L"
+    row = {"kind": "運用", "major": "問合せ", "minor": "-", "menu": "x", "task": "t", "content": "c", "date": "2026-12-04", "plan": 1, "actual": 0.5}
+    assert wp.to_tsv([row]).split("\t") == ["運用", "問合せ", "-", "x", "t", "c", "2026/12/04", "1", "0.5"]
+    with pytest.raises(wp.WorkplanError):
+        wp.detect_columns(("#", "作業名", "内容"))                                 # 作業者 etc. missing

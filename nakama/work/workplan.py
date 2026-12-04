@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -32,9 +33,15 @@ from typing import Any
 from ..config import WORKSPACE_DIR, load_fleet
 
 SETTINGS = WORKSPACE_DIR / "workplan" / "settings.json"
+# Column numbers are read from the header row each time (the sheet's columns get added / removed); these are the
+# fallback. HEADERS: key -> header text (exact) or a prefix ending with "*".
 COLS = {"kind": 2, "major": 3, "minor": 4, "menu": 5, "task": 7, "content": 8, "flag": 9, "date": 10,
         "plan": 11, "actual": 12, "who": 14}
+HEADERS = {"kind": "作業分類", "major": "大分類", "minor": "小分類", "menu": "作業概要", "task": "作業名", "content": "内容",
+           "flag": "見込/実績", "date": "対応日", "plan": "見込工数*", "actual": "実績工数*", "who": "作業者"}
+REQUIRED = ("task", "date", "plan", "actual", "who")
 TEXT_KEYS = ("kind", "major", "minor", "menu", "task", "content", "flag")
+CACHE = WORKSPACE_DIR / "workplan" / "cache.json"  # parsed rows of the closed workbook, keyed by its mtime + size
 _cache: dict[str, Any] = {}
 _lock = threading.Lock()
 
@@ -130,11 +137,37 @@ def _values_copy(path: str, sheet: str) -> list[tuple]:
     try:
         shutil.copyfile(path, tmp)  # the original may be locked by Excel / sync
         wb = load_workbook(tmp, read_only=True, data_only=True)
-        rows = [tuple(r[:15]) for r in wb[sheet].iter_rows(values_only=True)]
+        rows = [tuple(r[:40]) for r in wb[sheet].iter_rows(values_only=True)]
         wb.close()
         return rows
     finally:
         shutil.rmtree(tmp.parent, ignore_errors=True)
+
+
+def detect_columns(header: tuple) -> dict[str, int]:
+    """1-based column of each key from the header row's texts. Missing optional columns (e.g. 見込/実績) are left out."""
+    found: dict[str, int] = {}
+    for c, v in enumerate(header, start=1):
+        text = str(v or "").strip().replace("\n", "")
+        for key, name in HEADERS.items():
+            if key in found:
+                continue
+            if (name.endswith("*") and text.startswith(name[:-1])) or text == name:
+                found[key] = c
+    missing = [HEADERS[k].rstrip("*") for k in REQUIRED if k not in found]
+    if missing:
+        raise WorkplanError(f"見出し行（{settings()['header_row']} 行目）に「{'・'.join(missing)}」の列が見つかりません。シートの見出しを確認してください")
+    return found
+
+
+def _use_columns(found: dict[str, int]) -> None:
+    COLS.clear()
+    COLS.update(found)
+
+
+def _file_stamp(path: str) -> list:
+    st = os.stat(path)
+    return [st.st_mtime_ns, st.st_size]
 
 
 def load(force: bool = False) -> dict[str, Any]:
@@ -152,13 +185,27 @@ def load(force: bool = False) -> dict[str, Any]:
             vals = _values_com(s["path"], s["sheet"])
         except Exception:  # noqa: BLE001 - COM trouble: fall back to the file
             vals = None
-        if vals is None:
+        if vals is None:  # closed in Excel: the saved parse is good while the file is unchanged
+            stamp = _file_stamp(s["path"])
+            try:
+                disk = json.loads(CACHE.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                disk = {}
+            if not force and disk.get("key") == key and disk.get("stamp") == stamp and disk.get("sheet") == s["sheet"]:
+                _use_columns(disk["cols"])
+                data = disk["data"] | {"source": "cache"}
+                _cache[key] = {"at": time.time(), "data": data}
+                return data
             vals, source = _values_copy(s["path"], s["sheet"]), "file"
+        if len(vals) < s["header_row"]:
+            raise WorkplanError(f"シート「{s['sheet']}」に見出し行（{s['header_row']} 行目）がありません")
+        _use_columns(detect_columns(tuple(vals[s["header_row"] - 1])))
+        width = max(COLS.values())
         rows, last_dated, catalog = [], s["header_row"], {}
         for i, v in enumerate(vals, start=1):
             if i <= s["header_row"]:
                 continue
-            v = tuple(v) + (None,) * (15 - len(v))
+            v = tuple(v) + (None,) * (width - len(v))
             day = _as_date(v[COLS["date"] - 1])
             if day:
                 last_dated = i
@@ -167,11 +214,18 @@ def load(force: bool = False) -> dict[str, Any]:
                     catalog[task] = {k: str(v[COLS[k] - 1] or "").strip() for k in ("kind", "major", "minor", "menu")}
             if not day or s["member"] not in str(v[COLS["who"] - 1] or ""):
                 continue
-            row = {k: str(v[c - 1] or "").strip() for k, c in COLS.items() if k in TEXT_KEYS}
+            row = {k: (str(v[COLS[k] - 1] or "").strip() if k in COLS else "") for k in TEXT_KEYS}
             row.update(row=i, date=day.isoformat(), plan=_num(v[COLS["plan"] - 1]), actual=_num(v[COLS["actual"] - 1]))
             rows.append(row)
         data = {"rows": rows, "catalog": catalog, "last_dated": last_dated, "source": source, "read_at": datetime.now().isoformat(timespec="seconds")}
         _cache[key] = {"at": time.time(), "data": data}
+        if source == "file":  # keep the parse of the closed file (next start / next read skips the 2 MB workbook)
+            try:
+                CACHE.parent.mkdir(parents=True, exist_ok=True)
+                CACHE.write_text(json.dumps({"key": key, "sheet": s["sheet"], "stamp": _file_stamp(s["path"]),
+                                             "cols": dict(COLS), "data": data}, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
         return data
 
 
@@ -296,17 +350,39 @@ def propose_plan(day: str) -> dict[str, Any]:
         return {"date": day, "exists": False, "rows": [], "tsv": ""}
     base = [r for r in data["rows"] if r["date"] == before[-1]]
     rows = [{**{k: r[k] for k in TEXT_KEYS}, "date": day, "plan": r["actual"] or r["plan"], "actual": 0.0} for r in base]
-    return {"date": day, "exists": False, "from": before[-1], "rows": rows, "tsv": to_tsv(rows)}
+    return {"date": day, "exists": False, "from": before[-1], "rows": rows, "tsv": to_tsv(rows), "layout": layout()}
+
+
+def _letter(col: int) -> str:
+    s = ""
+    while col:
+        col, rem = divmod(col - 1, 26)
+        s = chr(65 + rem) + s
+    return s
+
+
+def layout() -> dict[str, Any]:
+    """What a pasted row looks like in the current sheet: the keys from column B to 実績 (None = a column to leave
+    empty), and the letters of the paste start and of 作業者 (typed by hand)."""
+    by_col = {c: k for k, c in COLS.items()}
+    keys = [by_col.get(c) if by_col.get(c) != "who" else None for c in range(2, COLS["actual"] + 1)]
+    return {"keys": keys, "start": "B", "who": _letter(COLS["who"])}
 
 
 def to_tsv(rows: list[dict[str, Any]]) -> str:
-    """B..L as tab-separated text, pasted at column B of the first blank rows (作業者 is column N)."""
+    """Tab-separated rows in the sheet's column order (see layout), pasted at column B."""
+    keys = layout()["keys"]
     lines = []
     for r in rows:
-        d = r["date"].replace("-", "/")
-        cells = [r["kind"], r["major"], r["minor"], r["menu"], "", r["task"], r["content"], r["flag"], d,
-                 f"{r['plan']:g}", f"{r['actual']:g}"]
-        lines.append("\t".join(c.replace("\t", " ").replace("\n", " ") for c in cells))
+        cells = []
+        for k in keys:
+            v = r.get(k, "") if k else ""
+            if k == "date":
+                v = str(v).replace("-", "/")
+            elif k in ("plan", "actual"):
+                v = f"{float(v or 0):g}"
+            cells.append(str(v or "").replace("\t", " ").replace("\n", " "))
+        lines.append("\t".join(cells))
     return "\n".join(lines)
 
 
@@ -326,7 +402,11 @@ def suggest(text: str, limit: int = 3) -> list[dict[str, Any]]:
 def _sheet_for_write():
     s = settings()
     wb = _open_book(s["path"], open_if_closed=True)
-    return s, wb.Worksheets(s["sheet"])
+    ws = wb.Worksheets(s["sheet"])
+    hr = s["header_row"]
+    header = ws.Range(ws.Cells(hr, 1), ws.Cells(hr, 40)).Value
+    _use_columns(detect_columns(tuple(header[0]) if header else ()))
+    return s, ws
 
 
 def apply_actuals(day: str, values: dict[str, float]) -> dict[str, Any]:
@@ -375,13 +455,14 @@ def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> di
         start = r + 1  # the sheet's rule 10: no blank rows (the rows below the last one are pre-filled formula rows)
     for k in range(len(rows) if not extra else 0):  # every target row must be empty in B..L and N
         rr = start + k
-        if any(ws.Cells(rr, c).Value not in (None, "") for c in list(range(2, 13)) + [COLS["who"]]):
+        if any(ws.Cells(rr, c).Value not in (None, "") for c in set(COLS.values())):
             raise WorkplanError(f"{rr} 行目が空いていません（誰かが書き込み中かもしれません）。読み直してください")
     serial = (date.fromisoformat(day) - date(1899, 12, 30)).days  # a serial day: pywin32 shifts datetimes by the timezone
     for k, row in enumerate(rows):
         rr = start + k
         for key in TEXT_KEYS:
-            ws.Cells(rr, COLS[key]).Value = row.get(key) or ""
+            if key in COLS:
+                ws.Cells(rr, COLS[key]).Value = row.get(key) or ""
         ws.Cells(rr, COLS["date"]).Value = serial
         ws.Cells(rr, COLS["plan"]).Value = float(row.get("plan") or 0)
         ws.Cells(rr, COLS["actual"]).Value = float(row.get("actual") or 0)
