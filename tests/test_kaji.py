@@ -191,6 +191,24 @@ def test_new_week_carries_over_the_magnets_left_on_the_board(cfg):
         kaji.new_week("2026-12-14", KEI, carry="x")
 
 
+def test_quick_plan_without_minutes_done_and_undone_keep_history(cfg):
+    ACT_A, ACT_B = {"name": "利用者A", "role": "owner"}, {"name": "利用者B", "role": "guest"}
+    v = kaji.new_week("2026-11-30", ACT_A, carry="none")
+    board = {"tasks": ["ゴミ出し"], "entries": [], "done_magnets": {}, "unfinished": [], "notes": "",
+             "plans": [{"id": "q1", "day": "M", "task": "ゴミ出し", "person": "K"}]}  # name only: no minutes
+    v = kaji.save_week("2026-11-30", board, v["updated"], ACT_A)
+    assert v["plans"][0]["id"] == "q1" and "minutes" not in v["plans"][0]
+    board |= {"plans": [], "entries": [{"id": "q1", "day": "M", "task": "ゴミ出し", "person": "K", "plan": {"day": "M", "person": "K"}}]}
+    v = kaji.save_week("2026-11-30", board, v["updated"], ACT_B)  # done in one tap: no K / Y typing, no minutes
+    assert v["agg"]["plans_done"] == 1 and v["history"][0]["changes"][0].startswith("✅ 完了 ゴミ出し（月）")
+    assert v["history"][0]["by"] == "利用者B"
+    board |= {"entries": [], "plans": [{"id": "q1", "day": "M", "task": "ゴミ出し", "person": "K"}]}
+    v = kaji.save_week("2026-11-30", board, v["updated"], ACT_B)
+    assert v["history"][0]["changes"][0].startswith("↩ 完了を取り消し ゴミ出し（月）")
+    with pytest.raises(ValueError):  # a stale screen never overwrites someone else's change
+        kaji.save_week("2026-11-30", board, "stale", ACT_A)
+
+
 def test_one_off_chore_is_counted_but_not_carried_over(cfg):
     _put({"week_start": "2026-11-23", "week_end": "2026-11-29", "tasks": ["料理"], "updated": "u", "entries": [], "plans": []})
     board = {"tasks": ["料理", "大掃除", "窓ふき"], "once": ["大掃除", "存在しない"],
