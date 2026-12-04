@@ -75,11 +75,21 @@ __NAKAMA_ICON_HEAD__
   .split { display: grid; grid-template-columns: minmax(240px, 360px) 1fr; gap: 16px; }
   .dq-mob { display: none; }
   .dq-filter { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
-  .dqflow { display: flex; align-items: stretch; gap: 6px; margin: 0 0 12px; }
-  .dqflow .arrow { align-self: center; font-size: 20px; }
-  .dqflow .step { flex: 1; min-height: 64px; padding: 8px 10px; border: 2px solid var(--line); border-radius: 14px; background: var(--accent-soft); color: inherit; font: inherit; text-align: center; cursor: pointer; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
-  .dqflow .step.go { border-color: var(--accent, #36c); }
-  .dqflow .step.bad { border-color: var(--bad); }
+  /* q167: chevrons (each shape points into the next) with the waiting count on each joint */
+  .dqflow { display: flex; align-items: stretch; gap: 0; margin: 0 0 12px; position: relative; }
+  .dqflow .step { flex: 1; min-height: 70px; padding: 8px 26px 8px 30px; border: 0; margin-left: -10px; background: var(--accent-soft); color: inherit; font: inherit;
+    text-align: center; cursor: pointer; display: flex; flex-direction: column; justify-content: center; gap: 2px; position: relative;
+    clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%, 18px 50%); }
+  .dqflow .step:first-of-type { margin-left: 0; padding-left: 14px; clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%); border-radius: 12px 0 0 12px; }
+  .dqflow .step:last-of-type { clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 18px 50%); padding-right: 14px; }
+  .dqflow .step:hover:not(:disabled) { filter: brightness(1.12); }
+  .dqflow .step.go { background: color-mix(in srgb, var(--accent) 30%, var(--panel)); }
+  .dqflow .step.bad { background: color-mix(in srgb, var(--bad) 28%, var(--panel)); }
+  .dqflow .wait { position: absolute; top: -9px; z-index: 2; transform: translateX(-50%); background: var(--warn); color: #fff; font-size: 11px; font-weight: 700;
+    border-radius: 999px; padding: 1px 7px; white-space: nowrap; pointer-events: none; }
+  .dqflow .cyc { display: inline-block; } .dqflow .step.auto .cyc { animation: dqspin 3s linear infinite; }
+  @keyframes dqspin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .dqflow .step.auto .cyc { animation: none; } }
   .dqflow .step:disabled { opacity: .7; cursor: default; }
   .dqflow .step .nm { font-weight: 700; }
   .dqflow .step .st { font-size: 12px; }
@@ -2598,7 +2608,7 @@ function dqTriageLine(r) {
   if (!g.enabled) return r.guest ? "" : '<div class="cal-legend" style="margin:0 0 8px">要件定義（Claude）の定期実行はオフです（① 設計を押せば手動で実行できます）。fleet.yaml の <code>devreq.triage.enabled: true</code> で定期実行になります。</div>';
   const last = g.running ? "いま実行中…" : g.error ? `<span style="color:var(--bad)">前回失敗: ${esc(g.error)}</span>`
     : g.at ? `前回 ${esc(g.at.slice(5, 16).replace("T", " "))}（${(g.done || []).length} 件）` : "まだ実行していません";
-  return `<div class="cal-legend" style="margin:0 0 8px">要件定義（Claude）: ${esc(g.schedule_ja || g.schedule)}に、新しい・変わった要望を読んで要件を書きます。${last}・待ち ${g.pending} 件</div>`;
+  return `<div class="cal-legend" style="margin:0 0 8px">要件定義（Claude）: <b>${esc(g.schedule_ja || g.schedule)}</b>${g.next ? `（次回 ${esc(g.next.slice(11, 16))}）` : ""}に、新しい・変わった要望を読んで要件を書きます。${last}・待ち ${g.pending} 件</div>`;
 }
 // Flow figure: 設計 -> レビュー -> プルリクマージ -> デプロイ. The 設計 shape is the former 今すぐ設計 button (id dq-triage).
 function dqFlow(r) {
@@ -2609,10 +2619,15 @@ function dqFlow(r) {
   // kind: run = starts work now (filled button), link = opens a list, info = explanation only
   const CTA = { run: "▶ 今すぐ実行", link: "↗ PR 一覧", info: "" };
   const step = (id, nm, st, mk, title, cls, dis, kind) => `<button class="step ${kind} ${cls || ""}" id="${id}" data-dqflow="${id}" title="${title}" ${dis ? "disabled" : ""}><span class="nm">${nm}</span><span class="st">${st}</span><span class="mk">${mk}</span>${CTA[kind] ? `<span class="cta">${dis && kind === "run" ? "実行中…" : CTA[kind]}</span>` : ""}</button>`;
-  return `<div class="dqflow" role="group" aria-label="要望が反映されるまでの流れ">
-    ${step("dq-triage", "① 設計", design[0], g.enabled ? "自動（定期実行）" : "手動のみ", "要件定義（設計）を今すぐ実行します", design[1], g.running, "run")}<span class="arrow" aria-hidden="true">➜</span>
-    ${step("dq-flow-review", "② レビュー", pr ? `⚠ 要対応 ${pr} 件` : "待機", "手動で確認", "下書き PR を開いて確認します", pr ? "bad" : "", false, "link")}<span class="arrow" aria-hidden="true">➜</span>
-    ${step("dq-flow-merge", "③ プルリクマージ", merged ? `✅ 完了 ${merged} 件` : "待機", "手動でマージ", "GitHub でマージします", "", false, "link")}<span class="arrow" aria-hidden="true">➜</span>
+  // waiting on each joint: before ① (not yet designed), ①→② (being implemented), ②→③ (PR to review / merge)
+  const queued = n("queued"), joints = [[0, g.pending, "設計待ち"], [25, queued, "実装中"], [50, pr, "PR"]];
+  const badges = joints.filter(j => j[1]).map(([x, k, l]) => `<span class="wait" style="left:${x === 0 ? 4 : x}%" title="ここで待っている件数">${l} ${k}</span>`).join("");
+  const nx = g.next ? `次 ${esc(g.next.slice(11, 16))}` : "";
+  const auto = g.enabled ? `<span class="cyc" aria-hidden="true">⟳</span> ${esc(g.schedule_ja || "")}${nx ? "・" + nx : ""}` : "手動のみ（定期実行オフ）";
+  return `<div class="dqflow" role="group" aria-label="要望が反映されるまでの流れ">${badges}
+    ${step("dq-triage", "① 設計", design[0], auto, "要件定義（設計）を今すぐ実行します", (design[1] || "") + (g.enabled ? " auto" : ""), g.running, "run")}
+    ${step("dq-flow-review", "② レビュー", pr ? `⚠ 要対応 ${pr} 件` : "待機", "手動で確認", "下書き PR を開いて確認します", pr ? "bad" : "", false, "link")}
+    ${step("dq-flow-merge", "③ プルリクマージ", merged ? `✅ 完了 ${merged} 件` : "待機", "手動でマージ", "GitHub でマージします", "", false, "link")}
     ${step("dq-flow-deploy", "④ デプロイ", "自動で反映", "自動・押すと説明", "マージ後の反映について", "", false, "info")}
   </div>`;
 }
@@ -2659,7 +2674,20 @@ async function renderDevreq() {
   const old = document.getElementById("dq-text");
   const focused = old && document.activeElement === old, caret = old ? [old.selectionStart, old.selectionEnd] : null;
   if (old) dqDraftSave(old.value);
+  // q168: keep the row you were looking at (the one clicked, else the first visible) at the same place on screen
+  const shown = sel => [...document.querySelectorAll(sel)].filter(el => el.getClientRects().length);  // PC table or phone cards
+  const rowTop = id => { const el = id && shown(`[data-dqrow="${CSS.escape(id)}"]`)[0]; return el ? el.getBoundingClientRect().top : null; };
+  const anchor = state.dqAnchor || (shown("[data-dqrow]").find(el => el.getBoundingClientRect().top >= 0) || {}).dataset?.dqrow;
+  const before = rowTop(anchor), wrapScroll = (shown(".dqwrap")[0] || {}).scrollTop || 0;
+  state.dqAnchor = null;
   await renderDevreqInner();
+  const wrap = shown(".dqwrap")[0];  // the PC table scrolls inside its own box: put that box back first
+  if (wrap) wrap.scrollTop = wrapScroll;
+  const after = rowTop(anchor);
+  if (before !== null && after !== null && Math.abs(after - before) > 1) {
+    if (wrap && wrap.contains(shown(`[data-dqrow="${CSS.escape(anchor)}"]`)[0])) wrap.scrollTop += after - before;
+    else window.scrollBy(0, after - before);
+  }
   const el = document.getElementById("dq-text"); if (!el) return;
   el.value = store.get("dqDraft") || "";
   if (focused) { el.focus(); try { el.setSelectionRange(...caret); } catch { /* ignore */ } }
@@ -6197,7 +6225,7 @@ document.addEventListener("click", async ev => {
     catch (e) { toast(e.message); }
     return;
   }
-  if (t.dataset.dqrow && !ev.target.closest("select,input,a")) { state.dqOpen = state.dqOpen === t.dataset.dqrow ? "" : t.dataset.dqrow; renderDevreq(); return; }
+  if (t.dataset.dqrow && !ev.target.closest("select,input,a")) { state.dqOpen = state.dqOpen === t.dataset.dqrow ? "" : t.dataset.dqrow; state.dqAnchor = t.dataset.dqrow; renderDevreq(); return; }
   if (t.dataset.dqfilter) { state.dqFilter = t.dataset.dqfilter; state.dqLimit = 20; localStorage.setItem("nakama.dqfilter", state.dqFilter); renderDevreq(); return; }
   if (t.id === "dq-more") { state.dqLimit = (state.dqLimit || 20) + 20; renderDevreq(); return; }
   if (t.dataset.dqdel !== undefined) { state.dqFiles.splice(Number(t.dataset.dqdel), 1); dqShowPreviews(); return; }

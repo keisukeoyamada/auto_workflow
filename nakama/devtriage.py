@@ -28,7 +28,7 @@ from .config import ROOT, WORKSPACE_DIR, load_fleet
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SCHEDULE = "0 * * * *"  # hourly; override with schedule in config
+DEFAULT_SCHEDULE = "*/30 * * * *"  # every 30 minutes (q167); override with schedule in config
 DEFAULT_MODEL = "claude-sonnet-5-5"
 DEFAULT_MAX = 5
 TARGET = ("open", "partial", "consult")
@@ -204,6 +204,20 @@ async def triage(ids: list[str] | None = None, ask: Ask | None = None) -> dict[s
 def _write_state(data: dict[str, Any]) -> None:
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def next_run(now: datetime | None = None) -> str:
+    """The next scheduled start (ISO, minutes), or "" when the schedule is off or unreadable."""
+    if not enabled():
+        return ""
+    try:
+        from apscheduler.triggers.cron import CronTrigger
+
+        tz = ZoneInfo(load_fleet().timezone)
+        nxt = CronTrigger.from_crontab(schedule(), timezone=tz).get_next_fire_time(None, now or datetime.now(tz))
+        return nxt.isoformat(timespec="minutes") if nxt else ""
+    except Exception:  # noqa: BLE001 - a display helper never breaks the tab
+        return ""
 
 
 def state() -> dict[str, Any]:

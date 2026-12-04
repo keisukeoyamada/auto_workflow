@@ -3203,7 +3203,8 @@ class _Handler(BaseHTTPRequestHandler):
                                     "implement": {} if guest else devimpl.status()
                                     | {"schedule_ja": cronja.describe(devimpl.schedule())},
                                     "statuses": devreq.STATUSES, "guest": guest, "repo": build_info()["repo"],
-                                    "triage": devtriage.state() | {"schedule_ja": cronja.describe(devtriage.schedule())}})
+                                    "triage": devtriage.state() | {"schedule_ja": cronja.describe(devtriage.schedule()),
+                                                                                   "next": devtriage.next_run()}})
         elif url.path == "/api/devreq/image":  # owner only (_guard); fetched with the token, shown via a blob URL
             from . import devreq
             try:
