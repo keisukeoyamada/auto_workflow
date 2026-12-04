@@ -825,15 +825,20 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
     current = month == today.strftime("%Y-%m")
     rows: list[dict] = []
     errors = []
+    # q154: ✓ / 🗑 on Planner and WBS rows are this app's own overrides (the source files are not changed)
+    closed_here, hidden, stale_done = _load_json_map(PLANNER_DONE_FILE), _load_json_map(HIDDEN_TASKS_FILE), []
 
     if (load_fleet().ticketing or {}).get("base"):
         planner = my_tasks(include_done=True)
         if planner.get("error"):
             errors.append(planner["error"])
-        closed_here = _load_json_map(PLANNER_DONE_FILE)
         for t in planner["tasks"]:
             key = routines.planner_key(t.get("link") or t["title"])
-            if key in closed_here and t["status"] != "done":  # closed in this app; Planner not updated (yet)
+            if key in hidden:
+                continue
+            if key in closed_here and t["status"] == "done":  # Planner caught up: the app's override is not needed
+                stale_done.append(key)
+            elif key in closed_here:  # closed in this app; Planner not updated (yet)
                 t = {**t, "status": "done", "closed_here": closed_here[key]}
             due = t.get("due") or ""
             in_month = due.startswith(month) or (current and (not due or due < month) and t["status"] != "done")
@@ -862,7 +867,15 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
             if not in_month or (w["done"] and not include_done):
                 continue
             key = routines.planner_key(f"wbs:{w['file']}:{w['sheet']}:{w['no']}")
-            rows.append({"source": "wbs", "title": f"{w['no']} {w['title']}", "due": due, "status": "done" if w["done"] else (w["status"] or "open"),
+            if key in hidden:
+                continue
+            here = "" if w["done"] else closed_here.get(key, "")
+            if w["done"] and key in closed_here:
+                stale_done.append(key)
+            if here and not include_done:
+                continue
+            rows.append({"source": "wbs", "title": f"{w['no']} {w['title']}", "due": due, "closed_here": here,
+                         "status": "done" if w["done"] or here else (w["status"] or "open"),
                          "wbs_file": w["file"], "wbs_sheet": w["sheet"], "wbs_row": w["row"], "wbs_no": w["no"],
                          "memo": f"{w['file_name']} / {w['owner']}",
                          "key": key, "notes": routines.note_count(key)})
@@ -878,6 +891,8 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
                      "star": i["star"], "section": i["section"], "line": i["line"], "raw": i["raw"],
                      "parent_line": i.get("parent_line", -1), "key": i["key"], "notes": routines.note_count(i["key"])})
 
+    if stale_done:
+        _save_json_map(PLANNER_DONE_FILE, {k: v for k, v in closed_here.items() if k not in stale_done})
     stars = _load_stars()
     related = _wbs_link_index()
     assignees = _load_json_map(ASSIGNEES_FILE)
@@ -900,6 +915,7 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
             "current": current, "bd": idx, "bd_total": len(bizdays.business_days_of_month(today.year, today.month)),
             "holiday": bizdays.holidays().get(today.isoformat(), {}).get("name", ""),
             "note_configured": note.get("configured", False) or bool(todo_note.note_path()),
+            "hidden": len(hidden),
             "members": _member_names()}
 
 
@@ -909,6 +925,7 @@ def _member_names() -> list[str]:
 
 
 ASSIGNEES_FILE = WORKSPACE_DIR / "tasks" / "assignees.json"   # {task key: name} set from the task list
+HIDDEN_TASKS_FILE = WORKSPACE_DIR / "tasks" / "hidden.json"  # {task key: {title, source, at}} Planner / WBS rows hidden here
 PLANNER_DONE_FILE = WORKSPACE_DIR / "tasks" / "planner_done.json"  # {task key: date} Planner cards closed in this app
 
 
@@ -1115,7 +1132,7 @@ def complete_task(body: dict) -> dict:
             return todo_note.set_done(int(body.get("line", -1)), str(body.get("raw", "")), done)
         except todo_note.NoteError as exc:
             raise ValueError(str(exc)) from exc
-    if source == "planner":
+    if source in ("planner", "wbs"):
         key = str(body.get("key", "")).strip()
         if not key:
             raise ValueError("key がありません")
@@ -1125,7 +1142,8 @@ def complete_task(body: dict) -> dict:
         else:
             data.pop(key, None)
         _save_json_map(PLANNER_DONE_FILE, data)
-        return {"ok": True, "note": "このアプリ上で完了にしました。Planner 側も完了にしてください" if done else "未完了に戻しました"}
+        where = "Planner" if source == "planner" else "WBS（Excel）"
+        return {"ok": True, "note": f"このアプリ上で完了にしました。{where} 側も完了にしてください" if done else "未完了に戻しました"}
     raise ValueError(f"この出典のタスクは完了にできません: {source}")
 
 
@@ -1148,7 +1166,28 @@ def delete_task(body: dict) -> dict:
         hit["active"] = False
         routines.save_routines(rows)
         return {"id": hit["id"], "active": False}
-    raise ValueError("Planner / WBS のタスクは元の場所（Planner・Excel）で削除してください")
+    if source in ("planner", "wbs"):  # q154: hidden in this app only; restored from the tasks tab
+        key = str(body.get("key", "")).strip()
+        if not key:
+            raise ValueError("key がありません")
+        data = _load_json_map(HIDDEN_TASKS_FILE)
+        data[key] = {"title": str(body.get("title", ""))[:200], "source": source,
+                     "at": datetime.now(ZoneInfo(load_fleet().timezone)).date().isoformat()}
+        _save_json_map(HIDDEN_TASKS_FILE, data)
+        return {"ok": True, "hidden": key}
+    raise ValueError(f"この出典のタスクは削除できません: {source}")
+
+
+def hidden_tasks() -> dict:
+    return {"items": [{"key": k, **(v if isinstance(v, dict) else {"title": k})} for k, v in _load_json_map(HIDDEN_TASKS_FILE).items()]}
+
+
+def unhide_task(key: str) -> dict:
+    data = _load_json_map(HIDDEN_TASKS_FILE)
+    if data.pop(key, None) is None:
+        raise ValueError("非表示の一覧にありません")
+    _save_json_map(HIDDEN_TASKS_FILE, data)
+    return {"ok": True}
 
 
 def add_note_task(text: str, star: bool) -> dict:
@@ -3188,6 +3227,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(403, {"error": "forbidden"})
                 return
             self._send(200, path.read_bytes(), askai_out.MIME[path.suffix[1:]])
+        elif url.path == "/api/tasks/hidden":
+            self._dispatch(hidden_tasks)
         elif url.path == "/api/tasks/all":
             self._dispatch(lambda: unified_tasks(q.get("done") == "1", q.get("month", "")))
         elif url.path == "/api/note/raw":
@@ -3620,6 +3661,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._dispatch(lambda: memoreview.ask(str(body.get("text", "")), str(body.get("id", "")), str(body.get("file", ""))))
             else:
                 self._dispatch(lambda: memoreview.delete(str(body.get("id", ""))))
+        elif url.path == "/api/tasks/unhide":
+            self._dispatch(lambda: unhide_task(str(body.get("key", ""))))
         elif url.path.startswith("/api/askai/"):  # q170: asking / saving / sharing is the owner's
             from . import askai
             sub, tid = url.path[len("/api/askai/"):], str(body.get("id", ""))

@@ -14,7 +14,7 @@ def test_cron_is_read_in_japanese():
     assert "15 分ごと" in cronja.describe("*/15 8-22 * * *")
     assert cronja.describe("0 * * * *") == "毎日 毎時 00 分"
     from nakama import devtriage
-    assert devtriage.DEFAULT_SCHEDULE == "0 * * * *"
+    assert devtriage.DEFAULT_SCHEDULE == "*/30 * * * *"  # q167: every 30 minutes
 
 
 def test_overtime_log_and_reminder(tmp_path, monkeypatch):

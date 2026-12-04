@@ -2410,13 +2410,16 @@ function unifiedTable(d, compact = false) {
   const who = (r, i) => { const v = r.assignee || "", opts = members.concat(v && !members.includes(v) ? [v] : []);
     return `<select class="task-who" data-taskassign="${i}" onclick="event.stopPropagation()" title="担当（インチャージ）。このアプリ上だけの記録">
       <option value="">自分</option>${opts.map(n => `<option${n === v ? " selected" : ""}>${esc(n)}</option>`).join("")}<option value="__other">その他…</option></select>`; };
-  return `<div class="tablewrap"><table class="tasks"><tr><th></th><th>状態</th><th>タスク</th><th>期日</th>${compact ? "" : "<th>担当</th><th>営業日</th><th>メモ</th><th></th>"}</tr>` +
+  return `<div class="tablewrap"><table class="tasks"><tr><th></th><th>状態</th><th>タスク</th><th>期日</th>${compact ? "<th></th>" : "<th>担当</th><th>営業日</th><th>メモ</th><th></th>"}</tr>` +
     d.tasks.map((r, i) => {
       const [icon, src] = SRC_ICON[r.source] || ["•", r.source];
       const [label, cls] = r.closed_here ? ["完了（このアプリ）", "done"] : r.source === "planner" ? (STATUS_JA[r.status] || [r.status, ""]) : (R_STATUS[r.status] || [r.status === "open" ? "未完了" : r.status, r.status === "open" ? "open" : ""]);
       const done = DONE_STATUS.has(r.status);
-      const canDone = r.source === "routine" || r.source === "note" || (r.source === "planner" && (!done || r.closed_here));  // q149: unconfirmed cards too
-      const canDel = r.source === "routine" || r.source === "note";
+      const ext = r.source === "planner" || r.source === "wbs", where = r.source === "planner" ? "Planner 側" : "Excel 側";
+      const canDone = r.source === "routine" || r.source === "note" || (ext && (!done || r.closed_here));  // q149 / q154
+      const canDel = r.source === "routine" || r.source === "note" || ext;
+      const doneTip = done ? "未完了に戻す" : ext ? `このアプリ上で完了にする（${where}も直すこと！）` : "完了にする";
+      const doneBtn = canDone ? `<button class="ok-btn" data-taskdone="${i}" data-done="${done ? "0" : "1"}" title="${doneTip}">${done ? "↩" : "✓"}</button>` : "";
       const overdue = r.due && r.due < today && !done;
       const name = r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.title)} ↗</a>`
         : r.source === "routine" ? `<a href="#routine" data-goroutine="${esc(r.id)}" data-gomonth="${esc(r.month)}">${esc(r.title)} →</a>${r.docs ? ` <a href="#routine" data-goroutine="${esc(r.id)}" data-gomonth="${esc(r.month)}" title="手順書 ${r.docs} 件（ルーティンの詳細で開く）">📖${r.docs}</a>` : ""}`
@@ -2429,10 +2432,10 @@ function unifiedTable(d, compact = false) {
         <td class="src"><button class="ok-btn" data-taskstar="${i}" title="${r.star ? "★ を外す" : "★ で一番上に"}" style="border:0;padding:0 2px">${r.star ? "★" : "☆"}</button>${icon}</td>
         <td>${pill(label, cls)}</td><td>${name}${rel}${compact && r.notes ? ` <span class="muted">📝${r.notes}</span>` : ""}</td>
         <td class="due pick" data-duecell="${i}" title="${r.source === "planner" ? "押すと期日を変更（このアプリ上のみ。Planner 側も直すこと！）" : r.source === "wbs" ? "押すと終了予定を変更（WBS タブの転記で Excel へ）" : "押すとカレンダーで期日を変更"}" style="${overdue ? "color:var(--bad);font-weight:600" : ""}">${esc(md(r.due))}${overdue ? " ⚠" : ""}${r.planner_due !== undefined && r.planner_due !== r.due ? `<span title="Planner 上は ${esc(r.planner_due || "期日なし")}。Planner 側も直すこと！" style="color:var(--warn,#b7791f)"> ✎</span>` : ""}${compact && r.bd ? `<span class="muted"> ${r.bd}営</span>` : ""}</td>
-        ${compact ? "" : `<td>${who(r, i)}</td><td>${bd}</td><td>${r.notes ? "📝 " + r.notes : ""}</td>
-        <td style="white-space:nowrap">${canDone ? `<button class="ok-btn" data-taskdone="${i}" data-done="${done ? "0" : "1"}" title="${done ? "未完了に戻す" : r.source === "planner" ? "このアプリ上で完了にする（Planner 側も完了に）" : "完了にする"}">${done ? "↩" : "✓"}</button>` : ""}
+        ${compact ? `<td>${done ? "" : doneBtn}</td>` : `<td>${who(r, i)}</td><td>${bd}</td><td>${r.notes ? "📝 " + r.notes : ""}</td>
+        <td style="white-space:nowrap">${doneBtn}
           <button class="ok-btn" data-assist="task" data-row="${i}" title="Claude に相談（返答案・クローズ案）">🤖</button>
-          ${canDel ? `<button class="ok-btn" data-taskdel="${i}" title="${r.source === "note" ? "ノートから行ごと削除（サブタスクも）" : "このルーティンを止める（ルーティンタブで戻せます）"}">🗑</button>` : ""}</td>`}</tr>`;
+          ${canDel ? `<button class="ok-btn" data-taskdel="${i}" title="${r.source === "note" ? "ノートから行ごと削除（サブタスクも）" : ext ? `一覧から外す（このアプリ上のみ・「非表示」から戻せます。${where}も直すこと！）` : "このルーティンを止める（ルーティンタブで戻せます）"}">🗑</button>` : ""}</td>`}</tr>`;
     }).join("") + "</table></div>";
 }
 async function openNotes(key, title) {
@@ -2495,7 +2498,9 @@ async function renderTasks() {
   main.innerHTML = `<div class="card"><h2>自分のタスク ${esc(month)}
       <span class="right" style="font-weight:400;font-size:12px"><button class="btn" data-tmonth="${shift(-1)}">◀</button>
       <button class="btn" data-tmonth="">今月</button> <button class="btn" data-tmonth="${shift(1)}">▶</button>
-      <label style="cursor:pointer;margin-left:8px"><input type="checkbox" id="tasks-done" ${state.tasksDone ? "checked" : ""}> 完了も表示</label></span></h2>
+      <label style="cursor:pointer;margin-left:8px"><input type="checkbox" id="tasks-done" ${state.tasksDone ? "checked" : ""}> 完了も表示</label>
+      <button class="btn" id="tasks-hidden" title="🗑 で一覧から外した Planner / WBS のタスク（戻せます）">🙈 非表示</button></span></h2>
+    <div id="hiddenbox"></div>
     <div class="row" style="margin-bottom:8px"><input id="nt-text" placeholder="ノートに ToDo を追加（□ として書き込み）" style="flex:1;min-width:200px">
       <label class="cal-legend" style="margin:0;cursor:pointer"><input type="checkbox" id="nt-star"> ★</label>
       <button class="btn primary" id="nt-add">追加</button>
@@ -2507,6 +2512,23 @@ async function renderTasks() {
   showSources("tasksrc", "tasks");
 }
 
+// q154: Planner / WBS rows hidden with 🗑 (this app only), listed here with ↩ to bring them back
+async function showHiddenTasks() {
+  const box = document.getElementById("hiddenbox"); if (!box) return;
+  if (box.dataset.open === "1") { box.innerHTML = ""; box.dataset.open = ""; return; }
+  let h; try { h = await api("/api/tasks/hidden"); } catch (e) { toast(e.message); return; }
+  box.dataset.open = "1";
+  box.innerHTML = `<div class="card" style="margin:0 0 8px"><h2>🙈 一覧から外したタスク（${h.items.length}）</h2>${h.items.length
+    ? h.items.map(x => `<div class="row" style="margin:4px 0"><span>${x.source === "wbs" ? "🧩" : "🗂"} ${esc(x.title || x.key)}</span>
+        <span class="cal-legend" style="margin:0">${esc(x.at || "")}</span><button class="btn" data-unhide="${esc(x.key)}">↩ 戻す</button></div>`).join("")
+    : '<div class="empty" style="text-align:left">ありません</div>'}</div>`;
+  box.onclick = async e => {
+    const b = e.target.closest("[data-unhide]"); if (!b) return;
+    try { await api("/api/tasks/unhide", { key: b.dataset.unhide }); toast("一覧に戻しました"); box.dataset.open = ""; showHiddenTasks(); refreshAfterTaskChange(); }
+    catch (er) { toast(er.message); }
+  };
+}
+document.addEventListener("click", e => { if (e.target.id === "tasks-hidden") showHiddenTasks(); });
 // Re-read the task list and swap only the table, keeping the page/table scroll position.
 async function refreshTaskList() {
   const month = state.tmonth || (state.overview ? state.overview.now.slice(0, 7) : "");
@@ -6264,7 +6286,8 @@ document.addEventListener("click", async ev => {
   if (t.dataset.taskdone !== undefined) {
     ev.stopPropagation();
     const r = state.taskRows[Number(t.dataset.taskdone)], done = t.dataset.done === "1";
-    if (done && r.source === "planner" && !confirm(`「${r.title}」をこのアプリ上で完了にします。\nPlanner のカードは変わらないので、Planner 側も完了にしてください。`)) return;
+    const where = r.source === "planner" ? "Planner" : "WBS（Excel）";
+    if (done && (r.source === "planner" || r.source === "wbs") && !confirm(`「${r.title}」をこのアプリ上で完了にします。\n${where} は変わらないので、${where} 側も完了にしてください。`)) return;
     try { const x = await api("/api/tasks/done", { source: r.source, id: r.id, month: r.month, line: r.line, raw: r.raw, key: r.key, done });
           toast(x.note || (done ? (r.source === "note" ? "ノートを ■ にしました" : "完了にしました") : "未完了に戻しました")); refreshAfterTaskChange(); }
     catch (e) { toast(e.message); }
@@ -6274,11 +6297,13 @@ document.addEventListener("click", async ev => {
     ev.stopPropagation();
     const r = state.taskRows[Number(t.dataset.taskdel)];
     const kids = r.source === "note" ? state.taskRows.filter(x => x.source === "note" && x.parent_line === r.line).length : 0;
+    const ext = r.source === "planner" || r.source === "wbs";
     const msg = r.source === "note" ? `「${r.text || r.title}」をノートから削除しますか？${kids ? `\nサブタスク ${kids} 件も一緒に消えます。` : ""}\n（バックアップは logs/note-backup/）`
+      : ext ? `「${r.title}」を一覧から外しますか？（このアプリ上だけ。タスクタブの「非表示」から戻せます）\n${r.source === "planner" ? "Planner" : "Excel"} 側も直してください。`
       : `ルーティン「${r.title}」を止めますか？（毎月の一覧から消えます。ルーティンタブで戻せます）`;
     if (!confirm(msg)) return;
-    try { const x = await api("/api/tasks/delete", { source: r.source, id: r.id, line: r.line, raw: r.raw });
-          toast(r.source === "note" ? `削除しました（${x.removed} 行）` : "ルーティンを止めました"); refreshAfterTaskChange(); }
+    try { const x = await api("/api/tasks/delete", { source: r.source, id: r.id, line: r.line, raw: r.raw, key: r.key, title: r.title });
+          toast(r.source === "note" ? `削除しました（${x.removed} 行）` : ext ? "一覧から外しました（タスクタブの「非表示」から戻せます）" : "ルーティンを止めました"); refreshAfterTaskChange(); }
     catch (e) { toast(e.message); }
     return;
   }

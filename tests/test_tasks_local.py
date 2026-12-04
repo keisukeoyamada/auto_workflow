@@ -30,8 +30,22 @@ def test_close_planner_card_here(files):
     assert "Planner 側も" in r["note"] and "card-1" in ui._load_json_map(files / "planner_done.json")
     ui.complete_task({"source": "planner", "key": "card-1", "done": False})
     assert ui._load_json_map(files / "planner_done.json") == {}
+    r = ui.complete_task({"source": "wbs", "key": "wbs-1", "done": True})       # q154: WBS rows too
+    assert "WBS（Excel） 側も" in r["note"] and "wbs-1" in ui._load_json_map(files / "planner_done.json")
     with pytest.raises(ValueError):
-        ui.complete_task({"source": "wbs", "key": "x"})
+        ui.complete_task({"source": "wbs"})                                     # no key
+
+
+def test_hide_planner_and_wbs_rows_here(files, monkeypatch):
+    monkeypatch.setattr(ui, "HIDDEN_TASKS_FILE", files / "hidden.json")
+    ui.delete_task({"source": "planner", "key": "card-1", "title": "カード 1"})
+    ui.delete_task({"source": "wbs", "key": "wbs-2", "title": "1.2 設計"})
+    assert [(x["key"], x["source"], x["title"]) for x in ui.hidden_tasks()["items"]] == [
+        ("card-1", "planner", "カード 1"), ("wbs-2", "wbs", "1.2 設計")]
+    ui.unhide_task("card-1")
+    assert [x["key"] for x in ui.hidden_tasks()["items"]] == ["wbs-2"]
+    with pytest.raises(ValueError):
+        ui.unhide_task("card-1")
 
 
 def test_costs_of_a_past_month(tmp_path, monkeypatch):
