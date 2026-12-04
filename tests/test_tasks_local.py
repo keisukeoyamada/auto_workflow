@@ -62,3 +62,14 @@ def test_costs_of_a_past_month(tmp_path, monkeypatch):
     assert len(p["days"]) >= 28 and p["by_agent"] == {"a": 3.5}
     c = ui.costs_summary("2999-01")  # future / bad -> this month
     assert not c["past"] and c["month_total"] == 0.5
+
+
+def test_work_status_of_planner_wbs_note_rows(files, monkeypatch):
+    monkeypatch.setattr(ui, "TASK_STATUS_FILE", files / "status.json")
+    ui.set_task_status({"source": "planner", "key": "card-1", "status": "review"})
+    ui.set_task_status({"source": "wbs", "key": "wbs-1", "status": "doing"})
+    assert ui._load_json_map(files / "status.json") == {"card-1": "review", "wbs-1": "doing"}
+    ui.set_task_status({"source": "planner", "key": "card-1", "status": "todo"})   # 未着手 = no override
+    assert ui._load_json_map(files / "status.json") == {"wbs-1": "doing"}
+    with pytest.raises(ValueError):
+        ui.set_task_status({"source": "note", "key": "n1", "status": "done"})     # done is ✓, not a work status

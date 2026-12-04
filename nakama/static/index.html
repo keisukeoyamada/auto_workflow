@@ -413,6 +413,13 @@ __NAKAMA_ICON_HEAD__
   .tr-ic { flex: none; width: 20px; text-align: center; }
   .tr-think .md { color: var(--muted); font-style: italic; }
   .tr-result code { color: var(--muted); } .tr-error code { color: var(--bad); }
+  /* task rows tinted by status, like the routine table */
+  table.tasks tr.trow-doing td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  table.tasks tr.trow-review td { background: color-mix(in srgb, var(--warn, #b7791f) 16%, transparent); }
+  table.tasks tr.trow-pending td { background: color-mix(in srgb, var(--muted) 12%, transparent); }
+  table.tasks tr.trow-done td { opacity: .6; }
+  .taskst-menu { position: fixed; z-index: 2147482600; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
   .remind-later { padding: 0 8px; min-height: 0; font-size: 12px; margin-left: 6px; }
   .recent-tabs { margin-bottom: 12px; }
   .dp-fold { padding: 0 8px; min-height: 0; margin-right: 4px; }
@@ -2467,7 +2474,7 @@ function unifiedTable(d, compact = false) {
   return `<div class="tablewrap"><table class="tasks"><tr><th></th><th>状態</th><th>タスク</th><th>期日</th>${compact ? "<th></th>" : "<th>担当</th><th>営業日</th><th>メモ</th><th></th>"}</tr>` +
     d.tasks.map((r, i) => {
       const [icon, src] = SRC_ICON[r.source] || ["•", r.source];
-      const [label, cls] = r.closed_here ? ["完了（このアプリ）", "done"] : r.source === "planner" ? (STATUS_JA[r.status] || [r.status, ""]) : (R_STATUS[r.status] || [r.status === "open" ? "未完了" : r.status, r.status === "open" ? "open" : ""]);
+      const [label, cls] = r.closed_here ? ["完了（このアプリ）", "done"] : r.status_here ? R_STATUS[r.status] : r.source === "planner" ? (STATUS_JA[r.status] || [r.status, ""]) : (R_STATUS[r.status] || [r.status === "open" ? "未完了" : r.status, r.status === "open" ? "open" : ""]);
       const done = DONE_STATUS.has(r.status);
       const ext = r.source === "planner" || r.source === "wbs", where = r.source === "planner" ? "Planner 側" : "Excel 側";
       const canDone = r.source === "routine" || r.source === "note" || (ext && (!done || r.closed_here));  // q149 / q154
@@ -2482,9 +2489,10 @@ function unifiedTable(d, compact = false) {
         : r.source === "wbs" ? `<a href="#wbs" data-gowbs="${esc(r.wbs_file)}" data-wbsrow="${r.wbs_row}">${esc(r.title)} →</a>` : esc(r.title);
       const bd = r.source === "routine" ? `${esc(r.window)}${r.bd ? `（期日 ${r.bd}営）` : ""}` : (r.bd ? `${r.bd}営` : r.source === "note" ? esc(r.section || "") : "");
       const rel = (r.related || []).map(w => ` <a href="#wbs" data-gowbs="${esc(w.id)}" data-wbsrow="0" title="関連する WBS: ${esc(w.name)}">🧩</a>`).join("");
-      return `<tr class="${r.star ? "star" : ""}"${r.source === "note" && r.depth ? " data-attach" : ""} data-note="${esc(r.key)}" data-notetitle="${esc(r.title)}" title="${esc(src)}${r.memo ? " / " + esc(r.memo) : ""}" style="cursor:pointer">
+      const tint = { doing: "trow-doing", review: "trow-review", pending: "trow-pending" }[r.status] || (done ? "trow-done" : "");
+      return `<tr class="${r.star ? "star" : ""} ${tint}"${r.source === "note" && r.depth ? " data-attach" : ""} data-note="${esc(r.key)}" data-notetitle="${esc(r.title)}" title="${esc(src)}${r.memo ? " / " + esc(r.memo) : ""}" style="cursor:pointer">
         <td class="src"><button class="ok-btn" data-taskstar="${i}" title="${r.star ? "★ を外す" : "★ で一番上に"}" style="border:0;padding:0 2px">${r.star ? "★" : "☆"}</button>${icon}</td>
-        <td>${pill(label, cls)}</td><td>${name}${rel}${compact && r.notes ? ` <span class="muted">📝${r.notes}</span>` : ""}</td>
+        <td><button class="ok-btn task-st" data-taskst="${i}" title="押すと状態を変える（未着手・作業中・レビュー中・保留）${r.source !== "routine" ? "。このアプリ上だけの記録" : ""}" style="border:0;padding:0;background:none">${pill(label, cls)}</button></td><td>${name}${rel}${compact && r.notes ? ` <span class="muted">📝${r.notes}</span>` : ""}</td>
         <td class="due pick" data-duecell="${i}" title="${r.source === "planner" ? "押すと期日を変更（このアプリ上のみ。Planner 側も直すこと！）" : r.source === "wbs" ? "押すと終了予定を変更（WBS タブの転記で Excel へ）" : "押すとカレンダーで期日を変更"}" style="${overdue ? "color:var(--bad);font-weight:600" : ""}">${esc(md(r.due))}${overdue ? " ⚠" : ""}${r.planner_due !== undefined && r.planner_due !== r.due ? `<span title="Planner 上は ${esc(r.planner_due || "期日なし")}。Planner 側も直すこと！" style="color:var(--warn,#b7791f)"> ✎</span>` : ""}${compact && r.bd ? `<span class="muted"> ${r.bd}営</span>` : ""}</td>
         ${compact ? `<td>${done ? "" : doneBtn}</td>` : `<td>${who(r, i)}</td><td>${bd}</td><td>${r.notes ? "📝 " + r.notes : ""}</td>
         <td style="white-space:nowrap">${doneBtn}
@@ -2566,6 +2574,26 @@ async function renderTasks() {
   showSources("tasksrc", "tasks");
 }
 
+// The status chip: a small menu of 未着手 / 作業中 / レビュー中 / 保留 (rows are tinted by status, like routines)
+document.addEventListener("click", async e => {
+  const menu = document.getElementById("taskst-menu");
+  const pick = e.target.closest("[data-stpick]");
+  if (pick && menu) {
+    const r = (state.taskRows || [])[Number(menu.dataset.row)]; menu.remove(); if (!r) return;
+    try { await api("/api/tasks/status", { source: r.source, id: r.id, month: r.month, key: r.key, status: pick.dataset.stpick });
+          toast("状態を変えました"); refreshAfterTaskChange(); } catch (er) { toast(er.message); }
+    return;
+  }
+  if (menu && !e.target.closest("#taskst-menu")) menu.remove();
+  const b = e.target.closest("[data-taskst]"); if (!b) return;
+  e.stopPropagation();
+  const r = (state.taskRows || [])[Number(b.dataset.taskst)]; if (!r || DONE_STATUS.has(r.status)) return;
+  const m = document.createElement("div"); m.id = "taskst-menu"; m.className = "taskst-menu"; m.dataset.row = b.dataset.taskst;
+  m.innerHTML = ["todo", "doing", "review", "pending"].map(k => `<button class="ok-btn" data-stpick="${k}" style="border:0;background:none;display:block;padding:3px 6px">${pill(...R_STATUS[k])}</button>`).join("");
+  const rc = b.getBoundingClientRect();
+  Object.assign(m.style, { left: `${rc.left}px`, top: `${rc.bottom + 4}px` });
+  document.body.appendChild(m);
+}, true);
 // q154: Planner / WBS rows hidden with 🗑 (this app only), listed here with ↩ to bring them back
 async function showHiddenTasks() {
   const box = document.getElementById("hiddenbox"); if (!box) return;

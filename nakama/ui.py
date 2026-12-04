@@ -893,6 +893,11 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
 
     if stale_done:
         _save_json_map(PLANNER_DONE_FILE, {k: v for k, v in closed_here.items() if k not in stale_done})
+    # working status set in this app (作業中 / レビュー中 / 保留) for Planner / WBS / note rows, like a routine's progress
+    work_status = _load_json_map(TASK_STATUS_FILE)
+    for r in rows:
+        if r["source"] != "routine" and r.get("key") in work_status and r["status"] not in ("done", "skip"):
+            r["status"], r["status_here"] = work_status[r["key"]], True
     stars = _load_stars()
     related = _wbs_link_index()
     assignees = _load_json_map(ASSIGNEES_FILE)
@@ -925,6 +930,8 @@ def _member_names() -> list[str]:
 
 
 ASSIGNEES_FILE = WORKSPACE_DIR / "tasks" / "assignees.json"   # {task key: name} set from the task list
+TASK_STATUS_FILE = WORKSPACE_DIR / "tasks" / "status.json"  # {task key: todo|doing|review|pending} set in this app
+WORK_STATUSES = ("todo", "doing", "review", "pending")
 HIDDEN_TASKS_FILE = WORKSPACE_DIR / "tasks" / "hidden.json"  # {task key: {title, source, at}} Planner / WBS rows hidden here
 PLANNER_DONE_FILE = WORKSPACE_DIR / "tasks" / "planner_done.json"  # {task key: date} Planner cards closed in this app
 
@@ -1176,6 +1183,27 @@ def delete_task(body: dict) -> dict:
         _save_json_map(HIDDEN_TASKS_FILE, data)
         return {"ok": True, "hidden": key}
     raise ValueError(f"この出典のタスクは削除できません: {source}")
+
+
+def set_task_status(body: dict) -> dict:
+    """The status chip of a task row: a routine's monthly progress, or this app's own status for the other sources."""
+    from . import routines
+
+    status, source = str(body.get("status", "")), str(body.get("source", ""))
+    if source == "routine":
+        return routines.set_progress(str(body.get("id", "")), _month_or_current(str(body.get("month", ""))), status)
+    key = str(body.get("key", "")).strip()
+    if not key:
+        raise ValueError("key がありません")
+    if status and status not in WORK_STATUSES:
+        raise ValueError(f"status は {', '.join(WORK_STATUSES)} のどれか（空で元に戻す）")
+    data = _load_json_map(TASK_STATUS_FILE)
+    if status and status != "todo":
+        data[key] = status
+    else:
+        data.pop(key, None)
+    _save_json_map(TASK_STATUS_FILE, data)
+    return {"ok": True, "key": key, "status": status or "todo"}
 
 
 def hidden_tasks() -> dict:
@@ -3679,6 +3707,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._dispatch(lambda: memoreview.ask(str(body.get("text", "")), str(body.get("id", "")), str(body.get("file", ""))))
             else:
                 self._dispatch(lambda: memoreview.delete(str(body.get("id", ""))))
+        elif url.path == "/api/tasks/status":
+            self._dispatch(lambda: set_task_status(body))
         elif url.path == "/api/tasks/unhide":
             self._dispatch(lambda: unhide_task(str(body.get("key", ""))))
         elif url.path.startswith("/api/askai/"):  # q170: asking / saving / sharing is the owner's
