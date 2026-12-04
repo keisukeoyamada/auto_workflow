@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 import threading
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from . import bizdays
@@ -131,9 +131,30 @@ def credit_row(today: date | None = None) -> dict[str, Any]:
     month = credit_period(today)
     if not credit.enabled():
         return {"show": False, "month": month, "imported": False}
-    done = _read().get("credit_done")
+    data = _read()
+    done = data.get("credit_done")
     finished = isinstance(done, dict) and month in done
-    return {"show": not finished, "month": month, "imported": _imported_since(month)}
+    snz = data.get("credit_snooze")
+    until = snz.get(month) if isinstance(snz, dict) else None
+    snoozed = isinstance(until, str) and until > today.isoformat()
+    return {"show": not finished and not snoozed, "month": month, "imported": _imported_since(month)}
+
+
+def credit_snooze(today: date | None = None) -> dict[str, Any]:
+    """Hide this month's クレジット reminder until today + 10 calendar days (can be pressed again)."""
+    from . import reminders
+    from .family import credit
+
+    credit._require_enabled()
+    today = today or date.today()
+    month = credit_period(today)
+    with _lock:
+        d = _read()
+        snz = d.get("credit_snooze") if isinstance(d.get("credit_snooze"), dict) else {}
+        snz[month] = (today + timedelta(days=reminders.SNOOZE_DAYS)).isoformat()
+        d["credit_snooze"] = snz
+        _write(d)
+    return credit_row(today)
 
 
 def credit_done(today: date | None = None, now: datetime | None = None) -> dict[str, Any]:

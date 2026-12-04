@@ -1668,7 +1668,8 @@ function notifHtml(r) {
         ${it.link ? `<a class="btn" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">${/planner|tasks\.office/.test(it.link) ? "Planner で開く" : /^obsidian:/.test(it.link) ? "元ノートを開く" : "リンクを開く"} ↗</a>` : ""}
         ${it.path ? `<a class="btn" href="#${esc(it.tab)}" data-openitem="${esc(it.path)}">詳細を開く</a>` : ""}
         ${it.kind === "overtime" ? '<a class="btn" href="#overtime" data-tab="overtime">残業を記録する</a>' : ""}
-        ${it.kind === "reminder" ? `<button class="btn primary" data-remdone="${esc((it.extra[0] || {}).detail || "")}">✓ 済んだ</button>` : ""}
+        ${it.kind === "reminder" ? `<button class="btn primary" data-remdone="${esc((it.extra[0] || {}).detail || "")}">✓ 済んだ</button>
+          <button class="btn" data-remsnooze="${esc((it.extra[0] || {}).detail || "")}" title="今日から10日後（土日祝も数える）にもう一度出す">10日後に再通知</button>` : ""}
         ${it.kind === "devreq" ? '<a class="btn" href="#devreq" data-tab="devreq">要望を開く</a>' : ""}
         ${N_TABBTN[it.kind] && it.tab && !it.path ? `<a class="btn" href="#${esc(it.tab)}" data-tab="${esc(it.tab)}">${N_TABBTN[it.kind]}</a>` : ""}
         <button class="btn" data-assist="notice" data-nid2="${it.id}">🤖 相談</button>
@@ -6171,7 +6172,7 @@ function mobilizeHome(o) {
       <span class="mt-sum" id="msum-${s.key}">${esc(s.sum)}</span><span class="mt-chev">▾</span></div><div class="mt-body"></div></section>`; };
   const pri = (m.priority || []).map(id => TABS.find(t => t.id === id)).filter(Boolean);
   const credit = m.credit && m.credit.show ? `<div class="mt-credit"><button class="mt-credit-go" data-tab="credit">💳 クレジット精算
-      <span class="mt-sum">${m.credit.imported ? "未完了" : "未完了（取込待ち）"}</span></button><button class="btn" id="mcredit-done">完了</button></div>` : "";
+      <span class="mt-sum">${m.credit.imported ? "未完了" : "未完了（取込待ち）"}</span></button><button class="btn" id="mcredit-snooze" title="今日から10日後にもう一度出す">10日後に再通知</button><button class="btn" id="mcredit-done">完了</button></div>` : "";
   const part = grp => sections.filter(s => s.grp === grp).sort((a, b) => pos(a.key, a.i) - pos(b.key, b.i)).map(sec).join("");
   const priHtml = pri.map((t, i) => ({ t, i })).sort((a, b) => pos("pri-" + a.t.id, a.i) - pos("pri-" + b.t.id, b.i)).map(({ t }) =>
     `<section class="mt pri" data-key="pri-${esc(t.id)}" data-grp="pri"><div class="mt-head" data-tab="${esc(t.id)}"><span class="mt-grip" data-mgrip="1">☰</span>
@@ -6189,6 +6190,12 @@ function mobilizeHome(o) {
     if (state.moreOpen && !el.closest("#moresheet")) closeMore();
     if (el.closest("#mt-edit")) { state.mEdit = !state.mEdit; const h = document.getElementById("mhome"); if (h) h.classList.toggle("editing", state.mEdit);
       el.closest("#mt-edit").textContent = state.mEdit ? "✓ 並び替えを終わる" : "↕ 並び替え"; return; }
+    if (el.closest("#mcredit-snooze")) {
+      try { state.mobile = { ...(state.mobile || {}), credit: (await api("/api/mobile/credit_snooze", {})) }; state.mobileKey = JSON.stringify(state.mobile);
+            toast("10日後に再通知します"); renderHome(); }
+      catch (e) { toast(e.message); }
+      return;
+    }
     if (el.closest("#mcredit-done")) {
       try { state.mobile = { ...(state.mobile || {}), credit: (await api("/api/mobile/credit_done", {})) }; state.mobileKey = JSON.stringify(state.mobile);
             toast("クレジット精算を完了にしました"); renderHome(); }
@@ -6399,7 +6406,7 @@ function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,[data-dqst],#dq-back,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-req,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend],#dq-bulk");
+  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],[data-remsnooze],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,[data-dqst],#dq-back,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-req,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend],#dq-bulk");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -6438,6 +6445,11 @@ document.addEventListener("click", async ev => {
   if (t.dataset.remdone) {
     ev.stopPropagation();
     try { await api("/api/reminders/done", { id: t.dataset.remdone, done: true }); toast("済みにしました"); loadNotifications(); } catch (e) { toast(e.message); }
+    return;
+  }
+  if (t.dataset.remsnooze) {
+    ev.stopPropagation();
+    try { await api("/api/reminders/snooze", { id: t.dataset.remsnooze }); toast("10日後に再通知します"); loadNotifications(); } catch (e) { toast(e.message); }
     return;
   }
   if (t.id === "brief-run") {

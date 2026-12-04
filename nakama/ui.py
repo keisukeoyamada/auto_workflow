@@ -3669,6 +3669,9 @@ class _Handler(BaseHTTPRequestHandler):
             from . import reminders
             self._dispatch(lambda: reminders.add(str(body.get("date", "")), str(body.get("title", "")), str(body.get("link", "")),
                                                  str(body.get("note", "")), int(body.get("lead_days", 1))))
+        elif url.path == "/api/reminders/snooze":
+            from . import reminders
+            self._dispatch(lambda: reminders.snooze(str(body.get("id", "")), datetime.now(ZoneInfo(load_fleet().timezone)).date()))
         elif url.path == "/api/reminders/done":
             from . import reminders
             self._dispatch(lambda: reminders.set_done(str(body.get("id", "")), body.get("done", True) is not False))
@@ -3815,6 +3818,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/mobile/credit_done":
             from . import mobile
             self._dispatch(mobile.credit_done)
+        elif url.path == "/api/mobile/credit_snooze":
+            from . import mobile
+            self._dispatch(lambda: mobile.credit_snooze(datetime.now(ZoneInfo(load_fleet().timezone)).date()))
         elif url.path == "/api/rongo/read":
             from .personal import rongo
             who = self._role() or "owner"
