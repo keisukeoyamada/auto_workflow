@@ -218,6 +218,7 @@ async def run_agent(name: str, *, force: bool = False, dry_run: bool = False, ex
             log.info("%s: start (model=%s, effort=%s, auth=%s)", name, spec.model, spec.effort, auth)
             async for message in query(prompt=prompt, options=options):
                 trace.write(json.dumps(_to_jsonable(message), ensure_ascii=False, default=str) + "\n")
+                trace.flush()  # the dashboard follows a running agent (nakama/traces.py)
                 if isinstance(message, AssistantMessage):
                     texts = [b.text for b in message.content if isinstance(b, TextBlock)]
                     if texts:

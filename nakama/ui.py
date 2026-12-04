@@ -3212,6 +3212,19 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/askai":  # q170: a space's threads (a guest sees shared Family ones only)
             from . import askai
             self._dispatch(lambda: askai.listing(q.get("space", ""), guest=self._role() == "guest"))
+        elif url.path == "/api/runs/trace":  # 思考の流れ: an agent's latest (or a chosen) run as events
+            from . import traces
+            agent = q.get("agent", "")
+
+            def run_flow():
+                runs = traces.recent(agent)
+                if not runs:
+                    return {"agent": agent, "runs": [], "events": [], "running": False}
+                f = q.get("file") or runs[0]["file"]
+                r = traces.flow(f)
+                r["running"] = r["running"] and f == runs[0]["file"] and _is_running(agent)  # a crashed run is not "running"
+                return r | {"agent": agent, "runs": runs}
+            self._dispatch(run_flow)
         elif url.path == "/api/memoreview":  # q174: the skill and recent review sessions
             from .work import memoreview
             self._dispatch(memoreview.listing)

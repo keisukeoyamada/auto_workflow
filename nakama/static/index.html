@@ -404,6 +404,15 @@ __NAKAMA_ICON_HEAD__
   .wp-f.wp-rule input, .wp-f.wp-rule select { border: 1px dashed var(--line); background: transparent; color: var(--muted); }
   .wp-key { display: inline-block; padding: 1px 8px; border-radius: 6px; } .wp-key.wp-mine { border: 2px solid var(--accent); } .wp-key.wp-rule { border: 1px dashed var(--line); }
   .wp-tbl .wp-sumrow td { font-weight: 700; border-top: 2px solid var(--line); } .wp-tbl .wp-sumrow td.num { padding-right: 12px; }
+  .tracebox { position: fixed; right: 16px; top: 64px; bottom: 16px; z-index: 2147482500; width: min(560px, calc(100vw - 32px));
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column;
+    box-shadow: 0 10px 36px rgba(0,0,0,.35); }
+  #tr-list { overflow-y: auto; flex: 1; min-height: 0; }
+  .tr-ev { display: flex; gap: 8px; padding: 5px 2px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .tr-ev code { white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+  .tr-ic { flex: none; width: 20px; text-align: center; }
+  .tr-think .md { color: var(--muted); font-style: italic; }
+  .tr-result code { color: var(--muted); } .tr-error code { color: var(--bad); }
   .remind-later { padding: 0 8px; min-height: 0; font-size: 12px; margin-left: 6px; }
   .recent-tabs { margin-bottom: 12px; }
   .dp-fold { padding: 0 8px; min-height: 0; margin-right: 4px; }
@@ -1665,10 +1674,42 @@ async function loadHandled() {
 document.addEventListener("toggle", ev => { if (ev.target.id === "esc-hist" && ev.target.open) loadHandled(); }, true);
 
 // What is running now: agents that are running, plus the built-in jobs (論語の解説, 要件定義, devbox).
+// ---------- 思考の流れ: an agent's run as a flow (thinking / text / tool calls / results), live while it runs ----------
+const TR_ICON = { start: "▶", think: "💭", text: "💬", tool: "🔧", result: "↩", error: "⚠", done: "✅" };
+async function openTrace(agent, file = "") {
+  let box = document.getElementById("tracebox");
+  if (!box) {
+    box = document.createElement("div"); box.id = "tracebox"; box.className = "tracebox";
+    document.body.appendChild(box);
+    box.addEventListener("click", e => {
+      if (e.target.id === "tr-close") { box.remove(); clearTimeout(state.trPoll); return; }
+      const f = e.target.closest("[data-trfile]"); if (f) openTrace(box.dataset.agent, f.value || f.dataset.trfile);
+    });
+    box.addEventListener("change", e => { if (e.target.id === "tr-run") openTrace(box.dataset.agent, e.target.value); });
+  }
+  box.dataset.agent = agent;
+  let r;
+  try { r = await api(`/api/runs/trace?agent=${encodeURIComponent(agent)}${file ? "&file=" + encodeURIComponent(file) : ""}`); }
+  catch (e) { box.innerHTML = `<div class="nhead"><b>${esc(agent)}</b><button class="btn" id="tr-close" style="margin-left:auto">✕</button></div><div class="empty">${esc(e.message)}</div>`; return; }
+  if (!document.getElementById("tracebox")) return;
+  const list = document.getElementById("tr-list"), atBottom = !list || list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  const ev = r.events.map(x => `<div class="tr-ev tr-${x.kind}"><span class="tr-ic">${TR_ICON[x.kind] || "•"}</span>
+      <div>${x.tool ? `<b>${esc(x.tool)}</b> ` : ""}${x.kind === "think" || x.kind === "text" ? `<div class="md">${renderMarkdown(x.text)}</div>` : `<code>${esc(x.text)}</code>`}</div></div>`).join("");
+  box.innerHTML = `<div class="nhead"><b>👁 ${esc(agent)} の思考の流れ</b>${r.running ? ' <span class="pill running">実行中</span>' : ""}
+      <select id="tr-run" style="margin-left:auto">${(r.runs || []).map(x => `<option value="${esc(x.file)}"${x.file === r.file ? " selected" : ""}>${esc(x.at)}</option>`).join("")}</select>
+      <button class="btn" id="tr-close">✕</button></div>
+    <div class="cal-legend" style="margin:2px 0 6px">💭 思考 ／ 💬 文章 ／ 🔧 道具の呼び出し ／ ↩ 結果（先頭だけ）${r.skipped ? `・古い ${r.skipped} 件は省略` : ""}${r.running ? "・2 秒ごとに更新" : ""}</div>
+    <div id="tr-list">${ev || '<div class="empty">まだ記録がありません</div>'}</div>`;
+  const nl = document.getElementById("tr-list"); if (atBottom) nl.scrollTop = nl.scrollHeight;
+  clearTimeout(state.trPoll);
+  if (r.running) state.trPoll = setTimeout(() => { const b = document.getElementById("tracebox"); if (b && b.dataset.agent === agent) openTrace(agent, file); }, 2000);
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-trace]"); if (b) { e.stopPropagation(); openTrace(b.dataset.trace); } }, true);
 function nowRunning(o) {
   const t = iso => iso ? String(iso).slice(5, 16).replace("T", " ") : "";
   const agents = (o.agents || []).filter(a => a.running).map(a =>
-    `<div class="nowrow"><span>${pill("実行中", "running")}</span><b>${esc(a.name)}</b><span class="muted">エージェント</span></div>`);
+    `<div class="nowrow"><span>${pill("実行中", "running")}</span><b>${esc(a.name)}</b><span class="muted">エージェント</span>
+      <button class="btn" data-trace="${esc(a.name)}" style="margin-left:auto" title="いま考えていること・使っている道具を見る">👁 思考の流れ</button></div>`);
   const jobs = (o.jobs || []).map(j => `<div class="nowrow" data-tab="${esc(j.tab)}" style="cursor:pointer" title="${esc(j.schedule_ja)}">
       <span>${j.running ? pill("実行中", "running") : j.error ? pill("要確認", "off") : pill("待機", "ok")}</span>
       <b>${esc(j.label)}</b><span class="${j.error ? "" : "muted"}" style="${j.error ? "color:var(--bad)" : ""}">${esc(j.error || j.detail || "")}</span>
@@ -1689,7 +1730,8 @@ function renderHome() {
       <td>${a.running ? pill("実行中", "running") : a.enabled ? pill("有効", "ok") : pill("無効", "off")}</td>
       <td>${a.last_success ? esc(a.last_success.replace("T", " ").slice(5, 16)) : "—"}</td>
       <td class="num">${usd(a.cost_today)}</td>
-      <td><button class="btn" data-run="${esc(a.name)}" ${a.running ? "disabled" : ""}>今すぐ実行</button></td>
+      <td style="white-space:nowrap"><button class="btn" data-run="${esc(a.name)}" ${a.running ? "disabled" : ""}>今すぐ実行</button>
+        <button class="btn" data-trace="${esc(a.name)}" title="直近の実行の思考の流れ（実行中ならその場で更新）">👁</button></td>
     </tr>`).join("");
   askPark();
   document.getElementById("main").innerHTML = `
