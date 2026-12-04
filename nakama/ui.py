@@ -2006,6 +2006,14 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
         for w in wp:
             add("workplan", w["title"], key=w["key"], when=today.isoformat(), tab="workplan", group="リマインド",
                 detail="勤怠 > 稼働予定/実績 で案を確認して、Excel に反映（または貼り付け）します。")
+        try:  # the shared workbook's columns changed: writes are stopped until the owner confirms
+            hs = workplan.header_status()
+        except Exception:  # noqa: BLE001
+            hs = {"changed": False}
+        if hs["changed"]:
+            add("workplan", "共有 Excel（稼働予定/実績）の列の構成が変わりました。確認するまで書き込みを止めています",
+                key=f"workplan-header-{hs['at']}", when=today.isoformat(), tab="workplan", group="要対応",
+                detail="／".join(hs["changes"]))
         try:
             seasonal = deckprep.seasonal_reminders(today)
         except Exception:  # noqa: BLE001
@@ -3750,6 +3758,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._dispatch(lambda: shops.delete(str(body.get("id", ""))))
             else:
                 self._send(404, {"error": "not found"})
+        elif url.path == "/api/workplan/header_ok":
+            from .work import workplan
+            self._dispatch(workplan.confirm_header)
         elif url.path == "/api/workplan/apply_gaps":
             from .work import workplan
             self._dispatch(lambda: workplan.apply_gaps(str(body.get("month", ""))[:7]))

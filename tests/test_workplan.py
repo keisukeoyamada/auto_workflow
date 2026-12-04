@@ -78,7 +78,7 @@ def test_apply_gaps_writes_every_day_off_by_half_an_hour(book, monkeypatch):
     monkeypatch.setattr(wp, "apply_actuals", lambda day, values: written.setdefault(day, values))
     r = wp.apply_gaps("2026-12", today=date(2026, 12, 3))     # 12/1: 4h vs 6h, 12/2: 0h vs 8h
     assert [d["date"] for d in r["done"]] == ["2026-12-01", "2026-12-02"]
-    assert sum(written["2026-12-02"].values()) == 8.0
+    assert sum(v["actual"] for v in written["2026-12-02"].values()) == 8.0  # each row carries its 作業名 for the check
 
 
 class _Cell:
@@ -150,3 +150,32 @@ def test_columns_come_from_the_header_row(monkeypatch):
     assert wp.to_tsv([row]).split("\t") == ["運用", "問合せ", "-", "x", "t", "c", "2026/12/04", "1", "0.5"]
     with pytest.raises(wp.WorkplanError):
         wp.detect_columns(("#", "作業名", "内容"))                                 # 作業者 etc. missing
+
+
+def test_a_header_change_is_reported_and_confirmed(tmp_path, monkeypatch):
+    monkeypatch.setattr(wp, "HEADER_FILE", tmp_path / "header.json")
+    old = ["#", "作業分類", "大分類", "小分類", "作業概要", "", "作業名", "内容", "見込/実績", "対応日", "見込工数(h)", "実績工数(h)", "GAP", "作業者"]
+    new = ["#", "作業分類", "大分類", "小分類", "作業概要", "作業名", "内容", "対応日", "見込工数(h)", "実績工数(h)", "GAP", "作業者"]
+    wp._note_header(old)
+    assert not wp.header_status()["changed"]                                  # first read: remembered
+    wp._note_header(new)
+    st = wp.header_status()
+    assert st["changed"] and "I 列「見込/実績」が無くなった" in st["changes"] and any("作業者" in c and "N 列 → L 列" in c for c in st["changes"])
+    wp.confirm_header()
+    assert not wp.header_status()["changed"]
+    wp._note_header(new)
+    assert not wp.header_status()["changed"]                                  # the confirmed layout is the new normal
+
+
+def test_actuals_check_the_task_and_read_back(monkeypatch):
+    sheet = _Sheet({5: (_serial("2026-12-04"), "Me")})
+    sheet.grid[(5, 7)] = "定例"
+    monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
+    monkeypatch.setattr(wp, "COLS", {"task": 7, "content": 8, "date": 10, "plan": 11, "actual": 12, "who": 14})
+    r = wp.apply_actuals("2026-12-04", {"5": {"actual": 1.5, "content": "西村さん問い合わせ", "task": "定例"}})
+    assert r["verified"] and sheet.grid[(5, 12)] == 1.5 and sheet.grid[(5, 8)] == "西村さん問い合わせ"
+    with pytest.raises(wp.WorkplanError):
+        wp.apply_actuals("2026-12-04", {"5": {"actual": 1, "task": "別の作業"}})   # the row is not the one on screen
+    with pytest.raises(wp.WorkplanError):
+        wp.apply_actuals("2026-12-04", {"5": {"actual": 1.25, "task": "定例"}})   # 0.5h steps only
+    assert sheet.grid[(5, 12)] == 1.5                                           # nothing written by the refusals
