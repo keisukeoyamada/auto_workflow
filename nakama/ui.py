@@ -294,6 +294,16 @@ def system_jobs() -> list[dict]:
                          + (f"・順番待ち {len(waiting)} 件" if waiting else "")})
     except Exception:  # noqa: BLE001
         log.exception("devbox job state")
+    try:
+        from .work import memoreview
+
+        if memoreview.config().get("enabled", True) and memoreview.skill_dir().joinpath("SKILL.md").exists():
+            m = memoreview.status()
+            jobs.append({"id": "memoreview", "label": "議事メモレビュー", "tab": "deckprep", "schedule_ja": "定例資料タブから実行",
+                         "running": m["running"], "last": m["last"], "error": m["error"],
+                         "detail": f"レビュー {m['count']} 件"})
+    except Exception:  # noqa: BLE001
+        log.exception("memo review job state")
     return jobs
 
 
@@ -3158,6 +3168,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/askai":  # q170: a space's threads (a guest sees shared Family ones only)
             from . import askai
             self._dispatch(lambda: askai.listing(q.get("space", ""), guest=self._role() == "guest"))
+        elif url.path == "/api/memoreview":  # q174: the skill and recent review sessions
+            from .work import memoreview
+            self._dispatch(memoreview.listing)
+        elif url.path == "/api/memoreview/session":
+            from .work import memoreview
+            self._dispatch(lambda: memoreview.get(q.get("id", "")))
         elif url.path == "/api/askai/thread":
             from . import askai
             self._dispatch(lambda: askai.get(q.get("id", ""), guest=self._role() == "guest"))
@@ -3597,6 +3613,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/workplan/apply_actuals":
             from .work import workplan
             self._dispatch(lambda: workplan.apply_actuals(str(body.get("date", ""))[:10], dict(body.get("values") or {})))
+        elif url.path in ("/api/memoreview/ask", "/api/memoreview/delete"):  # owner only (not in GUEST_TAB_APIS)
+            from .work import memoreview
+            if url.path.endswith("/ask"):
+                self._dispatch(lambda: memoreview.ask(str(body.get("text", "")), str(body.get("id", "")), str(body.get("file", ""))))
+            else:
+                self._dispatch(lambda: memoreview.delete(str(body.get("id", ""))))
         elif url.path.startswith("/api/askai/"):  # q170: asking / saving / sharing is the owner's
             from . import askai
             sub, tid = url.path[len("/api/askai/"):], str(body.get("id", ""))

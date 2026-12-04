@@ -294,3 +294,10 @@ agents:
 #   roots: ["C:/path/to/notes"]
 #   (monthly meeting) agenda_layout: {contains: "アジェンダ", month_bump: '(\d{2})年(\d{1,2})月実績'}   # 毎月レイアウトを複製し実績月を進める
 #   (weekly meeting)  houpa_check: {from: <monthly id>, marker: "定例資料確認", after_title: "その他(ご確認・ご共有事項)"}  # 月初の回に確認ページ
+
+# 議事メモレビュー（定例資料タブの右側・エージェント欄にも表示）: この PC の Claude Code スキルをそのまま使う。
+# スキルの中身はリポジトリに入れず、実行のたびにスキルのフォルダから読む。読み書きできる範囲は nakama/work/memoreview.py の説明を参照。
+# memo_review:
+#   skill: ~/.claude/skills/meeting-memo-review   # SKILL.md のあるフォルダ（既定）
+#   model: claude-sonnet-5-5
+#   enabled: true                                 # false でエージェント欄から外す
