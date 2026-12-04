@@ -121,3 +121,19 @@ def test_no_questions_no_turns(env):
     devreq.set_triage(row["id"], {"summary": "s", "spec": "p", "questions": []})
     assert "turns" not in devreq.load()[0]
     assert "turns" not in devreq.with_turns(devreq.load())[0]
+
+
+def test_a_run_cut_by_a_restart_is_not_shown_as_running_forever(env):
+    import os
+    from datetime import datetime, timedelta
+    now = datetime.now()
+    # written by an earlier server process (no pid, as before this fix): stale
+    devtriage.STATE.write_text(json.dumps({"running": True, "started": "2026-12-02T15:35:45"}), encoding="utf-8")
+    s = devtriage.state()
+    assert s["running"] is False and "中断" in s["error"]
+    # this process wrote it but holds no lock (the thread died): stale
+    devtriage.STATE.write_text(json.dumps({"running": True, "started": now.isoformat(), "pid": os.getpid()}), encoding="utf-8")
+    assert devtriage.state()["running"] is False
+    # another live process (CLI) started it a minute ago: still running
+    devtriage.STATE.write_text(json.dumps({"running": True, "started": (now - timedelta(minutes=1)).isoformat(), "pid": -1}), encoding="utf-8")
+    assert devtriage.state()["running"] is True
