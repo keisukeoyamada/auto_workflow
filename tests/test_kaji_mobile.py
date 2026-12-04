@@ -69,6 +69,19 @@ def test_chore_table_is_not_sortable_so_add_row_stays_last():
     assert ".kj-board table" in HTML[i : HTML.index("\n", i)]
 
 
+def test_quick_controls_are_tap_only_and_phone_sized():
+    i = HTML.index("function kjQuick(d)")
+    body = HTML[i : HTML.index("function kjStatusLine", i)]
+    for needle in ('id="kj-qadd"', "data-kjq=", "data-kjqdone=", "data-kjqundo=", "完了", "戻す"):
+        assert needle in body, needle
+    assert "kjAskMinutes" not in body  # minutes are optional: no prompt on the short path
+    assert "${kjQuick(d)}" in HTML
+    assert ".kj-quick .btn { min-height: 44px; }" in HTML
+    j = HTML.index("function kjClick(ev)")
+    click = HTML[j : HTML.index("function kjDragStart", j)]
+    assert "kjComplete(" in click and "kjUncomplete(" in click and "kjQuickAdd(" in click
+
+
 def test_family_requests_tab_lives_in_family_group_and_is_opt_in():
     i = HTML.index("function spaceGroups(")
     body = HTML[i : HTML.index("\n}\n", i)]

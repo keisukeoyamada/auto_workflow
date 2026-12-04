@@ -497,6 +497,11 @@ __NAKAMA_ICON_HEAD__
   .kj-mag { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%;
             background: var(--c); color: #111; font: 700 11px system-ui, sans-serif; box-shadow: inset 0 -2px 0 rgba(0,0,0,.18), 0 1px 2px rgba(0,0,0,.3);
             margin: 1px; vertical-align: middle; cursor: pointer; }
+  .kj-quick { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+  .kj-quick #kj-qname { flex: 1 1 160px; min-width: 0; padding: 6px 8px; }
+  .kj-qlist { margin-top: 8px; } .kj-qrow { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+  .kj-qname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  @media (max-width: 640px) { .kj-quick .btn { min-height: 44px; } }
   .kj-mag.big { width: auto; min-width: 40px; padding: 0 6px; border-radius: 14px; }
   .kj-mag.left { --c: #c9ced6; width: auto; padding: 0 6px; border-radius: 12px; margin-left: 6px; font-size: 10px; }
   .kj-donecols { display: flex; gap: 2px; justify-content: center; }
@@ -1051,7 +1056,7 @@ const TABS = [
   { id: "fhome", label: "ホーム", desc: "家族のホーム。AI に聞く欄と、家事・クレジット精算への入口。" },
   { id: "personal", label: "概要", desc: "個人用の機能の置き場所。fleet.yaml で有効にした機能がここに並ぶ。" },
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
-  { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。磁石を置いて計画し、やったら Done 列へずらして K / Y を記入。誰がいつ更新したかは更新履歴に残る（fleet.yaml の kaji で有効化）。" },
+  { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。家事名を入れて「置く」→ やったら「完了」ボタン（ドラッグでも可）。まちがえたら「戻す」。誰がいつ更新したかは更新履歴に残る（fleet.yaml の kaji で有効化）。" },
   { id: "rongo", label: "論語", feature: "rongo", desc: "論語を 1 日 1 章。原文・書き下し文・現代語訳・教訓・今日の問いを読んで「読んだ」を押す。全体の進み具合と連続日数も記録（fleet.yaml の rongo で有効化）。" },
   { id: "routine", label: "ルーティン", desc: "定常作業を営業日ベースで管理。" },
   { id: "memos", label: "メモ", desc: "走り書きメモと Kikitori の振り分け案。" },
@@ -4179,6 +4184,7 @@ function kjPaint() {
       plan: "🧲 マスを押すと、選んだ人の磁石（分）を置きます。<b>やったら磁石を右の Done 列へドラッグ</b>（タップでも完了できます）。別の日のマスへドラッグすると予定の変更。",
       pen: "✏️ 予定していなかった家事をやったときは、マスを押して K / Y を直接書きます。家事名を押すと名前を変えられます。",
       erase: "🧽 消したい印・磁石を押します。Done 列の磁石を押すと完了を取り消して計画に戻します。家事名を押すと行ごと削除。" }[k.tool]}</div>
+    ${kjQuick(d)}
     ${kjAssist(d)}
     <div class="kj-board">${kjTable(d)}</div>
     ${d.unfinished.length ? `<div class="md" style="margin-top:8px"><b>未実施（残った磁石・移設データ）</b><ul style="margin:4px 0">${
@@ -4194,6 +4200,33 @@ function kjPaint() {
   if (nb && sx) nb.scrollLeft = sx;
   if (oldBoard && Math.abs(window.scrollY - sy) > 1) window.scrollTo(0, sy);
   kjBind();
+}
+
+// The short way (taps only): name -> 置く, 完了 on the magnet's line, 戻す on a done one. Same data as dragging.
+function kjQuick(d) {
+  const k = state.kj, planned = new Set(d.plans.map(p => p.task));
+  const chips = d.tasks.filter(t => !planned.has(t)).slice(0, 12).map(t => `<button class="btn" data-kjq="${esc(t)}">${esc(t)}</button>`).join("");
+  const open = d.plans.map((p, i) => `<div class="kj-qrow"><span class="kj-mag" style="--c:${kjFill(p.person)}">${p.minutes || "・"}</span>
+      <span class="kj-qname">${esc(p.task)}（${esc(kjWho(p.person))}）</span><button class="btn primary" data-kjqdone="${i}">✅ 完了</button></div>`).join("");
+  const done = d.entries.map((e, i) => e.plan ? `<div class="kj-qrow"><span class="kj-qname">✅ ${esc(e.task)}（${esc(kjWho(e.person))}）</span>
+      <button class="btn" data-kjqundo="${i}">↩ 戻す</button></div>` : "").join("");
+  return `<div class="kj-quick"><div class="cal-legend" style="margin:0 0 6px"><b>かんたん操作</b>：①家事名を入れて「置く」（上の人の磁石が今日の分に入ります） ②やったら「完了」 ③まちがえたら「戻す」。表のドラッグでもできます。</div>
+    <div class="row" style="flex-wrap:wrap;gap:6px"><input id="kj-qname" maxlength="40" placeholder="家事の名前" aria-label="置く家事の名前"><button class="btn primary" id="kj-qadd">🧲 置く</button></div>
+    ${chips ? `<div class="kj-tools" style="margin:6px 0 0">${chips}</div>` : ""}
+    ${open ? `<div class="kj-qlist"><b>これから</b>${open}</div>` : ""}
+    ${done ? `<details class="kj-qlist"${k.qdone ? " open" : ""}><summary><b>完了ずみ</b></summary>${done}</details>` : ""}</div>`;
+}
+
+// Put a magnet on today's column (this week) with the person picked above; minutes are optional.
+function kjQuickAdd(name) {
+  const k = state.kj, d = k.data;
+  name = (name || "").trim().slice(0, 40);
+  if (!name) { toast("家事の名前を入れてください"); return; }
+  const person = k.who.includes(",") ? k.ov.config.members[0].key : k.who;
+  if (!d.tasks.includes(name)) d.tasks.push(name);
+  d.plans.push({ id: kjId(), day: kjToday(d, k.ov.config.days[0]), task: name, person });
+  toast(`🧲 ${name} を置きました`);
+  kjChanged();
 }
 
 function kjStatusLine(d) {
@@ -4412,6 +4445,8 @@ function kjBind() {
     for (let i = k.data.suggest.length - 1; i >= 0; i--) kjDismissSug(i);
     kjChanged();
   });
+  on("kj-qadd", "click", () => kjQuickAdd(document.getElementById("kj-qname").value));
+  on("kj-qname", "keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); kjQuickAdd(e.target.value); } });
   on("kj-dlg-day", "change", e => { k.dlgForm.day = e.target.value; });
   on("kj-dlg-min", "input", e => { k.dlgForm.minutes = e.target.value; });
   on("kj-dlg-done", "click", () => { const f = k.dlgForm; kjComplete(k.dlg, f.person, f.day, f.minutes); });
@@ -4458,6 +4493,10 @@ function kjClick(ev) {
     if (w) { k.dlgForm.person = w.dataset.kjdlgwho; kjPaint(); }
     return;
   }
+  const q = t.closest("[data-kjq]"), qd = t.closest("[data-kjqdone]"), qu = t.closest("[data-kjqundo]");
+  if (q) { kjQuickAdd(q.dataset.kjq); return; }
+  if (qd) { const p = d.plans[+qd.dataset.kjqdone]; if (p) kjComplete(+qd.dataset.kjqdone, p.person, kjToday(d, p.day), p.minutes); return; }
+  if (qu) { k.qdone = true; kjUncomplete(+qu.dataset.kjqundo); return; }
   const tool = t.closest("[data-kjtool]"), who = t.closest("[data-kjwho]");
   if (tool) { k.tool = tool.dataset.kjtool; kjPaint(); return; }
   if (who) { k.who = who.dataset.kjwho; kjPaint(); return; }
