@@ -389,6 +389,7 @@ __NAKAMA_ICON_HEAD__
   #askslot #ask-thread { flex: 1; overflow-y: auto; min-height: 0; max-height: 330px; }
   .ask-files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .ask-files img { max-width: 100%; max-height: 260px; background: #fff; border-radius: 6px; display: block; margin-top: 4px; }
   .ask-file { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 100%; }
+  .wp-tbl .wp-sumrow td { font-weight: 700; border-top: 2px solid var(--line); } .wp-tbl .wp-sumrow td.num { padding-right: 12px; }
   .ask-q { background: var(--panel2, rgba(127,127,127,.12)); border-radius: 8px; padding: 6px 10px; margin: 8px 0 4px; white-space: pre-wrap; }
   .ask-a { padding: 2px 4px 6px; }
   .ask-in { display: flex; gap: 8px; align-items: flex-end; }
@@ -858,6 +859,7 @@ __NAKAMA_ICON_HEAD__
   <textarea id="qmemo-text" placeholder="気づいたこと・フィードバック（今の画面名が先頭に付きます）"></textarea>
   <div class="row" style="margin-top:6px;gap:6px"><button class="btn primary" id="qmemo-save">メモに保存</button>
     <button class="btn" id="qmemo-task" title="手書きノートにタスクとして追加">📓 タスクにする</button>
+    <button class="btn" id="qmemo-req" title="このシステムへの改善要望として要望タブに追加（今の画面名が先頭に付きます）">🛠 要望にする</button>
     <button class="btn" id="qmemo-close" style="margin-left:auto">閉じる</button></div></div>
 <aside id="chatpanel" aria-label="チャット">
   <div class="chead"><select id="chat-select" title="チャットを切り替え"></select>
@@ -1513,7 +1515,8 @@ async function quickMemo(asTask) {
   if (!text) { toast("メモを書いてください"); return; }
   const where = (TABS.find(t => t.id === state.tab) || {}).label || state.tab;
   try {
-    if (asTask) { const r = await api("/api/note/add", { text: `${text}（${where}から）`, star: false }); toast(`ノートの「${r.section || "先頭"}」にタスクとして追加しました`); }
+    if (asTask === "req") { const r = await api("/api/devreq/add", { text: `[${where}] ${text}`, attachments: [] }); toast(`要望に追加しました${r && r.id ? `（${r.id}）` : ""}`); }
+    else if (asTask) { const r = await api("/api/note/add", { text: `${text}（${where}から）`, star: false }); toast(`ノートの「${r.section || "先頭"}」にタスクとして追加しました`); }
     else { await api("/api/memo", { text: `[${where}] ${text}` }); toast("メモを保存しました（Kikitori が振り分けます）"); }
     el.value = ""; loadMemos();
   } catch (e) { toast(e.message); }
@@ -2021,7 +2024,8 @@ async function wpLoadPlan() {
     ${p.rows.map((r, i) => `<tr><td>${esc(r.task)}<div class="cal-legend" style="margin:0">${esc(r.kind)} / ${esc(r.menu)}</div></td>
       <td><input class="wp-pc" data-i="${i}" value="${esc(r.content)}" style="width:100%;min-width:200px"></td>
       <td><input class="num wp-ph" data-i="${i}" value="${wpH(r.plan)}" inputmode="decimal"></td>
-      <td><button class="btn" data-wpdrop="${i}" title="この行を外す">✕</button></td></tr>`).join("")}</table></div>
+      <td><button class="btn" data-wpdrop="${i}" title="この行を外す">✕</button></td></tr>`).join("")}
+    <tr class="wp-sumrow"><td colspan="2">合計（SUM）</td><td class="num" id="wp-psum-cell"></td><td></td></tr></table></div>
     <div class="row" style="gap:6px;margin-top:6px"><span class="cal-legend" style="margin:0" id="wp-psum"></span>
       <button class="btn" id="wp-pcopy">📋 貼り付け用をコピー</button><button class="btn primary" id="wp-pwrite">✍ Excel に書き込む</button></div>`;
   wpPlanSum();
@@ -2032,7 +2036,11 @@ function wpPlanRows() {
     plan: parseFloat(document.querySelector(`.wp-ph[data-i="${i}"]`)?.value) || 0 }));
   return rows.filter((r, i) => !(state.wpDrop || []).includes(i));
 }
-function wpPlanSum() { const el = document.getElementById("wp-psum"); if (el) el.textContent = `見込 計 ${wpH(wpPlanRows().reduce((a, r) => a + r.plan, 0))}h`; }
+function wpPlanSum() {  // q172: live like an Excel SUM row, plus the line under the table
+  const sum = wpPlanRows().reduce((a, r) => a + r.plan, 0);
+  const el = document.getElementById("wp-psum"); if (el) el.textContent = `見込 計 ${wpH(sum)}h`;
+  const cell = document.getElementById("wp-psum-cell"); if (cell) cell.textContent = wpH(sum);
+}
 function wpTsv(rows) {
   return rows.map(r => [r.kind, r.major, r.minor, r.menu, "", r.task, r.content, r.flag, r.date.replaceAll("-", "/"), r.plan, r.actual || 0]
     .map(c => String(c ?? "").replace(/[\t\n]/g, " ")).join("\t")).join("\n");
@@ -2049,7 +2057,8 @@ async function wpLoadAct() {
     <div class="cal-legend" style="margin:0">勤怠の実働: ${a.target === null ? "未取込" : wpH(a.target) + "h"}。入っていない行は勤怠の実働を見込の比で配分した案（0.5h 単位）${a.note ? "・" + esc(a.note) : ""}</div>
     <div class="tablewrap"><table class="wp-tbl"><tr><th>行</th><th>作業名</th><th>内容</th><th>見込</th><th>Excel の実績</th><th>案</th></tr>
     ${a.rows.map(r => `<tr><td>${r.row}</td><td>${esc(r.task)}</td><td>${esc(r.content)}</td><td class="num">${wpH(r.plan)}</td><td class="num">${wpH(r.actual)}</td>
-      <td><input class="num wp-ah" data-row="${r.row}" value="${wpH(r.proposed)}" inputmode="decimal"></td></tr>`).join("")}</table></div>
+      <td><input class="num wp-ah" data-row="${r.row}" value="${wpH(r.proposed)}" inputmode="decimal"></td></tr>`).join("")}
+    <tr class="wp-sumrow"><td colspan="3">合計（SUM）</td><td class="num">${wpH(a.plan_total)}</td><td class="num">${wpH(a.actual_total)}</td><td class="num" id="wp-asum-cell"></td></tr></table></div>
     <div class="row" style="gap:6px;margin-top:6px"><span class="cal-legend" style="margin:0" id="wp-asum"></span>
       <button class="btn" id="wp-acopy" title="実績列（L）に縦に貼り付け">📋 実績列をコピー</button><button class="btn primary" id="wp-awrite">✍ Excel に反映</button></div>`;
   wpActSum();
@@ -2058,6 +2067,7 @@ function wpActVals() { return Object.fromEntries([...document.querySelectorAll("
 function wpActSum() {
   const el = document.getElementById("wp-asum"); if (!el) return;
   const sum = Object.values(wpActVals()).reduce((a, b) => a + b, 0), t = state.wpAct?.target;
+  const cell = document.getElementById("wp-asum-cell"); if (cell) cell.textContent = wpH(sum);
   el.innerHTML = `実績 計 ${wpH(sum)}h${t === null || t === undefined ? "" : Math.abs(t - sum) >= 0.05 ? ` <span class="wp-gap">（勤怠と ${wpH(t - sum)}h 差）</span>` : " ✓ 勤怠と一致"}`;
 }
 function wpWire(main) {
@@ -2582,13 +2592,31 @@ function dqSortRows(rows, mode) {
   const cmp = (a, b) => (a.created && b.created ? a.created.localeCompare(b.created) : 0) || String(a.id).localeCompare(String(b.id), "en", { numeric: true });
   return rows.slice().sort((a, b) => mode === "old" ? cmp(a, b) : cmp(b, a));
 }
+// q173: the tab is redrawn while a triage runs (every 6 s) and after each action; the half-written request in
+// #dq-text is kept (value, focus, caret) across redraws and in this browser (a reload keeps it too).
 async function renderDevreq() {
+  const old = document.getElementById("dq-text");
+  const focused = old && document.activeElement === old, caret = old ? [old.selectionStart, old.selectionEnd] : null;
+  if (old) dqDraftSave(old.value);
+  await renderDevreqInner();
+  const el = document.getElementById("dq-text"); if (!el) return;
+  el.value = store.get("dqDraft") || "";
+  if (focused) { el.focus(); try { el.setSelectionRange(...caret); } catch { /* ignore */ } }
+}
+function dqDraftSave(v) { store.set("dqDraft", v || ""); }
+document.addEventListener("input", ev => { if (ev.target.id === "dq-text") dqDraftSave(ev.target.value); });
+async function renderDevreqInner() {
   const main = document.getElementById("main");
   let r;
   try { r = await api("/api/devreq"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   state.dq = r.requests; state.dqImpl = r.implement; state.dqRepo = r.repo || "";
   clearTimeout(state.dqPoll);  // while the triage runs, refresh now and then (not while a row is open for editing)
-  if (((r.triage || {}).running || ((r.implement || {}).devbox || {}).current) && !state.dqOpen) state.dqPoll = setTimeout(() => { if (state.tab === "devreq") renderDevreq(); }, 6000);
+  if (((r.triage || {}).running || ((r.implement || {}).devbox || {}).current) && !state.dqOpen) state.dqPoll = setTimeout(function poll() {
+    if (state.tab !== "devreq") return;
+    const el = document.getElementById("dq-text");  // typing: do not redraw under the cursor, look again later
+    if (el && document.activeElement === el) { state.dqPoll = setTimeout(poll, 6000); return; }
+    renderDevreq();
+  }, 6000);
   const order = { review: 0, consult: 1, open: 2, ready: 3, working: 4, partial: 5, hold: 6, done: 7, dropped: 8 };
   const fam = !r.guest;  // the 家族 column is the owner's; a guest sees only family requests anyway
   const count = s => r.requests.filter(x => x.status === s).length;
@@ -5808,7 +5836,7 @@ function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,[data-dqst],#dq-back,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend]");
+  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,[data-dqst],#dq-back,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-req,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend]");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -6073,7 +6101,7 @@ document.addEventListener("click", async ev => {
       const names = [];
       for (const f of state.dqFiles || []) names.push((await api("/api/devreq/attach", { data: f.data })).name);
       await api("/api/devreq/add", { text: document.getElementById("dq-text").value, attachments: names });
-      state.dqFiles = []; toast("追加しました"); renderDevreq();
+      state.dqFiles = []; dqDraftSave(""); document.getElementById("dq-text").value = ""; toast("追加しました"); renderDevreq();
     }
     catch (e) { toast(e.message); }
     return;
@@ -6218,7 +6246,7 @@ document.addEventListener("click", async ev => {
   }
   if (t.id === "qmemo-btn" || t.id === "qmemo-close") { const p = document.getElementById("qmemo"); p.classList.toggle("open", t.id === "qmemo-btn" && !p.classList.contains("open"));
     if (p.classList.contains("open")) document.getElementById("qmemo-text").focus(); return; }
-  if (t.id === "qmemo-save" || t.id === "qmemo-task") { await quickMemo(t.id === "qmemo-task"); return; }
+  if (t.id === "qmemo-save" || t.id === "qmemo-task" || t.id === "qmemo-req") { await quickMemo(t.id === "qmemo-req" ? "req" : t.id === "qmemo-task"); return; }
   if (t.dataset.saveplan) {
     const card = document.getElementById("script-" + t.dataset.saveplan);
     const values = Object.fromEntries([...card.querySelectorAll(".plan-in")].map(i => [i.dataset.env, i.value]));
