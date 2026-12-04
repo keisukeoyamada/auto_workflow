@@ -404,6 +404,8 @@ __NAKAMA_ICON_HEAD__
   .wp-f.wp-rule input, .wp-f.wp-rule select { border: 1px dashed var(--line); background: transparent; color: var(--muted); }
   .wp-key { display: inline-block; padding: 1px 8px; border-radius: 6px; } .wp-key.wp-mine { border: 2px solid var(--accent); } .wp-key.wp-rule { border: 1px dashed var(--line); }
   .wp-tbl .wp-sumrow td { font-weight: 700; border-top: 2px solid var(--line); } .wp-tbl .wp-sumrow td.num { padding-right: 12px; }
+  .remind-later { padding: 0 8px; min-height: 0; font-size: 12px; margin-left: 6px; }
+  .recent-tabs { margin-bottom: 12px; }
   .dp-fold { padding: 0 8px; min-height: 0; margin-right: 4px; }
   .dp-meet.closed > .card:first-child > :not(h2), .dp-meet.closed > :not(.card:first-child) { display: none; }
   .dp-meet.closed > .card:first-child { padding-bottom: 10px; }
@@ -1702,6 +1704,7 @@ function renderHome() {
       ${tile("WBS の転記待ち", o.checks.wbs_pending, "wbs")}
       ${tile("🛠 システム改善要望", o.checks.devreq_open, "devreq")}` : ""}
     </div><div id="askslot"></div></div>
+    ${recentTabsHtml()}
     <div class="card" id="briefcard"><details ${store.get("briefOpen") === "1" ? "open" : ""} id="brief-details"><summary><strong>☀️ 今日のブリーフ</strong>
       <span class="cal-legend" id="brief-date" style="display:inline;margin-left:8px"></span>
       <button class="btn right" id="brief-run" title="Asa に今すぐ作らせる（平日 8:30 に自動）">今すぐ作る</button></summary>
@@ -5639,6 +5642,40 @@ async function openSetting(path) {
   } catch (e) { viewer.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
+// 最近使ったタブ (this browser): the Work dashboard lists them so half-done work is one click away
+const RECENT_KEY = "nakama.recentTabs", RECENT_MAX = 8;
+function recentTabs() { try { const v = JSON.parse(store.get(RECENT_KEY) || "[]"); return Array.isArray(v) ? v.filter(x => x && TABS.some(t => t.id === x.id)) : []; } catch { return []; } }
+function recentTabPush(id) {
+  if (id === "home" || GUEST_TABS.length) return;
+  const rows = recentTabs().filter(x => x.id !== id);
+  rows.unshift({ id, at: Date.now() });
+  store.set(RECENT_KEY, JSON.stringify(rows.slice(0, RECENT_MAX)));
+}
+function recentTabsHtml() {
+  const rows = recentTabs(); if (!rows.length) return "";
+  const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 60 ? `${Math.max(1, m)} 分前` : m < 1440 ? `${Math.round(m / 60)} 時間前` : `${Math.round(m / 1440)} 日前`; };
+  return `<div class="card recent-tabs"><h2 style="margin:0 0 6px">🕘 最近使ったタブ</h2><div class="row" style="gap:6px;flex-wrap:wrap">${rows.map(x => {
+    const t = TABS.find(y => y.id === x.id);
+    return `<button class="btn" data-tab="${esc(x.id)}" title="${esc(t.desc || "")}">${esc(t.label)} <span class="cal-legend" style="margin:0">${ago(x.at)}</span></button>`; }).join("")}</div></div>`;
+}
+// ⏰ 後でリマインド: a dated reminder (shown in エスカレ from that day) that links back to the tab
+async function remindLater(tabId) {
+  const t = TABS.find(x => x.id === tabId) || { label: tabId };
+  const d = new Date(), iso = x => new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const tomorrow = new Date(d); tomorrow.setDate(d.getDate() + 1);
+  const monday = new Date(d); monday.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
+  const pick = prompt(`「${t.label}」をいつリマインドしますか？
+1: 今日中　2: 明日　3: 来週月曜　または日付（YYYY-MM-DD）`, "2");
+  if (!pick) return;
+  const day = { 1: iso(d), 2: iso(tomorrow), 3: iso(monday) }[pick.trim()] || pick.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { toast("1〜3 か YYYY-MM-DD で入れてください"); return; }
+  const what = prompt("メモ（任意: 何の続きか）", "") || "";
+  try {
+    await api("/api/reminders/add", { title: `「${t.label}」の続き${what ? "：" + what : ""}`, date: day, link: `${location.origin}/#${tabId}`, lead_days: 0 });
+    toast(`${day.slice(5).replace("-", "/")} にエスカレ欄でリマインドします`);
+  } catch (e) { toast(e.message); }
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-remindtab]"); if (b) remindLater(b.dataset.remindtab); });
 async function render() {
   if (GUEST_TABS.length) {  // a guest can switch only between its own tabs (by URL hash); the server enforces the rest
     document.body.classList.add("only");
@@ -5649,7 +5686,9 @@ async function render() {
   state.tab = tab.id;
   navRecord();  // for the 戻る button
   // short があるタブだけ短いラベル＋ⓘ。家族も使う feature 系・概要・使い方・ゲスト画面は従来どおり常時表示
-  document.getElementById("desc").innerHTML = tab.short && !GUEST_TABS.length ? `${esc(tab.short)} ${tipi(tab.tip)}` : esc(tab.desc || "");
+  document.getElementById("desc").innerHTML = (tab.short && !GUEST_TABS.length ? `${esc(tab.short)} ${tipi(tab.tip)}` : esc(tab.desc || ""))
+    + (!GUEST_TABS.length && tab.id !== "home" ? ` <button class="btn remind-later" data-remindtab="${esc(tab.id)}" title="このタブの作業をあとで思い出す（エスカレ欄にリマインド。押すとこのタブに戻る）">⏰ 後でリマインド</button>` : "");
+  recentTabPush(tab.id);
   renderHeader();
   mountAsk(tab.id);
   if (tab.id === "home") renderHome();
