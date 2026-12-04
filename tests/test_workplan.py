@@ -79,3 +79,51 @@ def test_apply_gaps_writes_every_day_off_by_half_an_hour(book, monkeypatch):
     r = wp.apply_gaps("2026-12", today=date(2026, 12, 3))     # 12/1: 4h vs 6h, 12/2: 0h vs 8h
     assert [d["date"] for d in r["done"]] == ["2026-12-01", "2026-12-02"]
     assert sum(written["2026-12-02"].values()) == 8.0
+
+
+class _Cell:
+    def __init__(self, grid, r, c):
+        self.grid, self.key = grid, (r, c)
+
+    @property
+    def Value(self):  # noqa: N802 - COM style
+        return self.grid.get(self.key)
+
+    @Value.setter
+    def Value(self, v):  # noqa: N802
+        self.grid[self.key] = v
+
+
+class _Sheet:
+    """Just enough of an Excel worksheet for append_plan: J..N values, Cells, UsedRange."""
+    def __init__(self, rows):  # rows: {row: (serial date, member)}
+        self.grid = {}
+        for r, (serial, who) in rows.items():
+            self.grid[(r, 10)], self.grid[(r, 7)], self.grid[(r, 14)] = serial, "x", who
+        self.last = max(rows) + 5
+        self.UsedRange = type("U", (), {"Row": 1, "Rows": type("R", (), {"Count": self.last})()})()
+
+    def Cells(self, r, c):  # noqa: N802
+        return _Cell(self.grid, r, c)
+
+    def Range(self, a, b):  # noqa: N802
+        rows = range(1, self.last + 1)
+        return type("V", (), {"Value": tuple(tuple(self.grid.get((r, c)) for c in range(10, 15)) for r in rows)})()
+
+
+def _serial(day):
+    return (date.fromisoformat(day) - date(1899, 12, 30)).days
+
+
+def test_extra_rows_continue_my_block_or_go_below(monkeypatch):
+    sheet = _Sheet({5: (_serial("2026-12-04"), "他の人"), 7: (_serial("2026-12-04"), "Me"), 8: (_serial("2026-12-04"), "Me")})
+    monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
+    row = {"task": "定常運用問い合わせ（202612）", "plan": 1, "actual": 0.5}
+    with pytest.raises(wp.WorkplanError):
+        wp.append_plan("2026-12-04", [row])                       # the day's plan exists: refused
+    r = wp.append_plan("2026-12-04", [row], extra=True)
+    assert r["first_row"] == 9 and sheet.grid[(9, 7)] == row["task"] and sheet.grid[(9, 12)] == 0.5  # right after my block
+    sheet.grid[(10, 10)], sheet.grid[(10, 14)] = _serial("2026-12-04"), "他の人"   # someone wrote below me
+    assert wp.append_plan("2026-12-04", [row], extra=True)["first_row"] == 12     # below theirs, one blank row
+    with pytest.raises(wp.WorkplanError):
+        wp.append_plan("2026-12-05", [row], extra=True)          # no plan yet for that day

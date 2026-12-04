@@ -3616,7 +3616,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: workplan.apply_gaps(str(body.get("month", ""))[:7]))
         elif url.path == "/api/workplan/append_plan":
             from .work import workplan
-            self._dispatch(lambda: workplan.append_plan(str(body.get("date", ""))[:10], list(body.get("rows") or [])))
+            self._dispatch(lambda: workplan.append_plan(str(body.get("date", ""))[:10], list(body.get("rows") or []),
+                                                            extra=bool(body.get("extra"))))
         elif url.path == "/api/routines/playbook/step":
             from . import playbooks
             self._dispatch(lambda: playbooks.set_step(str(body.get("id", "")), str(body.get("month", "")),

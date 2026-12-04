@@ -1996,7 +1996,7 @@ async function renderWorkplan() {
           <h3 style="margin:10px 0 4px">作業概要別</h3>
           <div class="tablewrap"><table class="wp-tbl"><tr><th>作業概要</th><th>見込</th><th>実績</th><th></th></tr>${wpBars(s.by_menu, maxM)}</table></div>
         </div></div></div>
-    <div class="card"><h2>🏷 新しいタスクの分類</h2>
+    <div class="card"><h2>🏷 新しいタスクの分類・追加</h2>
       <div class="row" style="gap:6px"><input id="wp-sq" placeholder="作業名（例: 証明書更新）" style="flex:1"><button class="btn" id="wp-sgo">候補</button></div><div id="wp-sout"></div></div>
     <div class="card"><h2>⚙ 設定</h2>${wpSettings(s.settings)}
       <div class="cal-legend">読込元: ${s.source === "open" ? "開いている Excel" : "ファイルのコピー（Excel で開いていない）"}・${esc(s.read_at.replace("T", " "))}
@@ -2011,7 +2011,11 @@ function wpSettings(st) {
 async function wpLoadPlan() {
   const box = document.getElementById("wp-plan"); if (!box) return;
   let p; try { p = await api("/api/workplan/plan?date=" + state.wpPlanDate); } catch (e) { box.textContent = e.message; return; }
-  state.wpPlan = p;
+  state.wpPlan = p; state.wpDrop = [];
+  wpPaintPlan();
+}
+function wpPaintPlan() {
+  const box = document.getElementById("wp-plan"), p = state.wpPlan; if (!box || !p) return;
   if (p.exists) {
     box.innerHTML = `<div class="cal-legend" style="margin:0">✓ ${wpMd(p.date)} の行は Excel にあります（見込 計 ${wpH(p.rows.reduce((a, r) => a + r.plan, 0))}h）</div>
       <div class="tablewrap"><table class="wp-tbl"><tr><th>行</th><th>作業名</th><th>内容</th><th>見込</th><th>実績</th></tr>
@@ -2029,6 +2033,45 @@ async function wpLoadPlan() {
     <div class="row" style="gap:6px;margin-top:6px"><span class="cal-legend" style="margin:0" id="wp-psum"></span>
       <button class="btn" id="wp-pcopy">📋 貼り付け用をコピー</button><button class="btn primary" id="wp-pwrite">✍ Excel に書き込む</button></div>`;
   wpPlanSum();
+}
+// q174: a suggested (or new) task -> editable row -> today's plan proposal, or straight into Excel as an extra row
+function wpMonthTag(task, day) {  // 「定常運用問い合わせ（202607）」 -> the plan day's month
+  return String(task).replace(/[（(]\d{6}[）)]/, `（${day.slice(0, 4)}${day.slice(5, 7)}）`);
+}
+function wpAddForm(src) {
+  const day = state.wpPlanDate, task = wpMonthTag(src.task || "", day);
+  const f = (k, label, v, w = "160px") => `<label class="cal-legend" style="margin:0;display:flex;flex-direction:column;gap:2px">${label}
+    <input data-wpf="${k}" value="${esc(v ?? "")}" style="width:${w}"></label>`;
+  const exists = state.wpPlan && state.wpPlan.date === day && state.wpPlan.exists;
+  document.getElementById("wp-sform").innerHTML = `<div class="card" style="margin:8px 0 0;padding:10px">
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+      ${f("task", "作業名", task, "260px")}${f("content", "内容", src.content || task, "260px")}</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:6px">
+      ${f("kind", "作業分類", src.kind, "90px")}${f("major", "大分類", src.major, "120px")}${f("minor", "小分類", src.minor, "120px")}${f("menu", "作業概要", src.menu, "160px")}
+      ${f("plan", "見込(h)", src.plan ?? 1, "60px")}${f("actual", "実績(h)", src.actual ?? 0, "60px")}</div>
+    <div class="row" style="gap:6px;margin-top:8px">
+      <span class="cal-legend" style="margin:0">${esc(wpMd(day))} の${exists ? "行として Excel に直接追加します（予定は書き込み済み）" : "予定の案に加えます（「Excel に書き込む」で一緒に書き込み）"}</span>
+      <button class="btn primary" id="wp-sok">${exists ? "✍ Excel に追加" : "＋ 案に加える"}</button><button class="btn" id="wp-scancel">やめる</button></div></div>`;
+}
+function wpFormRow() {
+  const v = k => document.querySelector(`[data-wpf="${k}"]`)?.value.trim() ?? "";
+  if (!v("task")) throw new Error("作業名を書いてください");
+  return { kind: v("kind"), major: v("major"), minor: v("minor"), menu: v("menu"), task: v("task"), content: v("content"), flag: "",
+           date: state.wpPlanDate, plan: parseFloat(v("plan")) || 0, actual: parseFloat(v("actual")) || 0 };
+}
+async function wpFormSubmit() {
+  let row; try { row = wpFormRow(); } catch (e) { toast(e.message); return; }
+  const p = state.wpPlan;
+  if (p && p.date === row.date && !p.exists) {      // keep what was typed in the proposal, then add the row
+    const keep = wpPlanRows().map(r => ({ ...r }));
+    p.rows = keep.concat([row]); state.wpDrop = []; p.from = p.from || row.date;
+    wpPaintPlan(); document.getElementById("wp-sform").innerHTML = ""; toast("予定の案に加えました（まだ Excel には書いていません）");
+    return;
+  }
+  if (!confirm(`${wpMd(row.date)} に「${row.task}」（見込 ${wpH(row.plan)}h・実績 ${wpH(row.actual)}h）を共有 Excel に追加します。よろしいですか？`)) return;
+  try { const r = await api("/api/workplan/append_plan", { date: row.date, rows: [row], extra: true });
+        toast(`${r.first_row} 行目に追加しました`); document.getElementById("wp-sform").innerHTML = ""; wpLoadPlan(); wpLoadAct(); }
+  catch (e) { toast(e.message); }
 }
 function wpPlanRows() {
   const rows = state.wpPlan.rows.map((r, i) => ({ ...r,
@@ -2080,8 +2123,13 @@ function wpWire(main) {
   on("wp-sgo", async () => {
     const out = document.getElementById("wp-sout");
     try { const r = await api("/api/workplan/suggest?q=" + encodeURIComponent(document.getElementById("wp-sq").value));
-          out.innerHTML = r.items.length ? `<table class="wp-tbl">${r.items.map(x => `<tr><td>${esc(x.task)}</td><td>${esc(x.kind)} / ${esc(x.major)} / ${esc(x.minor)} / ${esc(x.menu)}</td></tr>`).join("")}</table>`
-            : '<div class="cal-legend">近い作業名がありません</div>'; } catch (e) { out.textContent = e.message; }
+          const q = document.getElementById("wp-sq").value.trim();
+          state.wpSug = r.items;
+          out.innerHTML = (r.items.length ? `<table class="wp-tbl">${r.items.map((x, i) => `<tr><td>${esc(x.task)}</td><td>${esc(x.kind)} / ${esc(x.major)} / ${esc(x.minor)} / ${esc(x.menu)}</td>
+              <td><button class="btn" data-wpsadd="${i}" title="作業名・内容・分類を直して予定／実績に追加">＋ 追加</button></td></tr>`).join("")}</table>`
+            : '<div class="cal-legend">近い作業名がありません</div>')
+            + (q ? `<div style="margin-top:6px"><button class="btn" data-wpsadd="new">＋「${esc(q)}」を新しい作業として追加</button></div>` : "")
+            + '<div id="wp-sform"></div>'; } catch (e) { out.textContent = e.message; }
   });
   const m = document.getElementById("wp-month"); if (m) m.addEventListener("change", e => { state.wpMonth = e.target.value; renderWorkplan(); });
   const pd = document.getElementById("wp-pdate"); if (pd) pd.addEventListener("change", e => { state.wpPlanDate = e.target.value; state.wpDrop = []; wpLoadPlan(); });
@@ -2090,6 +2138,12 @@ function wpWire(main) {
   main.dataset.wpWired = "1";
   main.addEventListener("input", ev => { if (state.tab !== "workplan") return; if (ev.target.closest(".wp-ph")) wpPlanSum(); if (ev.target.closest(".wp-ah")) wpActSum(); });
   main.addEventListener("click", async ev => {
+    if (state.tab === "workplan") {
+      const sa = ev.target.closest("[data-wpsadd]");
+      if (sa) { const k = sa.dataset.wpsadd; wpAddForm(k === "new" ? { task: document.getElementById("wp-sq").value.trim() } : state.wpSug[Number(k)]); return; }
+      if (ev.target.id === "wp-sok") { wpFormSubmit(); return; }
+      if (ev.target.id === "wp-scancel") { document.getElementById("wp-sform").innerHTML = ""; return; }
+    }
     if (state.tab !== "workplan") return;
     const b = ev.target.closest("button"); if (!b) return;
     if (b.dataset.wpact) { state.wpActDate = b.dataset.wpact; document.getElementById("wp-adate").value = b.dataset.wpact; wpLoadAct();

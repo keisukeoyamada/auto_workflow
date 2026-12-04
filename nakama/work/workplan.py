@@ -348,21 +348,27 @@ def apply_actuals(day: str, values: dict[str, float]) -> dict[str, Any]:
     return {"date": day, "rows": done}
 
 
-def append_plan(day: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Write new plan rows into the blank rows below the last dated row (one blank row as a separator)."""
+def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> dict[str, Any]:
+    """Write new plan rows into the blank rows below the last dated row (one blank row as a separator).
+    extra=True: add rows to a day the member already has (a task that came up during the day); when the member's
+    block of that day is the last one in the sheet, the rows continue it without a blank row."""
     if not rows:
         raise WorkplanError("書く行がありません")
     s, ws = _sheet_for_write()
     last = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
-    r = s["header_row"] + 1
+    r, mine = s["header_row"] + 1, 0
     vals = ws.Range(ws.Cells(1, COLS["date"]), ws.Cells(last, COLS["who"])).Value  # J..N
     for i, v in enumerate(vals, start=1):
         d = _as_date(v[0])
         if d:
             r = i
-            if d.isoformat() == day and s["member"] in str(v[-1] or ""):  # never write the same day twice
-                raise WorkplanError(f"{day} の {s['member']} さんの行はもうあります（{i} 行目）。読み直してください")
-    start = r + 2  # keep one blank row between people / days
+            if d.isoformat() == day and s["member"] in str(v[-1] or ""):
+                if not extra:  # never write the same day's plan twice
+                    raise WorkplanError(f"{day} の {s['member']} さんの行はもうあります（{i} 行目）。読み直してください")
+                mine = i
+    if extra and not mine:
+        raise WorkplanError(f"{day} の行がまだありません。先に「今日の予定」を書き込んでください")
+    start = mine + 1 if extra and mine == r else r + 2  # keep one blank row between people / days
     for k in range(len(rows)):  # every target row must be empty in B..L and N
         rr = start + k
         if any(ws.Cells(rr, c).Value not in (None, "") for c in list(range(2, 13)) + [COLS["who"]]):

@@ -16,6 +16,7 @@ import secrets
 import shutil
 import tempfile
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -73,7 +74,14 @@ def _write(t: dict[str, Any]) -> None:
     p = _path(t["id"])
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(t, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(p)
+    for attempt in range(20):  # Windows: replace fails while a reader (the page's poll) has the file open
+        try:
+            tmp.replace(p)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
 
 
 def _space(space: str) -> str:
