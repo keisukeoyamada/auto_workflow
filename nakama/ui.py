@@ -2428,27 +2428,32 @@ WEEKDAYS_JA = "月火水木金土日"
 MAX_CAL_PAST = 730  # days back the "all past" view may reach (keeps the grid a sane size)
 
 
-def _first_entry_offset(today) -> int:
-    """Days from today back to the earliest entry in calendar.json (0 if none / unreadable)."""
+def _entry_offset(today, pick=min) -> int:
+    """Days from today to the earliest (pick=min) / latest (pick=max) entry in calendar.json (0 if none / unreadable)."""
     try:
         data = json.loads(CALENDAR_JSON.read_text(encoding="utf-8"))
         dates = [str(e.get("date")) for e in data.get("entries") or [] if isinstance(e, dict)]
-        first = min(d for d in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d))
-        return date.fromisoformat(first).toordinal() - today.toordinal()
+        hit = pick(d for d in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d))
+        return date.fromisoformat(hit).toordinal() - today.toordinal()
     except (OSError, ValueError, json.JSONDecodeError, AttributeError):
         return 0
+
+
+def _first_entry_offset(today) -> int:
+    return _entry_offset(today, min)
 
 
 def attendance_calendar(days: int = 14, offset: int = 0, past_all: bool = False, ahead: int = 61) -> dict:
     """`days` days starting `offset` days from today, from Kintai's calendar.json, ready to draw as a grid.
 
-    past_all=True: start at the earliest recorded entry (at least 30 days back) and run `ahead` days past today.
+    past_all=True: start at the earliest recorded entry (at least 30 days back) and run `ahead` days past today,
+    or up to the latest recorded entry when that is further (q171: a leave months ahead is still shown; max 1 year).
     """
     tz = ZoneInfo(load_fleet().timezone)
     today = datetime.now(tz).date()
     if past_all:
         offset = max(-MAX_CAL_PAST, min(-30, _first_entry_offset(today)))
-        days = -offset + 1 + max(0, min(ahead, 366))
+        days = -offset + 1 + max(0, min(max(ahead, _entry_offset(today, max) + 7), 366))
     else:
         days, offset = max(1, min(days, 120)), max(-120, min(offset, 120))
     span = [today.fromordinal(today.toordinal() + offset + i) for i in range(days)]
