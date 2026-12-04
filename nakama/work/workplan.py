@@ -350,8 +350,8 @@ def apply_actuals(day: str, values: dict[str, float]) -> dict[str, Any]:
 
 def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> dict[str, Any]:
     """Write new plan rows into the blank rows below the last dated row (one blank row as a separator).
-    extra=True: add rows to a day the member already has (a task that came up during the day); when the member's
-    block of that day is the last one in the sheet, the rows continue it without a blank row."""
+    extra=True: add rows to a day the member already has (a task that came up during the day). They are INSERTED
+    right below the member's last row of that day (rows below shift down), with that row's format and formulas."""
     if not rows:
         raise WorkplanError("書く行がありません")
     s, ws = _sheet_for_write()
@@ -368,8 +368,12 @@ def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> di
                 mine = i
     if extra and not mine:
         raise WorkplanError(f"{day} の行がまだありません。先に「今日の予定」を書き込んでください")
-    start = mine + 1 if extra and mine == r else r + 2  # keep one blank row between people / days
-    for k in range(len(rows)):  # every target row must be empty in B..L and N
+    if extra:
+        start = mine + 1
+        _insert_rows(ws, start, len(rows), like=mine)
+    else:
+        start = r + 2  # keep one blank row between people / days
+    for k in range(len(rows) if not extra else 0):  # every target row must be empty in B..L and N
         rr = start + k
         if any(ws.Cells(rr, c).Value not in (None, "") for c in list(range(2, 13)) + [COLS["who"]]):
             raise WorkplanError(f"{rr} 行目が空いていません（誰かが書き込み中かもしれません）。読み直してください")
@@ -384,6 +388,19 @@ def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> di
         ws.Cells(rr, COLS["who"]).Value = s["member"]
     _cache.clear()
     return {"date": day, "first_row": start, "count": len(rows)}
+
+
+def _insert_rows(ws, at: int, count: int, like: int) -> None:
+    """Insert `count` whole rows at `at` (Excel's 行の挿入) and give them row `like`'s format and formulas
+    (row numbers, sums: column A, M, P..U), so the sheet looks as if the rows had always been there."""
+    ws.Range(ws.Rows(at), ws.Rows(at + count - 1)).Insert(-4121, 0)  # xlShiftDown, xlFormatFromLeftOrAbove
+    src = like if like < at else like + count
+    last_col = ws.UsedRange.Column + ws.UsedRange.Columns.Count - 1
+    for c in range(1, last_col + 1):
+        cell = ws.Cells(src, c)
+        if cell.HasFormula:
+            for k in range(count):
+                ws.Cells(at + k, c).FormulaR1C1 = cell.FormulaR1C1  # relative references follow the new row
 
 
 # ---------- reminders (the notice feed) ----------

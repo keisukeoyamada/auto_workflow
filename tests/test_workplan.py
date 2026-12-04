@@ -115,15 +115,22 @@ def _serial(day):
     return (date.fromisoformat(day) - date(1899, 12, 30)).days
 
 
-def test_extra_rows_continue_my_block_or_go_below(monkeypatch):
-    sheet = _Sheet({5: (_serial("2026-12-04"), "他の人"), 7: (_serial("2026-12-04"), "Me"), 8: (_serial("2026-12-04"), "Me")})
+def test_extra_rows_are_inserted_below_my_rows_of_the_day(monkeypatch):
+    sheet = _Sheet({5: (_serial("2026-12-04"), "Me"), 6: (_serial("2026-12-04"), "Me"), 7: (_serial("2026-12-04"), "他の人")})
     monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
+    inserted = []
+
+    def fake_insert(ws, at, count, like):  # shift everything from `at` down, like Excel's 行の挿入
+        inserted.append((at, count, like))
+        ws.grid = {((r + count if r >= at else r), c): v for (r, c), v in ws.grid.items()}
+        ws.last += count
+    monkeypatch.setattr(wp, "_insert_rows", fake_insert)
     row = {"task": "定常運用問い合わせ（202612）", "plan": 1, "actual": 0.5}
     with pytest.raises(wp.WorkplanError):
         wp.append_plan("2026-12-04", [row])                       # the day's plan exists: refused
     r = wp.append_plan("2026-12-04", [row], extra=True)
-    assert r["first_row"] == 9 and sheet.grid[(9, 7)] == row["task"] and sheet.grid[(9, 12)] == 0.5  # right after my block
-    sheet.grid[(10, 10)], sheet.grid[(10, 14)] = _serial("2026-12-04"), "他の人"   # someone wrote below me
-    assert wp.append_plan("2026-12-04", [row], extra=True)["first_row"] == 12     # below theirs, one blank row
+    assert inserted == [(7, 1, 6)] and r["first_row"] == 7       # right below my last row of the day
+    assert sheet.grid[(7, 7)] == row["task"] and sheet.grid[(7, 12)] == 0.5
+    assert sheet.grid[(8, 14)] == "他の人"                          # the other person's row moved down
     with pytest.raises(wp.WorkplanError):
         wp.append_plan("2026-12-05", [row], extra=True)          # no plan yet for that day
