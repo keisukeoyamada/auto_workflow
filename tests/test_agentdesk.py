@@ -105,6 +105,27 @@ def test_gurume_prompt_hands_searches_over_and_admits_failure():
     assert "Agent ツール" in system
 
 
+def test_gurume_prompt_reinterprets_and_caps_searches():
+    system = agentdesk.system_for("gurume")
+    assert f"最大 {askai.MAX_HANDOFFS} 回" in system and "信頼できない" in system and "突き合わせ" in system
+
+
+def test_handoff_guard_denies_after_the_limit():
+    import asyncio
+    guard = askai.handoff_guard(2)
+    call = lambda tool: asyncio.run(guard({"tool_name": tool}, None, None))  # noqa: E731
+    assert call("Agent") == {} and call("Task") == {}
+    assert call("WebSearch") == {}                                   # other tools are not counted
+    denied = call("Agent")
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "検索できなかった" in denied["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_trace_shows_who_is_asked():
+    from nakama import traces
+    assert traces._tool_brief("Agent", {"subagent_type": "websearch", "description": "渋谷 新店"}) == "websearch に依頼: 渋谷 新店"
+
+
 def test_model_choice_is_saved_on_the_thread_and_followups_keep_it(box):
     opus = "claude-opus-5-5"
     t = askai.ask("personal", "比べて", model=opus)

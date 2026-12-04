@@ -3901,7 +3901,7 @@ async function agentDetail(name) {
     <details style="margin-top:6px"><summary>指示を見る（読み取りのみ）</summary><div class="ag-pre">${esc(d.instructions)}${d.local ? "\n\n--- 個別チューニング ---\n" + esc(d.local) : ""}</div>
       <div class="cal-legend">編集は <button class="linkish" data-tab="settings">設定</button> から。</div></details></div>
     <div class="card"><h2>💬 ${esc(d.name)} に質問</h2>
-      <div class="cal-legend">指示とナレッジを前提に 1 回だけ答えます（ファイルは変わりません）。${d.can_call.length ? "検索はウェブ検索エージェント（" + d.can_call.map(esc).join("、") + "）に任せます。" : d.web ? "検索はこのウェブ検索エージェントが担当します（出典 URL 付き）。" : "ほかのエージェントは実行されません。"}</div>
+      <div class="cal-legend">指示とナレッジを前提に 1 回だけ答えます（ファイルは変わりません）。${d.can_call.length ? "ウェブ検索は必要なときだけ " + d.can_call.map(esc).join("、") + " に自動で依頼し、結果はこのエージェントが解釈して返します（依頼は 1 回の質問で最大 2 回）。" : d.web ? "検索はこのウェブ検索エージェントが担当します（出典 URL 付き）。" : "ほかのエージェントは実行されません。"}</div>
       <div class="ask-in" style="margin-top:6px"><textarea id="ag-text" placeholder="${d.shops ? "例: 4 人で歓送迎会、渋谷周辺（人数・場面・エリア・予算・好み）" : "質問を書く"}（Ctrl+Enter で送信）"></textarea>
         <div style="display:flex;flex-direction:column;gap:4px">${askModelSelect("ag-model")}<button class="btn primary" id="ag-go">聞く</button></div></div>
       <div id="ag-thread" style="margin-top:6px"></div></div>
