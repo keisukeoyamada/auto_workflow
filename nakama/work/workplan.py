@@ -349,7 +349,7 @@ def apply_actuals(day: str, values: dict[str, float]) -> dict[str, Any]:
 
 
 def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> dict[str, Any]:
-    """Write new plan rows into the blank rows below the last dated row (one blank row as a separator).
+    """Write new plan rows into the formula-only rows right below the last dated row (no blank row: rule 10).
     extra=True: add rows to a day the member already has (a task that came up during the day). They are INSERTED
     right below the member's last row of that day (rows below shift down), with that row's format and formulas."""
     if not rows:
@@ -372,7 +372,7 @@ def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> di
         start = mine + 1
         _insert_rows(ws, start, len(rows), like=mine)
     else:
-        start = r + 2  # keep one blank row between people / days
+        start = r + 1  # the sheet's rule 10: no blank rows (the rows below the last one are pre-filled formula rows)
     for k in range(len(rows) if not extra else 0):  # every target row must be empty in B..L and N
         rr = start + k
         if any(ws.Cells(rr, c).Value not in (None, "") for c in list(range(2, 13)) + [COLS["who"]]):

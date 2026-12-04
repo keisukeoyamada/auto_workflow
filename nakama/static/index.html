@@ -399,6 +399,10 @@ __NAKAMA_ICON_HEAD__
   #askslot #ask-thread { flex: 1; overflow-y: auto; min-height: 0; max-height: 330px; }
   .ask-files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .ask-files img { max-width: 100%; max-height: 260px; background: #fff; border-radius: 6px; display: block; margin-top: 4px; }
   .ask-file { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 100%; }
+  .wp-tbl input.wp-pc, .wp-tbl input.wp-ph { border: 2px solid var(--accent); }  /* 内容・見込: yours to write */
+  .wp-f.wp-mine input { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+  .wp-f.wp-rule input, .wp-f.wp-rule select { border: 1px dashed var(--line); background: transparent; color: var(--muted); }
+  .wp-key { display: inline-block; padding: 1px 8px; border-radius: 6px; } .wp-key.wp-mine { border: 2px solid var(--accent); } .wp-key.wp-rule { border: 1px dashed var(--line); }
   .wp-tbl .wp-sumrow td { font-weight: 700; border-top: 2px solid var(--line); } .wp-tbl .wp-sumrow td.num { padding-right: 12px; }
   .dp-wrap { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; align-items: start; }
   .dp-right { position: sticky; top: 8px; } .dp-right .card { margin: 0; }
@@ -2057,8 +2061,14 @@ function wpMonthTag(task, day) {  // 「定常運用問い合わせ（202607）�
 }
 function wpAddForm(src) {
   const day = state.wpPlanDate, task = wpMonthTag(src.task || "", day);
-  const f = (k, label, v, w = "160px") => `<label class="cal-legend" style="margin:0;display:flex;flex-direction:column;gap:2px">${label}
-    <input data-wpf="${k}" value="${esc(v ?? "")}" style="width:${w}"></label>`;
+  // the sheet's 記載ルール: the categories and the task name follow the rules (and past rows); 内容 and hours are yours
+  const RULE = { task: "ルール5: 同じ作業は過去と同じ作業名（違うとチケットの新規起票対象になる）",
+    kind: "ルール3: 運用（運用メニュー内・運用工数を計上）／CR／その他", major: "ルール4: 運用は運用メニューシートに合わせる",
+    minor: "ルール4: 運用は運用メニューシートに合わせる", menu: "ルール4: 運用は運用メニューシートに合わせる" };
+  const f = (k, label, v, w = "160px") => { const rule = RULE[k];
+    return `<label class="cal-legend wp-f ${rule ? "wp-rule" : "wp-mine"}" style="margin:0;display:flex;flex-direction:column;gap:2px" title="${esc(rule || "自分で書く欄")}">${label}${rule ? " 📏" : " ✍"}
+    ${k === "kind" ? `<select data-wpf="kind" style="width:${w}">${["運用", "CR", "その他"].concat(v && !["運用", "CR", "その他"].includes(v) ? [v] : []).map(o => `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`
+      : `<input data-wpf="${k}" value="${esc(v ?? "")}" style="width:${w}" ${k === "plan" || k === "actual" ? 'inputmode="decimal" step="0.5"' : ""}>`}</label>`; };
   const exists = state.wpPlan && state.wpPlan.date === day && state.wpPlan.exists;
   document.getElementById("wp-sform").innerHTML = `<div class="card" style="margin:8px 0 0;padding:10px">
     <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
@@ -2066,15 +2076,17 @@ function wpAddForm(src) {
     <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:6px">
       ${f("kind", "作業分類", src.kind, "90px")}${f("major", "大分類", src.major, "120px")}${f("minor", "小分類", src.minor, "120px")}${f("menu", "作業概要", src.menu, "160px")}
       ${f("plan", "見込(h)", src.plan ?? 1, "60px")}${f("actual", "実績(h)", src.actual ?? 0, "60px")}</div>
+    <div class="cal-legend" style="margin:6px 0 0"><span class="wp-key wp-mine">✍ 自分で書く</span> <span class="wp-key wp-rule">📏 記載ルールどおり（候補の値のまま）</span>・工数は 0.5h 単位に丸めます</div>
     <div class="row" style="gap:6px;margin-top:8px">
       <span class="cal-legend" style="margin:0">${esc(wpMd(day))} の${exists ? "行として Excel に直接追加します（予定は書き込み済み）" : "予定の案に加えます（「Excel に書き込む」で一緒に書き込み）"}</span>
       <button class="btn primary" id="wp-sok">${exists ? "✍ Excel に追加" : "＋ 案に加える"}</button><button class="btn" id="wp-scancel">やめる</button></div></div>`;
 }
+function wpHalf(s) { return Math.round((parseFloat(s) || 0) * 2) / 2; }  // rule 6: hours in 0.5h steps
 function wpFormRow() {
   const v = k => document.querySelector(`[data-wpf="${k}"]`)?.value.trim() ?? "";
   if (!v("task")) throw new Error("作業名を書いてください");
   return { kind: v("kind"), major: v("major"), minor: v("minor"), menu: v("menu"), task: v("task"), content: v("content"), flag: "",
-           date: state.wpPlanDate, plan: parseFloat(v("plan")) || 0, actual: parseFloat(v("actual")) || 0 };
+           date: state.wpPlanDate, plan: wpHalf(v("plan")), actual: wpHalf(v("actual")) };
 }
 async function wpFormSubmit() {
   let row; try { row = wpFormRow(); } catch (e) { toast(e.message); return; }
