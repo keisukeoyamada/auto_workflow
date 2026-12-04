@@ -367,6 +367,21 @@ __NAKAMA_ICON_HEAD__
   td.pend, select.pend { box-shadow: inset 0 0 0 2px var(--warn); }
   svg.gantt text { font-family: system-ui, 'Segoe UI', 'Yu Gothic UI', sans-serif; }  /* colours/sizes come from the SVG (white sheet) */
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  /* NAS status card (owner only): gauge + sparkline per metric, then the service list */
+  .sm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .sm-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+  .sm-item .sm-h { display: flex; justify-content: space-between; gap: 6px; font-size: 13px; }
+  .sm-item .sm-v { font-size: 1.3em; font-weight: 600; }
+  .sm-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 4px 0; }
+  .sm-bar i { display: block; height: 100%; background: var(--accent); }
+  .sm-spark { width: 100%; height: 34px; display: block; }
+  .sm-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .sm-svc { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
+  .sm-svc a { font-weight: 600; overflow-wrap: anywhere; }
+  .sm-svc .muted { overflow-wrap: anywhere; }
+  .sm-st { font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); }
+  .sm-st.up { color: #2e7d32; } .sm-st.down { color: #c62828; }
+  @media (max-width: 640px) { .sm-grid { grid-template-columns: 1fr 1fr; } .sm-svc { flex-direction: column; gap: 2px; } }
   input, select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; }
   pre.log { background: var(--code); padding: 12px; border-radius: 8px; overflow: auto; max-height: 75vh; font-size: 12px; margin: 0; }
   .empty { color: var(--muted); padding: 20px; text-align: center; }
@@ -2407,6 +2422,54 @@ function renderPersonal() {
   if (on.length) loadMobile().then(changed => { if (changed && state.tab === "personal") renderPersonal(); });
   if (!GUEST_TABS.length) homeCoreLoad();
   loadPrivateMcp();
+  if (f.sysmon && !GUEST_TABS.length) loadSysmon(); else smStop();
+}
+// NAS status card: owner only, drawn with inline SVG. Polls only while the Personal home is showing; a failure
+// leaves the rest of the page alone.
+let smTimer = null;
+const smStop = () => { clearTimeout(smTimer); smTimer = null; };
+const smBytes = n => n == null ? "—" : n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.round(n / 1024) + " KB";
+const smRate = n => n == null ? "—" : smBytes(n) + "/s";
+function smSpark(vals, max) {
+  const v = vals.map(x => x == null ? null : Number(x)), top = max || Math.max(1, ...v.filter(x => x != null));
+  if (v.filter(x => x != null).length < 2) return '<svg class="sm-spark" viewBox="0 0 100 30"></svg>';
+  const pts = v.map((x, i) => x == null ? null : `${(i / (v.length - 1) * 100).toFixed(1)},${(29 - Math.min(1, x / top) * 28).toFixed(1)}`).filter(Boolean);
+  return `<svg class="sm-spark" viewBox="0 0 100 30" preserveAspectRatio="none" role="img"><polyline points="${pts.join(" ")}"/></svg>`;
+}
+function smItem(label, text, pct, series, max) {
+  return `<div class="sm-item"><div class="sm-h"><span>${esc(label)}</span><span class="sm-v">${esc(text)}</span></div>` +
+    (pct == null ? "" : `<div class="sm-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>`) + smSpark(series, max) + "</div>";
+}
+function smHtml(d) {
+  const L = d.latest || {}, H = d.history || [], pc = x => x == null ? "—" : x.toFixed(1) + " %";
+  const load = L.load ? `ロード ${L.load.map(x => x.toFixed(2)).join(" / ")}` : "";
+  const items = [
+    smItem("CPU", pc(L.cpu), L.cpu, H.map(h => h.cpu), 100),
+    smItem("メモリ", pc(L.mem), L.mem, H.map(h => h.mem), 100),
+    ...(L.disks || []).map(k => smItem("ディスク " + k.label, k.pct == null ? "不明" : `${k.pct.toFixed(0)} % （${smBytes(k.used)} / ${smBytes(k.total)}）`, k.pct, [], 100)),
+    smItem("LAN 下り", smRate(L.rx), null, H.map(h => h.rx)),
+    smItem("LAN 上り", smRate(L.tx), null, H.map(h => h.tx)),
+  ].join("");
+  const svcs = d.services || [], st = { up: "稼働中", down: "停止", unknown: "不明" };
+  const rows = svcs.map(s => `<div class="sm-svc">${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.name)}</a>` : `<span>${esc(s.name)}</span>`}
+    ${s.status ? `<span class="sm-st ${esc(s.status)}">${st[s.status] || "不明"}</span>` : ""}<span class="muted">${esc(s.description || "")}</span></div>`).join("");
+  return `<div class="card"><h2>🖥 NAS の状態</h2>${d.error ? `<div class="muted">一部の値を取得できません（${esc(d.error)}）</div>` : ""}
+    <div class="sm-grid">${items}</div>${load ? `<div class="muted" style="margin-top:6px">${esc(load)}</div>` : ""}</div>
+    <div class="card"><h2>🔗 サービス一覧</h2>${rows || '<div class="empty" style="text-align:left">config/services.json に登録すると表示されます（使い方タブ参照）。</div>'}</div>`;
+}
+async function loadSysmon() {
+  smStop();
+  if (state.tab !== "personal") return;
+  let d = null;
+  try { d = await api("/api/sysmon"); } catch (e) { /* card just stays absent */ }
+  if (state.tab !== "personal") return;
+  if (d) {
+    let el = document.getElementById("sysmon-box");
+    if (!el) { el = document.createElement("div"); el.id = "sysmon-box"; document.getElementById("main").appendChild(el); }
+    el.innerHTML = smHtml(d);
+  }
+  smStop();  // a re-render may have started another poll meanwhile: keep only one timer
+  smTimer = setTimeout(loadSysmon, Math.max(5, (d && d.interval) || 15) * 1000);
 }
 // Private Gmail / Calendar card: owner only; while any gate is closed only a one-line 「無効：理由」 is drawn.
 // Recent subjects / event titles are shown here only (owner only, never logged). A failure here never touches the rest of the page.

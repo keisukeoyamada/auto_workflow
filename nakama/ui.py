@@ -355,7 +355,8 @@ def overview(samples: bool = True) -> dict:
         "version": build_info() | {"check": deploy_check()},
         "features": {"credit": spaces.feature_on("credit", fleet.credit),
                      "rongo": spaces.feature_on("rongo", fleet.rongo),
-                     "kaji": spaces.feature_on("kaji", fleet.kaji)},
+                     "kaji": spaces.feature_on("kaji", fleet.kaji),
+                     "sysmon": spaces.feature_on("sysmon", fleet.sysmon)},
         **spaces.info(),
         "family_devreq": family_devreq(),
         "queues": _queues(fleet, samples),
@@ -3334,6 +3335,9 @@ class _Handler(BaseHTTPRequestHandler):
             from .personal import rongo
             who = self._role() or "owner"
             self._dispatch(lambda: rongo.status(q.get("id", ""), user=who, people=self._readers()))
+        elif url.path == "/api/sysmon":  # owner only (not in GUEST_TAB_APIS); 404 while sysmon is off
+            from . import sysmon
+            self._dispatch(sysmon.view)
         elif url.path == "/api/private-mcp":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
             from .personal import private_mcp
             self._dispatch(private_mcp.status)
@@ -3958,6 +3962,12 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765, background: bool = False
     url = f"http://localhost:{port}/"
     log.info("Nakama UI: %s", url)
     threading.Thread(target=_warm_wbs, daemon=True).start()
+    try:
+        from . import sysmon
+
+        sysmon.start()  # NAS metrics sampler (does nothing unless fleet.yaml sysmon.enabled)
+    except Exception:  # noqa: BLE001 - never stop the dashboard for this
+        log.exception("sysmon could not start")
     userstore.start_daily_purge()  # family chat / notes older than 90 days: at start and then daily
     if open_browser and _tab_recently_open():
         log.info("a dashboard tab was active %ss ago; not opening another one", int(time.time() - UI_SEEN_FILE.stat().st_mtime))

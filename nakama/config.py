@@ -93,6 +93,7 @@ class Fleet:
     credit: dict[str, Any] = field(default_factory=dict)  # credit card statement split tab (off by default)
     rongo: dict[str, Any] = field(default_factory=dict)  # the Analects, one chapter a day (off by default)
     kaji: dict[str, Any] = field(default_factory=dict)  # household chore whiteboard (off by default)
+    sysmon: dict[str, Any] = field(default_factory=dict)  # NAS metrics + service list card on the Personal home (off by default; nakama/sysmon.py)
     devreq: dict[str, Any] = field(default_factory=dict)  # 要望 tab: triage (requirements by Claude, off by default)
     private_mcp: dict[str, Any] = field(default_factory=dict)  # private Gmail/Calendar cards (off by default; nakama/personal/private_mcp.py)
     ui_users: dict[str, Any] = field(default_factory=dict)  # display name / colour per login (owner, guest)
@@ -175,6 +176,7 @@ def load_fleet(path: Path | None = None) -> Fleet:
         credit=raw.get("credit") or {},
         rongo=raw.get("rongo") or {},
         kaji=raw.get("kaji") or {},
+        sysmon=raw.get("sysmon") or {},
         devreq=raw.get("devreq") or {},
         private_mcp=raw.get("private_mcp") or {},
         ui_users=raw.get("ui_users") or {},
