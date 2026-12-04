@@ -200,6 +200,28 @@ agents:
     trigger_paths: [workspace/memos]
     writes: [workspace/kikitori, workspace/memos, workspace/reports]
 
+  gurume:
+    enabled: true
+    model: claude-sonnet-5-5     # picks from the owner's own shop list -> smaller model is enough
+    effort: low
+    schedule: []                 # asked from the dashboard (エージェント tab); it never runs by itself
+    max_turns: 10
+    max_budget_usd: 0.30
+    environment: private         # personal data (the shop list): never part of the work side
+    can_call: [websearch]        # no web tools of its own: searches are handed to websearch (allow-list)
+    writes: []                   # read-only: shop-list changes are proposed, the owner applies them on screen
+
+  websearch:
+    enabled: true
+    model: claude-sonnet-5-5     # looks things up and summarises with source URLs
+    effort: low
+    schedule: []                 # never runs by itself: called by gurume, or asked from the エージェント tab
+    max_turns: 6                 # caps the number of searches per request
+    max_budget_usd: 0.20
+    environment: private         # outside searches are never made for the work side
+    web: true                    # the only agent holding WebSearch / WebFetch; no file / mail / knowledge writes
+    writes: []
+
   zuhan:
     enabled: true
     model: claude-opus-5-5       # reading a model slide + laying out a schedule -> highest care

@@ -3259,6 +3259,15 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/memoreview/session":
             from .work import memoreview
             self._dispatch(lambda: memoreview.get(q.get("id", "")))
+        elif url.path == "/api/agents":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
+            from . import agentdesk
+            self._dispatch(agentdesk.listing)
+        elif url.path == "/api/agents/detail":
+            from . import agentdesk
+            self._dispatch(lambda: agentdesk.detail(q.get("name", "")))
+        elif url.path == "/api/shops":  # owner only (personal data)
+            from . import shops
+            self._dispatch(shops.listing)
         elif url.path == "/api/askai/thread":
             from . import askai
             self._dispatch(lambda: askai.get(q.get("id", ""), guest=self._role() == "guest"))
@@ -3717,12 +3726,28 @@ class _Handler(BaseHTTPRequestHandler):
             if self._role() == "guest":
                 self._send(403, {"error": "forbidden for this login"})
             elif sub == "ask":
-                self._dispatch(lambda: askai.ask(str(body.get("space", "")), str(body.get("text", "")), tid))
+                self._dispatch(lambda: askai.ask(str(body.get("space", "")), str(body.get("text", "")), tid,
+                                                 model=str(body.get("model", ""))))
             elif sub == "update":
                 self._dispatch(lambda: askai.update(tid, saved=body.get("saved"), shared=body.get("shared"),
                                                     title=None if body.get("title") is None else str(body["title"])))
             elif sub == "delete":
                 self._dispatch(lambda: askai.delete(tid))
+            else:
+                self._send(404, {"error": "not found"})
+        elif url.path.startswith(("/api/agents/", "/api/shops/")):  # owner only (the guest is refused here and by _guard)
+            from . import agentdesk, shops
+            if self._role() == "guest":
+                self._send(403, {"error": "forbidden for this login"})
+            elif url.path == "/api/agents/ask":
+                self._dispatch(lambda: agentdesk.ask(str(body.get("name", "")), str(body.get("text", "")),
+                                                     str(body.get("id", "")), str(body.get("model", ""))))
+            elif url.path == "/api/shops/add":
+                self._dispatch(lambda: shops.add(dict(body)))
+            elif url.path == "/api/shops/update":
+                self._dispatch(lambda: shops.update(str(body.get("id", "")), dict(body)))
+            elif url.path == "/api/shops/delete":
+                self._dispatch(lambda: shops.delete(str(body.get("id", ""))))
             else:
                 self._send(404, {"error": "not found"})
         elif url.path == "/api/workplan/apply_gaps":

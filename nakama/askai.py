@@ -27,7 +27,8 @@ from .config import WORKSPACE_DIR
 DIR = WORKSPACE_DIR / "askai"
 SPACES = ("work", "personal", "family")
 WEB_SPACES = frozenset({"personal", "family"})
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-5"   # the default (unchanged); another model is used only when the owner picks it
+MODELS = {"claude-sonnet-5-5": "Sonnet（標準）", "claude-opus-5-5": "Opus（高性能・コスト高め）"}
 MAX_INPUT = 2000      # characters per question
 HISTORY_TURNS = 8     # earlier turns given to the model
 RECENT = 5            # unsaved threads shown on the home
@@ -106,9 +107,10 @@ def listing(space: str, guest: bool = False) -> dict[str, Any]:
         if t.get("space") == space and _visible(t, guest):
             rows.append(t)
     rows.sort(key=lambda t: t.get("updated", ""), reverse=True)
-    head = lambda t: {k: t.get(k) for k in ("id", "title", "status", "saved", "shared", "updated", "created")} | {  # noqa: E731
-        "turns": len(t.get("turns") or []), "files": len(t.get("files") or []), "question": ((t.get("turns") or [{}])[0].get("text") or "")[:120]}
-    return {"space": space, "web": space in WEB_SPACES, "max_input": MAX_INPUT,
+    head = lambda t: {k: t.get(k) for k in ("id", "title", "status", "saved", "shared", "updated", "created", "agent")} | {  # noqa: E731
+        "model": t.get("model") or MODEL, "turns": len(t.get("turns") or []), "files": len(t.get("files") or []),
+        "question": ((t.get("turns") or [{}])[0].get("text") or "")[:120]}
+    return {"space": space, "web": space in WEB_SPACES, "max_input": MAX_INPUT, "models": MODELS, "model": MODEL,
             "saved": [head(t) for t in rows if t.get("saved")],
             "recent": [head(t) for t in rows if not t.get("saved")][:RECENT]}
 
@@ -120,22 +122,32 @@ def get(tid: str, guest: bool = False) -> dict[str, Any]:
     return t
 
 
-def ask(space: str, text: str, tid: str = "", by: str = "owner") -> dict[str, Any]:
-    """Add a question (new thread, or a follow-up) and start answering it in the background."""
+def ask(space: str, text: str, tid: str = "", by: str = "owner", model: str = "", agent: str = "") -> dict[str, Any]:
+    """Add a question (new thread, or a follow-up) and start answering it in the background.
+
+    model: one of MODELS (empty = the thread's model, or the default for a new thread). A follow-up keeps the
+    thread's model unless another is picked. agent: a question to one agent (instructions + knowledge, no tools).
+    """
     text = (text or "").strip()
     if not text:
         raise AskError("質問を書いてください")
     if len(text) > MAX_INPUT:
         raise AskError(f"質問は {MAX_INPUT} 文字までです")
+    if model and model not in MODELS:
+        raise AskError("使えないモデルです")
     with _lock:
         if tid:
             t = _read(tid)
             if t.get("status") == "thinking":
                 raise AskError("前の質問に回答中です。終わってから続けてください")
+            if model:
+                t["model"] = model
         else:
             now = datetime.now()
             t = {"id": f"a{now:%Y%m%d%H%M%S}{secrets.token_hex(2)}", "space": _space(space), "title": text[:40],
-                 "turns": [], "saved": False, "shared": False, "created": _now(), "by": by}
+                 "turns": [], "saved": False, "shared": False, "created": _now(), "by": by, "model": model or MODEL}
+            if agent:
+                t["agent"] = agent
         t["turns"].append({"role": "user", "text": text, "at": _now()})
         t.update(status="thinking", error="", updated=_now())
         _write(t)
@@ -146,7 +158,8 @@ def ask(space: str, text: str, tid: str = "", by: str = "owner") -> dict[str, An
 def _answer(tid: str) -> None:
     t = _read(tid)
     try:
-        reply, cost = answer(t["space"], t["turns"], tid)
+        extra = {k: v for k, v in (("model", t.get("model") or MODEL), ("agent", t.get("agent") or "")) if v and v != MODEL}
+        reply, cost = answer(t["space"], t["turns"], tid, **extra)  # only a non-default model / an agent is passed on
         err = ""
     except Exception as exc:  # noqa: BLE001 - the thread shows the error, the server keeps running
         reply, cost, err = "", 0.0, f"回答できませんでした: {exc}"
@@ -162,7 +175,8 @@ def _answer(tid: str) -> None:
     if cost:
         try:
             from .state import record_cost
-            record_cost("askai", datetime.now(), cost, 1, bool(err))
+            # an agent's question is booked to that agent (a hand-off's cost is inside its caller's total)
+            record_cost(t.get("agent") or "askai", datetime.now(), cost, 1, bool(err))
         except Exception:  # noqa: BLE001
             pass
 
@@ -194,7 +208,7 @@ def file_path(tid: str, name: str, guest: bool = False) -> Path:
     return p
 
 
-def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "") -> tuple[str, float]:
+def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "", model: str = MODEL, agent: str = "") -> tuple[str, float]:
     from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
 
     from .config import load_fleet
@@ -205,12 +219,30 @@ def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "") -> tupl
     tools = (list(WEB_TOOLS) if web else []) + (askai_out.OUT_TOOLS if tid else [])
     system = SYSTEM + (WEB_NOTE if web else WORK_NOTE) + (OUT_NOTE if tid else "")
     servers = {"out": askai_out.mcp_server(askai_out.files_dir(DIR, tid), lambda p: _record_file(tid, p))} if tid else {}
+    subagents, agent_turns = None, 1
+    if agent:  # a question to one agent: its instructions + knowledge; no file tools, nothing is written or run
+        from claude_agent_sdk import AgentDefinition
+
+        from . import agentdesk
+        from .config import load_fleet as _fleet
+        spec = _fleet().agents[agent]
+        system, tools, servers, web = agentdesk.system_for(agent), [], {}, False
+        if spec.web and space in WEB_SPACES:  # the search agent itself: web search / fetch only
+            tools, agent_turns = list(WEB_TOOLS), spec.max_turns
+        called = agentdesk.callable_agents(agent) if space in WEB_SPACES else []
+        if called:  # hand-off: only the allow-listed agents, each with only its own tools (gurume holds no web tools)
+            tools, agent_turns = ["Agent"], spec.max_turns
+            subagents = {c: AgentDefinition(description=agentdesk.role_of(c), prompt=agentdesk.subagent_prompt(c),
+                                            tools=list(WEB_TOOLS), model=_fleet().agents[c].model) for c in called}
+    model = model if model in MODELS else MODEL
 
     async def run() -> tuple[str, float]:
         with tempfile.TemporaryDirectory() as empty:  # an empty working directory: no files to read
-            options = ClaudeAgentOptions(model=MODEL, system_prompt=system, tools=tools, allowed_tools=tools,
+            allowed = tools + (["Task"] if subagents else [])
+            options = ClaudeAgentOptions(model=model, system_prompt=system, tools=tools, allowed_tools=allowed, agents=subagents,
                                          permission_mode="dontAsk", cwd=empty, setting_sources=[],
-                                         strict_mcp_config=True, mcp_servers=servers, max_turns=16 if (web or tid) else 1,
+                                         strict_mcp_config=True, mcp_servers=servers,
+                                         max_turns=agent_turns if agent else (16 if (web or tid) else 1),
                                          extra_args={"no-session-persistence": None})
             text, cost = "", 0.0
             async for msg in query(prompt=_prompt(turns), options=options):
