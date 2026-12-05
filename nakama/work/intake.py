@@ -152,8 +152,17 @@ def _write_wbs(path: Path, rows: list[dict[str, str]]) -> None:
     ws.append(WBS_HEADER)
     for c in ws[1]:
         c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="DDEBF7")
+    try:  # the owner's name as 担当, so the rows show as "mine" in the WBS tab
+        from .wbs import owner_aliases
+        owner = (owner_aliases() or [""])[-1]  # the owner's name when set (else the 自分 alias)
+    except Exception:  # noqa: BLE001
+        owner = ""
+    day = lambda s: date.fromisoformat(s) if s else None  # noqa: E731 - real dates, not text
     for r in rows:
-        ws.append([r["no"], r["title"], "", r["start"], r["end"], "未着手", r["deliverable"], ""])
+        ws.append([r["no"], r["title"], owner, day(r["start"]), day(r["end"]), "未着手", r["deliverable"], ""])
+    for row in ws.iter_rows(min_row=2, min_col=4, max_col=5):
+        for c in row:
+            c.number_format = "yyyy/mm/dd"
     for col, width in zip("ABCDEFGH", (8, 40, 10, 12, 12, 10, 30, 20)):
         ws.column_dimensions[col].width = width
     log_ws = wb.create_sheet("変更履歴")
