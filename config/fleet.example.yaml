@@ -269,6 +269,12 @@ agents:
   #   disallowed_tools: ["mcp__gmail__send_email"]   # block risky MCP tools explicitly
   #   web: true                      # allow WebSearch / WebFetch (default: false)
 
+# 仕事を投げる（Work > ダッシュボード）: 依頼文を貼ると Claude が段取りし、<root>/<YYYYMMDD>_<作業名>/ に
+# README.md・CLAUDE.md を作り、ToDo ノートにタスク、長い仕事は <作業名>_WBS.xlsx（WBS タブに出る）も作る
+# intake:
+#   root: "C:/path/to/vault/work"   # 作業フォルダを作る場所（WBS タブが探す Vault の下にすると WBS も一覧に出る）
+#   model: claude-opus-5-5
+
 # 改善ループ（設定 > 改善ループ）: タブの利用履歴（workspace/usage/、日時とタブ id だけ）から数日ごとに改善案を作り、
 # エスカレ欄で評価を依頼。評価は次の案と間隔に反映、「採用」は要望に起票。既定で有効（止めるときは enabled: false）
 # improve:

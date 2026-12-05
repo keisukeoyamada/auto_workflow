@@ -3254,6 +3254,15 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/playbook":
             from . import playbooks
             self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
+        elif url.path == "/api/intake":  # 仕事を投げる: recent throws (newest first) and whether the folder root is set
+            from .work import intake
+            def _intake_view():
+                try:
+                    base, err = str(intake.root()), ""
+                except intake.IntakeError as exc:
+                    base, err = "", str(exc)
+                return {"items": intake.load()[-15:][::-1], "root": base, "error": err}
+            self._dispatch(_intake_view)
         elif url.path == "/api/improve":  # 改善ループ: the cycles, the loop's settings and the usage of the period
             from . import improve, usage
             def _improve_view():
@@ -3774,6 +3783,15 @@ class _Handler(BaseHTTPRequestHandler):
                 self._dispatch(lambda: shops.delete(str(body.get("id", ""))))
             else:
                 self._send(404, {"error": "not found"})
+        elif url.path == "/api/intake/throw":
+            from .work import intake
+            self._dispatch(lambda: intake.throw(str(body.get("text", ""))))
+        elif url.path == "/api/intake/append":
+            from .work import intake
+            self._dispatch(lambda: intake.append(str(body.get("id", "")), str(body.get("text", ""))))
+        elif url.path == "/api/intake/open":
+            from .work import intake
+            self._dispatch(lambda: intake.open_folder(str(body.get("id", "")), str(body.get("app", "vscode"))))
         elif url.path == "/api/usage":  # one tab visit (owner only: guests are refused before this)
             from . import usage
             self._dispatch(lambda: {"ok": usage.record(str(body.get("tab", "")), str(body.get("space", "")))})

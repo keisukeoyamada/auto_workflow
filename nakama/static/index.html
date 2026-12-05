@@ -396,6 +396,7 @@ __NAKAMA_ICON_HEAD__
   .kj-histbox[open] > summary::marker { content: "▾ "; }
   /* askai: AI に聞く / 調べ物 */
   .home-top { display: flex; gap: 16px; align-items: stretch; margin-bottom: 16px; } .home-top > .tiles { margin: 0; flex: none; }
+  #intakecard textarea { min-height: 64px; } .intake-item { border-top: 1px solid var(--line); padding: 6px 0; } .intake-item summary { cursor: pointer; list-style: none; } .intake-item summary .btn { padding: 2px 8px; }
   #askslot { flex: 1; min-width: 0; display: none; } #askslot:has(#askhost) { display: block; }
   #askslot #askhost { padding: 0; height: 100%; } #askslot #askhost > .card { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; margin: 0; }
   #askslot #ask-thread { flex: 1; overflow-y: auto; min-height: 0; max-height: 330px; }
@@ -1766,6 +1767,7 @@ function renderHome() {
       ${tile("WBS の転記待ち", o.checks.wbs_pending, "wbs")}
       ${tile("🛠 システム改善要望", o.checks.devreq_open, "devreq")}` : ""}
     </div><div id="askslot"></div></div>
+    ${intakeCard()}
     ${recentTabsHtml()}
     <div class="card" id="briefcard"><details ${store.get("briefOpen") === "1" ? "open" : ""} id="brief-details"><summary><strong>☀️ 今日のブリーフ</strong>
       <span class="cal-legend" id="brief-date" style="display:inline;margin-left:8px"></span>
@@ -1801,6 +1803,7 @@ function renderHome() {
       <div class="card" style="grid-area:recent"><h2>最新レポート</h2><div id="recent" class="md">${state.cache.recent || '<div class="empty">読み込み中…</div>'}</div></div>
     </div>`;
   askDock();
+  loadIntake();
   if (isMobile()) mobilizeHome(o);
   fillCalendar("calstrip", calendarStrip).then(() => setMobileSummary("cal", state.calSummary));
   loadNotifications();
@@ -5999,6 +6002,67 @@ async function renderImprove() {
     } catch (e) { toast(e.message); }
   });
 }
+// 📥 仕事を投げる (Work dashboard): a new piece of work -> folder + README / CLAUDE.md, ToDo, WBS for long work
+function intakeCard() {
+  return `<div class="card" id="intakecard"><div class="nhead"><h2 style="margin:0">📥 仕事を投げる</h2>
+      <span class="cal-legend" style="display:inline;margin:0 0 0 8px">依頼文を貼ると、日付と作業名でフォルダを作り、タスクと（長い仕事なら）WBS も作ります</span>
+      <span style="margin-left:auto"></span><button class="btn" data-intakeopen="" data-app="explorer" title="作業フォルダの置き場所をエクスプローラーで開く">📂</button>
+      <button class="btn" data-intakeopen="" data-app="vscode" title="作業フォルダの置き場所を VS Code で開く">VS Code</button></div>
+    <div class="ask-in" style="margin-top:8px"><textarea id="intake-text" placeholder="メール・チャットの依頼をそのまま貼る（Ctrl+Enter で投げる）">${esc(state.intakeDraft || "")}</textarea>
+      <div style="display:flex;flex-direction:column;gap:4px"><button class="btn primary" id="intake-go">投げる</button></div></div>
+    <div id="intake-list" style="margin-top:6px">${state.cache.intake || ""}</div></div>`;
+}
+function intakeItemHtml(it) {
+  const p = it.plan || {}, when = esc(it.at.slice(5).replace("T", " ").replace("-", "/"));
+  if (it.status === "running") return `<div class="intake-item"><span class="pill running">段取り中…</span> <span class="cal-legend" style="display:inline">${when}</span> ${esc(it.text.slice(0, 60))}</div>`;
+  if (it.status === "error") return `<div class="intake-item"><span class="pill off">失敗</span> <span class="cal-legend" style="display:inline">${when}</span> ${esc(it.error || "")}<div class="cal-legend" style="margin:2px 0 0">${esc(it.text.slice(0, 80))}</div></div>`;
+  return `<details class="intake-item"><summary><b>${esc(p.name || "")}</b> <span class="cal-legend" style="display:inline">${when}${p.due ? "・〆" + esc(p.due.slice(5).replace("-", "/")) : ""}</span>
+      ${it.wbs_file ? '<span class="pill">WBS</span>' : ""}${(it.tasks_added || []).length ? `<span class="pill ok">タスク ${it.tasks_added.length}</span>` : ""}
+      <span style="float:right"><button class="btn" data-intakeopen="${esc(it.id)}" data-app="vscode" title="この作業フォルダを VS Code で開く（Claude Code で続きを）">VS Code</button>
+      <button class="btn" data-intakeopen="${esc(it.id)}" data-app="explorer" title="エクスプローラーで開く">📂</button></span></summary>
+    <div class="md" style="margin:6px 0">${esc(p.summary || "")}</div>
+    <div class="cal-legend" style="margin:0">📁 ${esc(it.folder || "")}</div>
+    ${(it.tasks_added || []).length ? `<div class="cal-legend" style="margin:4px 0 0">タスク（ノートの ASAP に追加）: ${it.tasks_added.map(esc).join("・")} <a href="#tasks" data-tab="tasks">タスクへ</a></div>` : ""}
+    ${it.note_error ? `<div class="cal-legend" style="margin:4px 0 0;color:var(--warn)">タスクは追加できませんでした: ${esc(it.note_error)}</div>` : ""}
+    ${it.wbs_file ? `<div class="cal-legend" style="margin:4px 0 0">WBS（${(p.wbs || []).length} 行）: ${esc(it.wbs_file.split(/[\\/]/).pop())} <a href="#wbs" data-tab="wbs">WBS タブへ</a></div>` : ""}
+    ${(it.notes || []).map(n => `<div class="cal-legend" style="margin:4px 0 0">追記 ${esc(n.at.slice(5).replace("T", " "))}: ${esc(n.text.slice(0, 120))}</div>`).join("")}
+    <div class="row" style="gap:6px;margin-top:6px"><input data-intakenote="${esc(it.id)}" placeholder="追記（README.md の「追記」に足す。Enter）" style="flex:1"></div></details>`;
+}
+async function loadIntake() {
+  let d; try { d = await api("/api/intake"); } catch { return; }
+  const card = document.getElementById("intakecard");
+  if (!d.root) { if (card) card.style.display = "none"; return; }   // not set up on this server (fleet.yaml intake.root)
+  const html = (d.items || []).slice(0, 8).map(intakeItemHtml).join("") || '<div class="empty" style="text-align:left">まだありません</div>';
+  state.cache.intake = html;
+  const el = document.getElementById("intake-list");
+  if (el && el.dataset.last !== html) {
+    const open = [...el.querySelectorAll("details[open] [data-intakenote]")].map(x => x.dataset.intakenote);
+    el.innerHTML = html; el.dataset.last = html;
+    open.forEach(id => { const x = el.querySelector(`[data-intakenote="${id}"]`); if (x) x.closest("details").open = true; });
+  }
+  clearTimeout(state.intakeTimer);
+  if ((d.items || []).some(x => x.status === "running")) state.intakeTimer = setTimeout(() => { if (state.tab === "home") loadIntake(); }, 4000);
+}
+async function intakeThrow() {
+  const ta = document.getElementById("intake-text"), text = ta.value.trim(); if (!text) return;
+  try { await api("/api/intake/throw", { text }); ta.value = ""; state.intakeDraft = ""; toast("段取り中です（30 秒〜1 分）"); loadIntake(); }
+  catch (e) { toast(e.message); }
+}
+document.addEventListener("input", e => { if (e.target.id === "intake-text") state.intakeDraft = e.target.value; });
+document.addEventListener("keydown", async e => {
+  if (e.target.id === "intake-text" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); intakeThrow(); }
+  if (e.target.dataset && e.target.dataset.intakenote && e.key === "Enter" && !e.isComposing && e.target.value.trim()) {
+    try { await api("/api/intake/append", { id: e.target.dataset.intakenote, text: e.target.value.trim() }); e.target.value = ""; toast("README.md に追記しました"); loadIntake(); }
+    catch (er) { toast(er.message); }
+  }
+});
+document.addEventListener("click", async e => {
+  if (e.target.id === "intake-go") { intakeThrow(); return; }
+  const b = e.target.closest("[data-intakeopen]"); if (!b) return;
+  e.preventDefault();
+  try { const r = await api("/api/intake/open", { id: b.dataset.intakeopen, app: b.dataset.app }); toast(`開きました: ${r.opened.split(/[\\/]/).pop()}`); }
+  catch (er) { toast(er.message); }
+});
 // ⏰ 後でリマインド: a dated reminder (shown in エスカレ from that day) that links back to the tab
 async function remindLater(tabId) {
   const t = TABS.find(x => x.id === tabId) || { label: tabId };
