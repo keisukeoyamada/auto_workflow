@@ -736,6 +736,18 @@ __NAKAMA_ICON_HEAD__
     #chatlog { overscroll-behavior: contain; }
     body.chat-open { overflow: hidden; }
   }
+  /* phone: the chat panel sits above the bottom nav (shared --bnav-h); only the log scrolls, input + send stay visible */
+  :root { --bnav-h: 56px; }
+  @media (max-width: 640px) {
+    body.mob #chatpanel { top: 0; bottom: auto; width: 100vw; min-width: 0; box-sizing: border-box;
+      height: calc(100vh - var(--bnav-h) - env(safe-area-inset-bottom, 0px));
+      height: calc(var(--vvh, 100dvh) - var(--bnav-h) - env(safe-area-inset-bottom, 0px)); }
+    body.mob.kbd #chatpanel { height: var(--vvh, 100dvh); }  /* soft keyboard up: bottom nav is covered anyway */
+    #chatpanel .chead, #chatpanel .cfoot { flex-shrink: 0; }
+    #chatlog { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+    #chatpanel .cfoot textarea { min-height: 56px; max-height: 30vh; }
+    #chatpanel .cfoot .btn { flex-shrink: 0; min-height: 44px; min-width: 44px; }
+  }
   /* narrow portrait phones: header buttons get their own row above the tabs (no overlap); tabs scroll sideways */
   @media (max-width: 480px) {
     header { position: static; width: auto; justify-content: flex-end; gap: 10px; box-sizing: border-box;
@@ -7159,6 +7171,15 @@ function fabAnchor(panel, btn) {
       $("gmemo-text").value = row.firstChild.textContent; $("gmemo-cancel").style.display = ""; $("gmemo-text").focus();
     }
   });
+})();
+// phone: keep the chat panel inside the visible area (soft keyboard / address bar) via visualViewport
+(function () {
+  const vv = window.visualViewport; if (!vv) return;
+  const fit = () => {
+    document.documentElement.style.setProperty("--vvh", vv.height + "px");
+    document.body.classList.toggle("kbd", window.innerHeight - vv.height > 120);
+  };
+  vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
 })();
 </script>
 </body>
