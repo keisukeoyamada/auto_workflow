@@ -3304,6 +3304,9 @@ class _Handler(BaseHTTPRequestHandler):
             from . import cronja, devimpl, devtriage
             devimpl.ingest()  # the devbox's finished work shows up on the next look
             devimpl.check_prs()  # merged PRs -> 完了 (GitHub public API, at most every 10 minutes)
+            if not guest:
+                from . import mcp_survey
+                mcp_survey.save()  # the MCP survey memo lands on its request (owner only; no-op once saved)
             self._dispatch(lambda: {"requests": devreq.with_turns(devreq.for_family() if guest else devreq.load()),
                                     "implement": {} if guest else devimpl.status()
                                     | {"schedule_ja": cronja.describe(devimpl.schedule())},

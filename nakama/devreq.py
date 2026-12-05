@@ -14,6 +14,7 @@ Stored in workspace/dev/requests.json (git-ignored):
   triage = the requirements Claude wrote (devtriage.py): {summary, size, questions, spec, hash, at}
   turns = [{n, questions, answers, asked, answered}] deep-dive Q&A, one entry per round trip (Claude asks, the owner
   answers = 1 turn). Rows saved before this have none: turns() reads their triage questions + instruction as turn 1.
+  research = a research memo (owner only, never sent to the guest login; shown in the row's detail form)
   impl = what the devbox did (devimpl.py): {state: queued|pr|merged|closed|failed, number, url, error, at}
 """
 from __future__ import annotations
@@ -58,7 +59,7 @@ def _save(rows: list[dict[str, Any]]) -> None:
 
 def for_family(rows: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """What the guest login may see: family requests only."""
-    return [{k: v for k, v in r.items() if k != "attachments"}
+    return [{k: v for k, v in r.items() if k not in ("attachments", "research")}
             for r in (load() if rows is None else rows) if r.get("family")]
 
 
@@ -158,6 +159,20 @@ def update(rid: str, status: str | None = None, note: str | None = None,
         row["family"] = bool(family)
     row["updated"] = datetime.now().isoformat(timespec="minutes")
     _save(rows)
+    return row
+
+
+def set_research(rid: str, memo: str) -> dict[str, Any]:
+    """Store a research memo (owner only: for_family drops it). Rewriting identical text changes nothing."""
+    rows = load()
+    row = next((r for r in rows if r["id"] == rid), None)
+    if row is None:
+        raise ValueError(f"unknown request: {rid}")
+    memo = str(memo)[:8000]
+    if row.get("research") != memo:
+        row["research"] = memo
+        row["updated"] = datetime.now().isoformat(timespec="minutes")
+        _save(rows)
     return row
 
 

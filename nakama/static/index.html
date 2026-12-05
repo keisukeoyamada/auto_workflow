@@ -3032,6 +3032,7 @@ async function renderDevreqInner() {
 function dqEditor(x, r) {  // the open-row detail form (instruction / change / PR / usage / note); one is on screen at a time
   return `${(x.impl || {}).state === "failed" && x.impl.detail ? `<div style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--bad);border-radius:10px"><div class="cal-legend" style="margin:0 0 4px;font-weight:600;color:var(--bad)">devbox の最後の指摘（${esc(x.impl.error || "")}）</div><pre style="white-space:pre-wrap;margin:0;font-size:12px">${esc(x.impl.detail)}</pre></div>` : ""}
           ${dqTurns(x, r)}${dqSpec(x)}
+          ${x.research && !r.guest ? `<details open style="margin:0 0 10px"><summary class="cal-legend" style="font-weight:600">調査メモ</summary><pre style="white-space:pre-wrap;margin:4px 0 0;font-size:12px">${esc(x.research)}</pre></details>` : ""}
           <div class="cal-legend" style="margin:0 0 2px;font-weight:600">${r.guest ? "指示・メモへの返信" : "あなたの指示"}（Claude はここを最優先で読む）</div><textarea id="dq-instr" style="min-height:50px">${esc(x.instruction || "")}</textarea>
           <div class="cal-legend" style="margin:6px 0 2px">変更内容（どう修正したか）</div><textarea id="dq-change" style="min-height:70px">${esc(x.change || "")}</textarea>
           <div class="cal-legend" style="margin:6px 0 2px">対応した PR（#17 のように。複数はカンマ区切り。URL でも可）</div><input id="dq-pr" value="${esc(x.pr || "")}" placeholder="#17" style="width:100%">
