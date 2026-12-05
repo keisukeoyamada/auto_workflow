@@ -1018,6 +1018,7 @@ const TABS = [
   { id: "attendance", label: "勤怠", desc: "チームの不在かぶりと、自分の勤怠の貼り付け文（Kintai）。", kind: "attendance" },
   { id: "knowledge", label: "ナレッジ", desc: "全エージェントが読むルール・文体。ここを直すのが一番効く。", kind: "knowledge" },
   { id: "devreq", label: "要望", desc: "このシステムへの改善要望と対応状況。" },
+  { id: "improve", label: "改善ループ", desc: "タブの利用履歴から数日ごとに改善案を作り、評価をもとに次の案を良くしていく。" },
   { id: "decks", label: "資料", desc: "定例資料のテンプレ保管と添削（Tensaku）。" },
   { id: "slidereq", label: "スライド作成", desc: "作ってほしいスライドを依頼（既存スライドを手本に、WBS などから別ファイルで作成 → 見直し → 添削 → レポート）。" },
   { id: "deckprep", label: "定例資料", desc: "前回のフォルダから今週の定例資料を用意（日付・セクション・Appendix）。残りの手作業と Teams 投稿の文面も。" },
@@ -1073,7 +1074,7 @@ const GROUPS = [
   { id: "g-personal", label: "ホーム", tabs: ["personal", "askai", "agents", "rongo"] },
   { id: "g-ptask", label: "タスク", tabs: ["tasks", "completed", "note", "memos", "vault", "routine"] },  // same task tabs as Work, own data (memos: the 📝 button saves there)
   { id: "g-family", label: "家族", tabs: ["fhome", "askai", "kaji", "credit"] },
-  { id: "g-sys", label: "設定", tabs: ["settings", "holidays", "devreq", "guide"] },
+  { id: "g-sys", label: "設定", tabs: ["settings", "holidays", "devreq", "improve", "guide"] },
 ];
 // Three spaces on top, their groups below. The server says which spaces this instance serves
 // (overview.spaces, e.g. ["personal", "family"] on the home NAS); the rest can be links (space_links).
@@ -2397,13 +2398,15 @@ document.addEventListener("paste", ev => {
 function renderPersonal() {
   const o = state.overview || {}, f = o.features || {};
   const on = TABS.filter(t => t.feature && f[t.feature]);
-  document.getElementById("main").innerHTML = (GUEST_TABS.length ? "" : homeCoreHtml(o)) + `<div class="card"><h2>Personal</h2>
+  askPark();
+  document.getElementById("main").innerHTML = (GUEST_TABS.length ? "" : homeCoreHtml(o, true)) + `<div class="card"><h2>Personal</h2>
     <div class="md">Personal スペースのホームです。config/fleet.yaml で機能を有効にすると、ここにタブが増えます（家事・クレジット精算は Family スペース）。</div>
     ${on.length ? `<div class="row" style="margin-top:10px">${on.map(t => `<button class="btn" data-tab="${t.id}">${esc(t.label)}</button>`).join("")}</div>`
       : '<div class="empty" style="text-align:left">まだ何も有効になっていません（使い方タブの「Personal」を参照）。</div>'}</div>
     ${on.length ? `<div class="card"><h2>📌 表示優先</h2>
       <div class="md">ONにした機能は、スマホ（幅 640px 以下）のホームの上のほうに出ます。有効化（fleet.yaml）とは別の設定で、このサーバーだけに保存されます。</div>
       <div id="pri-list">${on.map(t => priSwitch(t)).join("")}</div></div>` : ""}`;
+  askDock();
   if (on.length) loadMobile().then(changed => { if (changed && state.tab === "personal") renderPersonal(); });
   if (!GUEST_TABS.length) homeCoreLoad();
   loadPrivateMcp();
@@ -3643,9 +3646,9 @@ function claudeIcon(px) {
 }
 const ASK_HOMES = { home: "work", personal: "personal", fhome: "family" };
 // model choice of 「AI に聞く」: the first is the default (the same as before); the pick is kept in this browser
-const ASK_MODELS = { "claude-sonnet-5-5": "Sonnet（標準）", "claude-opus-5-5": "Opus（高性能・コスト高め）" };
+const ASK_MODELS = { "claude-opus-5-5": "Opus（標準・高性能）", "claude-sonnet-5-5": "Sonnet（速い・安い）" };  // first = default (askModel2: the old saved Sonnet pick no longer overrides it)
 const askModelLabel = m => ASK_MODELS[m] || ASK_MODELS[Object.keys(ASK_MODELS)[0]];
-function askModelPick() { const v = store.get("askModel"); return ASK_MODELS[v] ? v : Object.keys(ASK_MODELS)[0]; }
+function askModelPick() { const v = store.get("askModel2"); return ASK_MODELS[v] ? v : Object.keys(ASK_MODELS)[0]; }
 function askModelSelect(id) {
   return `<select id="${id}" title="使うモデル（高性能側は費用が増えます）" style="max-width:150px">${Object.entries(ASK_MODELS).map(([k, l]) => `<option value="${k}" ${k === askModelPick() ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
 }
@@ -3674,14 +3677,14 @@ async function askBlob(tid, name) {
 function askPreviews(box, tid) {
   box.querySelectorAll("img[data-askprev]").forEach(async img => { try { img.src = await askBlob(tid, img.dataset.askprev); } catch { img.remove(); } });
 }
-// The Work home's slot (PC only): park the card outside #main before a re-render, dock it again after.
+// The home's slot beside the tiles (Work / Personal, PC only): park the card outside #main before a re-render, dock it again after.
 function askPark() {
   const host = document.getElementById("askhost"), main = document.getElementById("main");
   if (host && host.parentElement !== document.body) document.body.insertBefore(host, main);
 }
 function askDock() {
   const host = document.getElementById("askhost"), slot = document.getElementById("askslot");
-  if (host && slot && !isMobile() && host.dataset.space === "work") slot.appendChild(host);
+  if (host && slot && !isMobile() && host.dataset.space && host.dataset.space === ASK_HOMES[state.tab]) slot.appendChild(host);
 }
 function askActions(t, owner) {
   if (!owner) return "";
@@ -3742,7 +3745,7 @@ async function mountAsk(tabId) {
     <div class="ask-list cal-legend" id="ask-recent" style="margin:6px 0 0"></div></div>`;
   const go = async () => {
     const ta = document.getElementById("ask-text"), text = ta.value.trim(); if (!text) return;
-    const model = document.getElementById("ask-model").value; store.set("askModel", model);
+    const model = document.getElementById("ask-model").value; store.set("askModel2", model);
     const style = document.getElementById("ask-style").value;
     try { const t = await api("/api/askai/ask", { space, text, model, style }); ta.value = ""; askShow(space, t); }
     catch (e) { toast(e.message); }
@@ -3807,15 +3810,21 @@ function coreTilesInner(o) {
   return `${tile("期限切れのタスク", c.overdue ? `<span style="color:var(--bad)">${c.overdue}</span>` : (c.overdue ?? "…"), "tasks")}
       ${tile("今日が期日", c.duetoday ?? "…", "tasks")}${tile("🔁 今月のルーティン残", c.routine_left ?? "…", "routine")}`;
 }
-function homeCoreHtml(o) {
-  return `<div class="tiles home-tiles core-tiles" style="margin-bottom:12px">${coreTilesInner(o)}</div>
+function homeCoreHtml(o, full = false) {
+  const tiles = full ? `<div class="home-top"><div class="tiles home-tiles core-tiles">${coreTilesInner(o)}</div><div id="askslot"></div></div>${recentTabsHtml()}`
+    : `<div class="tiles home-tiles core-tiles" style="margin-bottom:12px">${coreTilesInner(o)}</div>`;
+  return `${tiles}
     <div class="card"><h2>自分のタスク（未完了・期日順） <button class="btn right" data-tab="tasks">すべて</button></h2>
       <div id="taskmini">${state.cache.taskmini || '<div class="empty">読み込み中…</div>'}</div></div>
     <div class="split home-core">
       <div class="card esc"><div class="nhead"><h2 style="margin:0">エスカレ</h2><span class="pill open" id="esccount"></span>
           <span style="margin-left:auto"></span><button class="btn" id="rem-add" title="日付つきのリマインドを追加">＋⏰</button>
           <button class="btn" id="ack-all" title="表示中をすべて確認済みにする">すべて OK</button></div>
-          <div id="escbox">${state.cache.escbox || '<div class="empty">読み込み中…</div>'}</div></div>
+          ${full ? `<label class="cal-legend" style="margin:0 0 6px;cursor:pointer"><input type="checkbox" id="notif-acked" ${state.notifAcked ? "checked" : ""}> 確認済みも表示</label>` : ""}
+          <div id="escbox">${state.cache.escbox || '<div class="empty">読み込み中…</div>'}</div>
+          ${full ? `<details id="esc-hist" style="margin-top:6px"><summary class="cal-legend" style="margin:0;cursor:pointer">✓ 片付けたもの <span id="esc-histcount">${state.cache.eschist || ""}</span></summary>
+            <div id="eschist"><div class="empty">読み込み中…</div></div>
+            <a href="#completed" data-tab="completed" class="cal-legend">すべて見る（タスク > 完了済み）</a></details>` : ""}</div>
       <div class="card"><h2>メモ</h2><textarea id="memo-text" placeholder="気づいたこと（Ctrl+Enter で保存）"></textarea>
         <div class="row" style="margin-top:6px"><button class="btn primary" id="memo-save">保存</button></div>
         <div class="memo-list" id="memo-list">${state.cache.memos || ""}</div></div></div>`;
@@ -3913,7 +3922,7 @@ async function agentDetail(name) {
   };
   const go = async () => {
     const ta = document.getElementById("ag-text"), text = ta.value.trim(); if (!text) return;
-    const model = document.getElementById("ag-model").value; store.set("askModel", model);
+    const model = document.getElementById("ag-model").value; store.set("askModel2", model);
     try { show(await api("/api/agents/ask", { name, text, model })); ta.value = ""; } catch (e) { toast(e.message); }
   };
   document.getElementById("ag-go").onclick = go;
@@ -5918,17 +5927,77 @@ async function openSetting(path) {
 const RECENT_KEY = "nakama.recentTabs", RECENT_MAX = 8;
 function recentTabs() { try { const v = JSON.parse(store.get(RECENT_KEY) || "[]"); return Array.isArray(v) ? v.filter(x => x && TABS.some(t => t.id === x.id)) : []; } catch { return []; } }
 function recentTabPush(id) {
-  if (id === "home" || GUEST_TABS.length) return;
-  const rows = recentTabs().filter(x => x.id !== id);
-  rows.unshift({ id, at: Date.now() });
-  store.set(RECENT_KEY, JSON.stringify(rows.slice(0, RECENT_MAX)));
+  if (ASK_HOMES[id] || GUEST_TABS.length) return;   // the homes themselves are not "recent work"
+  const sp = curSpace(), rows = recentTabs().filter(x => !(x.id === id && (x.sp || "work") === sp));
+  rows.unshift({ id, at: Date.now(), sp });
+  store.set(RECENT_KEY, JSON.stringify(rows.slice(0, RECENT_MAX * 3)));
 }
-function recentTabsHtml() {
-  const rows = recentTabs(); if (!rows.length) return "";
+function recentTabsHtml(sp = curSpace()) {
+  const rows = recentTabs().filter(x => (x.sp || "work") === sp); if (!rows.length) return "";
   const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 60 ? `${Math.max(1, m)} 分前` : m < 1440 ? `${Math.round(m / 60)} 時間前` : `${Math.round(m / 1440)} 日前`; };
-  return `<div class="card recent-tabs"><h2 style="margin:0 0 6px">🕘 最近使ったタブ</h2><div class="row" style="gap:6px;flex-wrap:wrap">${rows.map(x => {
+  return `<div class="card recent-tabs"><h2 style="margin:0 0 6px">🕘 最近使ったタブ</h2><div class="row" style="gap:6px;flex-wrap:wrap">${rows.slice(0, RECENT_MAX).map(x => {
     const t = TABS.find(y => y.id === x.id);
     return `<button class="btn" data-tab="${esc(x.id)}" title="${esc(t.desc || "")}">${esc(t.label)} <span class="cal-legend" style="margin:0">${ago(x.at)}</span></button>`; }).join("")}</div></div>`;
+}
+// タブの利用履歴 (server side, git-ignored workspace/usage): the input of the 改善ループ. Owner only, never blocks.
+function usageRecord(id) {
+  if (GUEST_TABS.length) return;
+  api("/api/usage", { tab: id, space: curSpace() }).catch(() => {});
+}
+// 改善ループ: proposals from the usage history, rated by the owner; the ratings shape the next proposals
+async function renderImprove() {
+  const main = document.getElementById("main");
+  let d; try { d = await api("/api/improve"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (state.tab !== "improve") return;
+  const label = id => (TABS.find(t => t.id === id) || {}).label || id;
+  const u = d.usage || {}, top = (u.tabs || []).slice(0, 12);
+  const max = Math.max(1, ...top.map(([, n]) => n));
+  const bars = top.map(([k, n]) => { const [sp, id] = k.split("/");
+    return `<div class="row" style="gap:8px;margin:2px 0"><span style="width:170px;flex:none">${esc(label(id))} <span class="cal-legend" style="margin:0">${esc(sp)}</span></span>
+      <span style="flex:1"><span style="display:inline-block;height:10px;border-radius:0 4px 4px 0;background:var(--accent);width:${(n / max * 100).toFixed(0)}%"></span></span><span class="num" style="width:40px">${n}</span></div>`; }).join("");
+  const stars = (name, v) => `<select data-imp="${name}"><option value="">評価</option>${[5, 4, 3, 2, 1].map(n => `<option value="${n}" ${v === n ? "selected" : ""}>${"★".repeat(n)}</option>`).join("")}</select>`;
+  const cyc = c => {
+    const fb = c.feedback || {}, it = fb.items || {}, lp = fb.loop || {}, open = c.status === "awaiting";
+    const st = { awaiting: pill("評価待ち", "open"), rated: pill("評価済み", "ok"), expired: pill("未評価で次へ", "off") }[c.status] || "";
+    return `<div class="card imp-cycle" data-cycle="${esc(c.id)}"><h2>${esc(c.at.replace("T", " "))} の改善案 ${st}
+        <span class="cal-legend" style="display:inline;margin:0 0 0 8px">期間の利用 ${(c.usage || {}).total ?? "-"} 回</span></h2>
+      ${(c.proposals || []).map((p, i) => { const r = it[i] || {}, filed = (c.filed || {})[i];
+        return `<div class="imp-prop" data-i="${i}" style="border-top:1px solid var(--line);padding:8px 0">
+          <div><b>${i + 1}. ${esc(p.title)}</b> <span class="pill">${esc(p.size || "?")}</span>${filed ? ` <a href="#devreq" data-tab="devreq" class="pill ok">要望 ${esc(filed)}</a>` : ""}</div>
+          <div class="md" style="margin:4px 0">${esc(p.idea)}</div><div class="cal-legend" style="margin:0">根拠: ${esc(p.why)}</div>
+          <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">${stars("rating", r.rating)}
+            <select data-imp="decision"><option value="">判断</option><option value="adopt" ${r.decision === "adopt" ? "selected" : ""}>採用（要望に起票）</option><option value="skip" ${r.decision === "skip" ? "selected" : ""}>見送り</option></select>
+            <input data-imp="comment" placeholder="コメント（任意）" value="${esc(r.comment || "")}" style="flex:1;min-width:160px"></div></div>`; }).join("")}
+      <div style="border-top:1px solid var(--line);padding-top:8px"><b>🔁 このループ自体の評価</b>
+        ${c.loop && c.loop.note ? `<div class="cal-legend" style="margin:4px 0">Claude の自己評価: ${esc(c.loop.note)}${c.loop.interval_days ? `（提案の間隔: ${esc(String(c.loop.interval_days))} 日）` : ""}</div>` : ""}
+        <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">${stars("loop-rating", lp.rating)}
+          <select data-imp="loop-days" title="次からの間隔（空欄なら Claude の提案に従う）"><option value="">間隔: おまかせ</option>${[1, 2, 3, 5, 7, 14].map(n => `<option value="${n}">${n} 日ごと</option>`).join("")}</select>
+          <input data-imp="loop-comment" placeholder="ループへの注文（例: 案をもっと小さく／勤怠まわりを重点的に）" value="${esc(lp.comment || "")}" style="flex:1;min-width:200px">
+          <button class="btn ${open ? "primary" : ""}" data-impsend="${esc(c.id)}">${open ? "評価を送る" : "評価を更新"}</button></div></div></div>`;
+  };
+  main.innerHTML = `<div class="card"><div class="nhead"><h2 style="margin:0">🔁 改善ループ</h2>
+      <span class="cal-legend" style="display:inline;margin:0 0 0 8px">${d.interval_days} 日ごと・${d.enabled ? "自動で作成" : "自動作成は停止中（fleet.yaml の improve.enabled）"}${d.due ? "・次の確認（毎日 9:00）で作成" : ""}</span>
+      <span style="margin-left:auto"></span><button class="btn" id="imp-run" ${d.running ? "disabled" : ""}>${d.running ? "作成中…" : "今すぐ改善案を作る"}</button></div>
+    <div class="cal-legend" style="margin:6px 0 0">タブを開いた記録（日時・タブだけ）を workspace/usage/ に JSON と Markdown で残し、それと過去の評価から改善案を作ります。評価は次の改善案と間隔に反映、採用した案は要望に起票されて要件定義の流れに乗ります。</div></div>
+    <div class="card"><h2>直近 ${u.days} 日のタブ利用（${u.total} 回）</h2>${bars || '<div class="empty">まだ記録がありません</div>'}
+      ${(u.moves || []).length ? `<div class="cal-legend" style="margin:8px 0 0">よくある移動: ${u.moves.slice(0, 6).map(([k, n]) => esc(k.split("→").map(label).join(" → ")) + ` ${n}`).join("・")}</div>` : ""}</div>
+    ${(d.cycles || []).map(cyc).join("") || '<div class="card"><div class="empty">まだ改善案はありません（「今すぐ改善案を作る」か、次の自動作成を待つ）</div></div>'}`;
+  document.getElementById("imp-run").onclick = async () => {
+    try { await api("/api/improve/run", {}); toast("改善案を作っています（1 分ほど）"); setTimeout(() => { if (state.tab === "improve") renderImprove(); }, 45000); }
+    catch (e) { toast(e.message); }
+  };
+  main.querySelectorAll("[data-impsend]").forEach(b => b.onclick = async () => {
+    const box = b.closest(".imp-cycle"), items = {};
+    box.querySelectorAll(".imp-prop").forEach(p => { const v = k => p.querySelector(`[data-imp="${k}"]`).value;
+      items[p.dataset.i] = { rating: v("rating"), decision: v("decision"), comment: v("comment") }; });
+    const v = k => box.querySelector(`[data-imp="${k}"]`).value;
+    const adopt = Object.values(items).filter(x => x.decision === "adopt").length;
+    if (adopt && !confirm(`採用 ${adopt} 件を要望に起票します（起票済みのものは重ねません）。よいですか？`)) return;
+    try {
+      await api("/api/improve/feedback", { id: b.dataset.impsend, items, loop: { rating: v("loop-rating"), comment: v("loop-comment"), interval_days: v("loop-days") } });
+      toast("評価を保存しました。次の改善案に反映します"); renderImprove(); loadNotifications();
+    } catch (e) { toast(e.message); }
+  });
 }
 // ⏰ 後でリマインド: a dated reminder (shown in エスカレ from that day) that links back to the tab
 async function remindLater(tabId) {
@@ -5959,8 +6028,9 @@ async function render() {
   navRecord();  // for the 戻る button
   // short があるタブだけ短いラベル＋ⓘ。家族も使う feature 系・概要・使い方・ゲスト画面は従来どおり常時表示
   document.getElementById("desc").innerHTML = (tab.short && !GUEST_TABS.length ? `${esc(tab.short)} ${tipi(tab.tip)}` : esc(tab.desc || ""))
-    + (!GUEST_TABS.length && tab.id !== "home" ? ` <button class="btn remind-later" data-remindtab="${esc(tab.id)}" title="このタブの作業をあとで思い出す（エスカレ欄にリマインド。押すとこのタブに戻る）">⏰ 後でリマインド</button>` : "");
+    + (!GUEST_TABS.length && !ASK_HOMES[tab.id] ? ` <button class="btn remind-later" data-remindtab="${esc(tab.id)}" title="このタブの作業をあとで思い出す（エスカレ欄にリマインド。押すとこのタブに戻る）">⏰ 後でリマインド</button>` : "");
   recentTabPush(tab.id);
+  usageRecord(tab.id);
   renderHeader();
   mountAsk(tab.id);
   if (tab.id === "home") renderHome();
@@ -5990,6 +6060,7 @@ async function render() {
   else if (tab.id === "kaji") renderKaji();
   else if (tab.id === "rongo") renderRongo();
   else if (tab.id === "askai") renderAskai();
+  else if (tab.id === "improve") renderImprove();
   else if (tab.id === "agents") renderAgents();
   else if (tab.id === "fhome") renderFhome();
   else if (tab.id === "costs") renderCosts();

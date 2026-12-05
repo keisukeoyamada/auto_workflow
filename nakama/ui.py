@@ -1973,6 +1973,15 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
     from . import bizdays, devreq, reminders
 
     today = now.date()
+    try:  # 改善ループ: the latest proposals wait for the owner's rating
+        from . import improve
+        cyc = improve.awaiting()
+    except Exception:  # noqa: BLE001
+        cyc = None
+    if cyc:
+        add("improve", f"機能改善案 {len(cyc.get('proposals') or [])} 件と、改善ループへの評価をお願いします",
+            key=f"improve-{cyc['id']}", when=cyc["at"][:10], tab="improve", group="要対応",
+            detail="設定 > 改善ループ で各案を 1〜5 で評価し、採用なら要望に起票します。評価は次の改善案に反映されます。")
     if at_work:  # Kintai says a day off, the timesheet has no leave on it yet
         from .work import timesheet
 
@@ -3245,6 +3254,13 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/playbook":
             from . import playbooks
             self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
+        elif url.path == "/api/improve":  # 改善ループ: the cycles, the loop's settings and the usage of the period
+            from . import improve, usage
+            def _improve_view():
+                d = improve.load()
+                return {"cycles": d["cycles"][-10:][::-1], "interval_days": d["interval_days"], "enabled": improve.enabled(),
+                        "running": improve.running(), "due": improve.due(), "usage": usage.stats(int(d["interval_days"]))}
+            self._dispatch(_improve_view)
         elif url.path == "/api/askai":  # q170: a space's threads (a guest sees shared Family ones only)
             from . import askai
             self._dispatch(lambda: askai.listing(q.get("space", ""), guest=self._role() == "guest"))
@@ -3758,6 +3774,16 @@ class _Handler(BaseHTTPRequestHandler):
                 self._dispatch(lambda: shops.delete(str(body.get("id", ""))))
             else:
                 self._send(404, {"error": "not found"})
+        elif url.path == "/api/usage":  # one tab visit (owner only: guests are refused before this)
+            from . import usage
+            self._dispatch(lambda: {"ok": usage.record(str(body.get("tab", "")), str(body.get("space", "")))})
+        elif url.path == "/api/improve/run":
+            from . import improve
+            self._dispatch(improve.start)
+        elif url.path == "/api/improve/feedback":
+            from . import improve
+            self._dispatch(lambda: improve.feedback(str(body.get("id", "")), dict(body.get("items") or {}),
+                                                    dict(body.get("loop") or {})))
         elif url.path == "/api/workplan/header_ok":
             from .work import workplan
             self._dispatch(workplan.confirm_header)

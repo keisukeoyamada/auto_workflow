@@ -269,6 +269,14 @@ agents:
   #   disallowed_tools: ["mcp__gmail__send_email"]   # block risky MCP tools explicitly
   #   web: true                      # allow WebSearch / WebFetch (default: false)
 
+# 改善ループ（設定 > 改善ループ）: タブの利用履歴（workspace/usage/、日時とタブ id だけ）から数日ごとに改善案を作り、
+# エスカレ欄で評価を依頼。評価は次の案と間隔に反映、「採用」は要望に起票。既定で有効（止めるときは enabled: false）
+# improve:
+#   enabled: true
+#   interval_days: 3            # 初期値。評価画面で 1〜14 日に変えられる
+#   schedule: "0 9 * * *"       # 毎日この時刻に確認し、間隔が空いていれば作る
+#   model: claude-sonnet-5-5
+
 # 要望タブ: Claude が要望を朝・昼・夜に読んで要件を書く（コードには触らない。docs/GUIDE.md 参照）
 # devreq:
 #   triage:

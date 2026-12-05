@@ -54,6 +54,12 @@ def _implement_job() -> None:
     log.info("devreq implement: %s", devimpl.run_scheduled())
 
 
+def _improve_job() -> None:
+    from . import improve
+
+    log.info("improve loop: %s", improve.run())
+
+
 def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
     fleet = load_fleet()
     grace = int(fleet.limits.get("misfire_grace_seconds") or 3600)
@@ -71,6 +77,11 @@ def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
         scheduler.add_job(_triage_job, CronTrigger.from_crontab(str(triage_cfg.get("schedule") or TRIAGE_SCHEDULE),
                                                                 timezone=fleet.timezone),
                           id="devreq#triage", max_instances=1, coalesce=True, misfire_grace_time=grace)
+    from . import improve
+
+    if improve.enabled():  # daily check; a cycle starts only when interval_days have passed since the last one
+        scheduler.add_job(_improve_job, CronTrigger.from_crontab(improve.schedule(), timezone=fleet.timezone),
+                          id="improve#check", max_instances=1, coalesce=True, misfire_grace_time=grace)
     impl_cfg = (fleet.devreq or {}).get("implement") or {}
     if impl_cfg.get("enabled"):  # hands 着手OK requests to the devbox container (which does the work)
         from .devimpl import DEFAULT_SCHEDULE as IMPL_SCHEDULE

@@ -27,8 +27,8 @@ from .config import WORKSPACE_DIR
 DIR = WORKSPACE_DIR / "askai"
 SPACES = ("work", "personal", "family")
 WEB_SPACES = frozenset({"personal", "family"})
-MODEL = "claude-sonnet-5-5"   # the default (unchanged); another model is used only when the owner picks it
-MODELS = {"claude-sonnet-5-5": "Sonnet（標準）", "claude-opus-5-5": "Opus（高性能・コスト高め）"}
+MODEL = "claude-opus-5-5"   # the default; Sonnet only when the owner picks it in the pull-down
+MODELS = {"claude-opus-5-5": "Opus（標準・高性能）", "claude-sonnet-5-5": "Sonnet（速い・安い）"}
 MAX_INPUT = 2000      # characters per question
 HISTORY_TURNS = 8     # earlier turns given to the model
 RECENT = 5            # unsaved threads shown on the home
