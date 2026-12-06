@@ -3065,7 +3065,7 @@ class _Handler(BaseHTTPRequestHandler):
         return True
 
     # --- responses ---
-    def _send(self, code: int, body, content_type: str = "application/json") -> None:
+    def _send(self, code: int, body, content_type: str = "application/json", headers: dict | None = None) -> None:
         raw = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
@@ -3073,6 +3073,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -3320,7 +3322,12 @@ class _Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 self._send(404, {"error": "not found"})
                 return
-            self._send(200, path.read_bytes(), devreq.ATTACH_MIME[path.suffix[1:]])
+            from urllib.parse import quote
+            info = devreq.file_info(path.name)
+            mime = devreq.ATTACH_MIME.get(path.suffix[1:])
+            disp = "inline" if mime else "attachment"  # only images / PDF are shown in the browser; the rest downloads
+            self._send(200, path.read_bytes(), mime or "application/octet-stream",
+                       {"Content-Disposition": f"{disp}; filename=\"{path.name}\"; filename*=UTF-8''{quote(info['orig'])}"})
         elif url.path == "/api/cron/help":
             self._dispatch(lambda: {"help": cronja.HELP})
         elif url.path == "/api/deckprep":
@@ -3481,6 +3488,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._guard(api=True, path=url.path):
             return
         # a chore-board photo (already shrunk by the browser) is the one larger upload; base64 adds a third
+        if url.path == "/api/devreq/attach" and int(self.headers.get("Content-Length") or 0) > 12 * 1024 * 1024:
+            self._send(413, {"error": "ファイルが大きすぎます（1 件 8 MB まで）"})
+            return
         body = self._json_body(12 * 1024 * 1024 if url.path in ("/api/kaji/photo", "/api/devreq/attach", "/api/timesheet/import") else 1024 * 1024)
         if url.path == "/api/guest/restore" and not self._role():
             self._visitor_restore(body)
@@ -3534,7 +3544,7 @@ class _Handler(BaseHTTPRequestHandler):
                                               attachments=files))
         elif url.path == "/api/devreq/attach":  # owner only (_guard): one base64 image -> its stored name
             from . import devreq
-            self._dispatch(lambda: {"name": devreq.save_attachment(str(body.get("data", "")))})
+            self._dispatch(lambda: {"name": devreq.save_attachment(str(body.get("data", "")), str(body.get("filename", "")))})
         elif url.path == "/api/devreq/implement":
             from . import devimpl
             if self._role() == "guest":
