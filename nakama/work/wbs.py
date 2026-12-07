@@ -384,7 +384,8 @@ def parse(path: Path) -> dict[str, Any]:
         sheets.append({"name": ws.title, "header_row": hrow, "columns": cols, "rows": rows, "deadline": deadline,
                        "schedule": _schedule(rows, deadline), "notes": notes})
     wb.close()
-    data = {"path": str(path), "id": file_id(path), "name": path.name, "mtime": mtime, "sheets": sheets,
+    data = {"path": str(path), "id": file_id(path), "name": path.name, "mtime": mtime,
+            "read_at": datetime.now().isoformat(timespec="minutes"), "sheets": sheets,
             "changelog": changelog[-200:], "is_wbs": bool(sheets), "events": events}
     _cache[key] = (mtime, data)
     _parse_disk_put(path, mtime, data)
@@ -728,6 +729,37 @@ def flush(fid: str = "") -> dict[str, Any]:
             _md_log([_now(), "転記", p["file_name"], p["no"], LABELS[p["field"]], r["before"], p["value"], f"{r['cell']} に書き込み"])
         _save_pending(keep)
     return {"written": written, "skipped_open": sorted(skipped), "errors": errors, "pending": len(keep)}
+
+
+def reload(fid: str = "") -> dict[str, Any]:
+    """「最新の Excel を読み込む」: drop the cached parse of one file (or of every known file) and read it again now.
+    Without a file id the folders are also walked again in the background, so a new WBS file shows up too."""
+    import threading
+
+    paths = [by_id(fid)] if fid else discover()
+    for p in paths:
+        _cache.pop(str(Path(p).resolve()), None)
+        try:
+            _parse_disk_path(p).unlink()
+        except OSError:
+            pass
+    errors = []
+    for p in paths:
+        try:
+            parse(p)
+        except WbsError as exc:
+            errors.append(f"{p.name}: {exc}")
+    if not fid and not _discover_busy.is_set():
+        _discover_busy.set()
+
+        def walk():
+            try:
+                discover(refresh=True)
+            finally:
+                _discover_busy.clear()
+
+        threading.Thread(target=walk, name="wbs-rediscover", daemon=True).start()
+    return {"files": len(paths), "errors": errors, "read_at": datetime.now().isoformat(timespec="minutes")}
 
 
 def view(path: Path) -> dict[str, Any]:

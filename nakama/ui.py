@@ -3228,6 +3228,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: attendance_calendar(int(q.get("days", 14)), int(q.get("offset", 0)), q.get("past") == "all", int(q.get("ahead", 61))))
         elif url.path == "/api/kihyo":
             self._dispatch(kihyo_overview)
+        elif url.path == "/api/kihyo/notefmt":  # 備考の整形: proposals for the open cards' descriptions
+            from .work import notefmt
+            self._dispatch(notefmt.summary)
         elif url.path == "/api/kihyo/log":
             self._dispatch(lambda: kihyo_log(q.get("name", "")))
         elif url.path == "/api/chats":
@@ -3534,6 +3537,15 @@ class _Handler(BaseHTTPRequestHandler):
                 str(body.get("hours", "")), str(body.get("memo", "")))})
         elif url.path == "/api/attendance/paste":
             self._dispatch(lambda: {"path": save_paste(str(body.get("source", "")), str(body.get("text", "")))})
+        elif url.path == "/api/kihyo/notefmt/propose":
+            from .work import notefmt
+            self._dispatch(notefmt.start)
+        elif url.path == "/api/kihyo/notefmt/edit":
+            from .work import notefmt
+            self._dispatch(lambda: notefmt.edit(str(body.get("id", "")), list(body.get("lines") or []), bool(body.get("pick"))))
+        elif url.path == "/api/kihyo/notefmt/send":  # writes into the ticket folder: Power Automate acts on it
+            from .work import notefmt
+            self._dispatch(notefmt.send)
         elif url.path == "/api/kihyo/manual":
             self._dispatch(lambda: start_manual_job(str(body.get("mode", "")), str(body.get("text", "")), str(body.get("cycle", ""))))
         elif url.path == "/api/kihyo/approve":
@@ -3678,6 +3690,14 @@ class _Handler(BaseHTTPRequestHandler):
                 os.startfile(str(target))  # noqa: S606 - local desktop app, path comes from discovery
                 return {"ok": True, "opened": str(target)}
             self._dispatch(wbs_open)
+        elif url.path == "/api/wbs/reload":  # 「最新の Excel を読み込む」
+            from .work import wbs
+            def wbs_reload():
+                r = wbs.reload(str(body.get("id", "")))
+                for k in (("wbs-index",), ("wbs-mine",)):
+                    _ttl_cache.pop(k, None)
+                return r
+            self._dispatch(wbs_reload)
         elif url.path in ("/api/wbs/flush", "/api/wbs/discard"):
             from .work import wbs
             def wbs_flush():

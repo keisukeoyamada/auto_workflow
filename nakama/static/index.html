@@ -402,6 +402,10 @@ __NAKAMA_ICON_HEAD__
   .dpb-row.off { opacity: .45; } .dpb-row.late > summary .dpb-date { color: var(--bad); }
   .dpb-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 16px; padding: 6px 0 4px 8px; }
   .dpb-step { display: block; margin: 4px 0; cursor: pointer; } .dpb-step.late { color: var(--bad); }
+  .nf-card { border-top: 1px solid var(--line); padding: 8px 0; } .nf-card.sent { opacity: .55; } .nf-head { display: block; cursor: pointer; margin-bottom: 4px; }
+  .nf-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; } .nf-cols textarea { width: 100%; min-height: 0; font-size: 13px; }
+  .nf-orig { white-space: pre-wrap; font-size: 12px; max-height: 160px; overflow-y: auto; margin: 4px 0 0; } .nf-list { max-height: 70vh; overflow-y: auto; }
+  @media (max-width: 640px) { .nf-cols { grid-template-columns: 1fr; } }
   #intakecard textarea { min-height: 64px; } .intake-item { border-top: 1px solid var(--line); padding: 6px 0; } .intake-item summary { cursor: pointer; list-style: none; } .intake-item summary .btn { padding: 2px 8px; }
   #askslot { flex: 1; min-width: 0; display: none; } #askslot:has(#askhost) { display: block; }
   #askslot #askhost { padding: 0; height: 100%; } #askslot #askhost > .card { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; margin: 0; }
@@ -3428,6 +3432,14 @@ async function openWbsAll(v) {
   v.innerHTML = `<div class="toolbar">${wbsListToggle()}<strong>🗂 統合（全 WBS ${r.files.length} 件）</strong></div>` +
     wbsPendingBar(r.pending, r.sync_minutes, "") + tiles + files + gantt + overdue + next + changes;
 }
+document.addEventListener("click", async e => {
+  if (e.target.id !== "wbs-reload") return;
+  const b = e.target; b.disabled = true; b.textContent = "⏳ 読み込み中…";
+  try { const r = await api("/api/wbs/reload", { id: state.wbsSel === "__all" ? "" : state.wbsSel });
+    toast(`Excel を読み直しました（${r.files} ファイル${r.errors.length ? "・読めない: " + r.errors.join(" / ") : ""}）`); }
+  catch (er) { toast(er.message); }
+  state.wbsMtime = null; renderWbs();
+});
 async function openWbs(id) {
   if (state.wbsSel !== id) state.wbsMtime = null;  // switching files: don't treat the other file's mtime as a change
   state.wbsSel = id;
@@ -3442,6 +3454,8 @@ async function openWbs(id) {
   const isMine = r => d.aliases.some(a => a && r.owner.includes(a));
   const md = x => x ? x.slice(5).replace("-", "/") : "—";
   v.innerHTML = `<div class="toolbar">${wbsListToggle()}<span class="path">${esc(d.path)}</span>
+      <button class="btn" id="wbs-reload" title="キャッシュを使わずに、この Excel を今すぐ読み直す">🔄 最新の Excel を読み込む</button>
+      <span class="cal-legend" style="display:inline;margin:0" title="最終読み込み = このアプリが Excel を読んだ時刻 / Excel 保存 = ファイルの最終保存">最終読み込み ${esc((d.read_at || "—").slice(5).replace("T", " ").replace("-", "/"))}・Excel 保存 ${esc(new Date(d.mtime * 1000).toLocaleString("ja-JP", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }))}</span>
       <button class="btn" data-wbsopenfile="file" title="この PC の Excel で開く（保存するとこの画面に数秒で反映）">📗 Excel を開く</button>
       <button class="btn" data-wbsopenfile="folder" title="作業フォルダをエクスプローラーで開く">📁 作業フォルダ</button>
       <button class="btn" id="wbs-memo-toggle" title="会議メモ（Excel の隣の _会議メモ.md に保存）">📝 会議メモ</button>
@@ -5521,9 +5535,54 @@ async function renderKihyo() {
       <div class="viewer md" id="kh-log"><div class="empty">起票ログ（アプリ版を含む logs/report_*.md）を選ぶと表示します</div></div></div>
     <div class="card" style="margin-top:16px"><details ${k.about ? "" : "open"}><summary><strong>これまでの経緯と仕組み</strong></summary>
       <div class="md">${k.about ? renderMarkdown(k.about) : '<div class="empty">workspace/kihyo/about.md がありません</div>'}</div></details>
-      <div class="src-list" id="kihyosrc"></div></div>`;
+      <div class="src-list" id="kihyosrc"></div></div>
+    <div class="card" id="nf-box" style="margin-top:16px"><div class="empty">読み込み中…</div></div>`;
+  nfRender();
   showSources("kihyosrc", "kihyo");
   if (state.selected.kihyo) openJob(state.selected.kihyo);
+}
+
+// 備考の整形: open cards' descriptions -> "日付　内容　記載者" lines, the original kept under a separator line
+async function nfRender() {
+  const box = document.getElementById("nf-box"); if (!box) return;
+  let d; try { d = await api("/api/kihyo/notefmt"); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const sent = new Set(d.sent || []), left = d.cards.filter(c => !sent.has(c.id));
+  const picked = left.filter(c => c.pick).length;
+  const card = c => `<div class="nf-card${sent.has(c.id) ? " sent" : ""}" data-nfid="${esc(c.id)}">
+      <label class="nf-head"><input type="checkbox" data-nfpick ${c.pick ? "checked" : ""} ${sent.has(c.id) ? "disabled" : ""}>
+        <b>${esc(c.title)}</b> ${sent.has(c.id) ? pill("送信済み", "done") : c.ok ? "" : pill("書式を確認", "waiting")}</label>
+      <div class="nf-cols"><div><div class="cal-legend" style="margin:0 0 2px">整形後（1 行 1 件・全角スペース区切り。直せます）</div>
+        <textarea data-nflines rows="${Math.max(2, c.lines.length)}" ${sent.has(c.id) ? "disabled" : ""}>${esc(c.lines.join("\n"))}</textarea></div>
+        <details><summary class="cal-legend" style="margin:0;cursor:pointer">原文（区切り線の下に残ります）</summary><pre class="nf-orig">${esc(c.description || "（空）")}</pre></details></div></div>`;
+  box.innerHTML = `<h2>備考の整形（未完了カード）<span class="right">
+      <button class="btn" id="nf-make" ${d.running ? "disabled" : ""}>${d.running ? "⏳ 作成中…" : d.cards.length ? "🔄 案を作り直す" : "案を作る"}</button>
+      <button class="btn primary" id="nf-send" ${!d.pa_ready || !picked ? "disabled" : ""} title="${d.pa_ready ? "チェックしたカードを PA に送って説明欄を置き換える" : "PA 側の対応後に fleet.yaml の ticketing.rewrite_notes: true で使えます"}">Planner に送る（${picked} 件）</button></span></h2>
+    <div class="cal-legend">説明欄を「YYYY/MM/DD　内容　記載者」の 1 行ずつに直し、元の文章は「${esc(d.separator)}」の下に残します。
+      説明欄は PA のエクスポート ${d.details ? `（${esc(d.details.file)}・${esc(d.details.at.replace("T", " "))}）` : "（まだありません）"}から読みます。${d.at ? `案: ${esc(d.at.replace("T", " "))} 作成・${d.cards.length} 件（整形済みで除外 ${d.skipped} 件）` : ""}
+      ${d.pa_ready ? "" : '<br><b>PA 側の変更がまだです</b>: docs/planner-note-rewrite.md の 2 か所を変えてから、fleet.yaml に <code>ticketing.rewrite_notes: true</code>。それまで送信はできません（案づくりと確認はできます）。'}</div>
+    ${d.error ? `<div class="attn" style="background:var(--off)">${esc(d.error)}</div>` : ""}
+    <div class="nf-list">${d.cards.map(card).join("")}</div>`;
+  document.getElementById("nf-make").onclick = async () => {
+    if (d.cards.length && !confirm("案を作り直します（手で直した行は消えます）")) return;
+    try { await api("/api/kihyo/notefmt/propose", {}); toast("案を作っています（数分）"); setTimeout(nfRender, 1500); } catch (e) { toast(e.message); }
+  };
+  document.getElementById("nf-send").onclick = async () => {
+    if (!confirm(`チェックした ${picked} 件の説明欄を置き換えます（元の文章は区切り線の下に残ります）。PA に送ってよいですか？`)) return;
+    try { const r = await api("/api/kihyo/notefmt/send", {}); toast(`${r.count} 件を送りました（${r.file}）`); nfRender(); } catch (e) { toast(e.message); }
+  };
+  box.querySelectorAll(".nf-card").forEach(el => {
+    const save = async () => {
+      const lines = el.querySelector("[data-nflines]").value.split("\n"), pick = el.querySelector("[data-nfpick]").checked;
+      try { const c = await api("/api/kihyo/notefmt/edit", { id: el.dataset.nfid, lines, pick });
+        const h = el.querySelector(".nf-head"); h.querySelectorAll(".pill").forEach(x => x.remove()); if (!c.ok) h.insertAdjacentHTML("beforeend", pill("書式を確認", "waiting"));
+        const n = box.querySelectorAll("[data-nfpick]:checked:not(:disabled)").length, b = document.getElementById("nf-send");
+        b.textContent = `Planner に送る（${n} 件）`; b.disabled = !d.pa_ready || !n;
+      } catch (e) { toast(e.message); }
+    };
+    el.querySelector("[data-nfpick]").addEventListener("change", save);
+    el.querySelector("[data-nflines]").addEventListener("change", save);
+  });
+  if (d.running) setTimeout(() => { if (state.tab === "kihyo") nfRender(); }, 5000);
 }
 
 async function openJob(job) {

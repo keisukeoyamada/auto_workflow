@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from datetime import datetime, timedelta
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -179,7 +180,9 @@ def build_scheduler() -> BlockingScheduler:
     from .work.wbs import sync_minutes
 
     if spaces.has("work") and sync_minutes():
-        scheduler.add_job(_wbs_sync, "interval", minutes=sync_minutes(), id=WBS_SYNC_JOB_ID)
+        # first run 2 minutes after start: a restart must not push staged edits back by a whole interval
+        scheduler.add_job(_wbs_sync, "interval", minutes=sync_minutes(), id=WBS_SYNC_JOB_ID,
+                          next_run_time=datetime.now() + timedelta(minutes=2))
     return scheduler
 
 

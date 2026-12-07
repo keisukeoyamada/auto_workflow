@@ -45,6 +45,7 @@ ticketing:
   # Planner link for a task: open any task in Planner, copy its link, replace the task id with {id}.
   # e.g. https://tasks.office.com/<tenant>/Home/Task/{id}
   task_url: ""
+  rewrite_notes: false   # 起票タブ「備考の整形」の送信を許可（PA 側を docs/planner-note-rewrite.md のとおり変えてから true）
 
 # Optional: license scenarios for the "コスト" tab (monthly = base_fee + extra - central_funding).
 # included: API-equivalent usage covered by base_fee (null = fully covered); overage_rate: charge per extra $1.
