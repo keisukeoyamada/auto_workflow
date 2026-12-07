@@ -14,7 +14,8 @@ from nakama.work import outlookmail as om
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     for mod, names in ((mt, {"MAIL_DIR": "", "INBOX": "inbox", "DRAFTS": "drafts", "FEEDBACK": "feedback.jsonl",
-                             "LEARNED": "learned.md", "LEARN_STATE": "learned_state.json", "MONITOR": "kinds.json"}),
+                             "LEARNED": "learned.md", "LEARN_STATE": "learned_state.json", "MONITOR": "kinds.json",
+                             "ACTION_ITEMS": "action_items"}),
                        (om, {"INBOX": "inbox", "SEEN": "seen.json", "STATUS": "status.json"}),
                        (goyoukiki, {"DIR": "gy", "NOTES": "gy/notes.jsonl", "SHARED": "gy/shared.md"})):
         for k, v in names.items():
@@ -124,3 +125,94 @@ def test_old_occurrences_get_their_pattern_once(ws):
                                                       "seen": [["2026-12-07T10:00:00+09:00", mid]]}}), encoding="utf-8")
     mt.index_monitor(ask=lambda p, s: "{}")
     assert mt._kinds()[kind]["seen"][0][2] == "System.LimitException: too many rows: #"
+
+
+class FakeCategories:
+    def __init__(self):
+        self.names = []
+
+    @property
+    def Count(self):
+        return len(self.names)
+
+    def Item(self, i):
+        return SimpleNamespace(Name=self.names[i - 1])
+
+    def Add(self, name, color):
+        self.names.append(name)
+
+
+class FakeOutlook:
+    """Just enough of Outlook.Application for the write-back: one namespace, items by EntryID."""
+    def __init__(self, items):
+        self.items, self.Categories = items, FakeCategories()
+
+    def GetNamespace(self, _):
+        return self
+
+    def GetItemFromID(self, eid):
+        return self.items[eid]
+
+
+def fake_item():
+    item = SimpleNamespace(UnRead=True, Categories="", saved=0)
+    item.Save = lambda: setattr(item, "saved", item.saved + 1)
+    return item
+
+
+def test_decisions_are_written_back_to_outlook(ws, monkeypatch):
+    mt.load_fleet().outlook.update(mark_read=True, reply_category="要返信")
+    a, b = put("ea", "見積の件"), put("eb", "お知らせ")
+    for m in (a, b):
+        mt.update(mt.mail_path(m), source="outlook")
+    (ws / "seen.json").write_text(json.dumps({"ea": a, "eb": b}), encoding="utf-8")
+    items = {"ea": fake_item(), "eb": fake_item()}
+    ol = FakeOutlook(items)
+    monkeypatch.setattr(om, "_app", lambda: ol)
+    mt.triage(ask=answer(True))                     # Claude: both need a reply -> red category in Outlook
+    assert items["ea"].Categories == "要返信" and ol.Categories.names == ["要返信"]
+    assert items["ea"].UnRead                       # judging alone does not mark it read
+    mt.set_judgement(a, "skipped")                  # 返信不要 -> read, category off
+    assert (items["ea"].UnRead, items["ea"].Categories) == (False, "")
+    mt.set_judgement(b, "done")                     # 返信した -> read too
+    assert items["eb"].UnRead is False
+
+
+def test_write_back_is_off_by_default_and_never_breaks_the_app(ws, monkeypatch):
+    a = put("ea", "見積の件")
+    mt.update(mt.mail_path(a), source="outlook")
+    monkeypatch.setattr(om, "_app", lambda: (_ for _ in ()).throw(om.OutlookError("closed")))
+    mt.triage(ask=answer(True))
+    assert mt.set_judgement(a, "skipped")["meta"]["status"] == "skipped"   # off: Outlook never touched
+    mt.load_fleet().outlook.update(mark_read=True)
+    assert om.mark_in_outlook(a, read=True) is False                       # Outlook closed: no error
+
+
+def test_needs_reply_and_check_are_raised_on_youtaiou(ws):
+    a, b, c = put("a", "見積の件"), put("b", "申込締切のお知らせ"), put("c", "メルマガ")
+    answers = {
+        "見積の件": {"summary": "見積の依頼", "needs_reply": True, "priority": "high", "draft": "承知しました", "todo": "見積の可否を返事する"},
+        "申込締切のお知らせ": {"summary": "研修の申込", "needs_reply": False, "action": "check", "todo": "研修に申し込むか決める",
+                         "due": "2026-12-16"},
+        "メルマガ": {"summary": "宣伝", "needs_reply": False, "action": "none"}}
+    mt.triage(ask=lambda p, s: json.dumps(next(v for k, v in answers.items() if k in p), ensure_ascii=False))
+    st = {m: mt.read(mt.mail_path(m))[0]["status"] for m in (a, b, c)}
+    assert st == {a: "reply", b: "check", c: "info"}
+    ra, _ = mt.read(ws / "action_items" / f"mail-{a}.md")
+    rb, body_b = mt.read(ws / "action_items" / f"mail-{b}.md")
+    assert (ra["status"], ra["owner_action"], rb["owner_action"], rb["remind_on"]) == ("open", "reply", "check", "2026-12-16")
+    assert "研修に申し込むか決める" in body_b and "D-" in (ws / "action_items" / f"mail-{a}.md").read_text(encoding="utf-8")
+    assert not (ws / "action_items" / f"mail-{c}.md").exists()
+    assert mt.detail(a)["action"]["kind"] == "reply"
+    mt.set_judgement(b, "read")                       # 読んだ -> hidden, 要対応 closed
+    assert mt.read(mt.mail_path(b))[0]["status"] == "read"
+    assert mt.read(ws / "action_items" / f"mail-{b}.md")[0]["status"] == "done"
+    mt.set_judgement(c, "reply")                      # owner says it needs a reply -> raised now
+    assert mt.read(ws / "action_items" / f"mail-{c}.md")[0]["owner_action"] == "reply"
+
+
+def test_read_on_an_alert_keeps_it_on_the_board(ws):
+    mid = put("x", "Job failed", folder="監視", status="alert", kind="Job failed")
+    mt.set_judgement(mid, "read")
+    meta, _ = mt.read(mt.mail_path(mid))
+    assert (meta["status"], meta["read"]) == ("alert", "yes")

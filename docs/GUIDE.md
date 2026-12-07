@@ -145,8 +145,9 @@ status: new
 仕組み:
 ```
 Outlook（従来版 OUTLOOK.EXE・起動中のもの）
-  │ COM（pywin32: GetActiveObject("Outlook.Application") → MAPI）で読むだけ
-  │   送信・既読・移動・削除はしない。Outlook が起動していなければ何もしない（勝手に起動もしない）
+  │ COM（pywin32: GetActiveObject("Outlook.Application") → MAPI）で読む
+  │   送信・移動・削除はしない。書き戻すのは設定したときの「既読」と「分類」だけ
+  │   Outlook が起動していなければ何もしない（勝手に起動もしない）
   ▼ 10 分ごと（＋ボタン）: nakama/work/outlookmail.py
 workspace/mail/inbox/M-xxxx.md（front matter ＋ 本文。EntryID で二重取り込みなし）
   ▼ nakama/work/mailtriage.py（Claude・ツールなし・1 通 1 回）
@@ -157,6 +158,11 @@ workspace/mail/inbox/M-xxxx.md（front matter ＋ 本文。EntryID で二重取�
 ```
 - **対象のフォルダ**: `folders: ["*"]` はメールボックスのメールフォルダ全部（仕分けルールで受信トレイを通らずに入るフォルダも）。送信済み・削除済み・下書き・迷惑メール・同期の問題・送信トレイ・RSS と、メール以外（予定表・連絡先など）は読みません。`exclude_folders` で更に外せます。過去 `days` 日分。
 - **監視メール**（`monitor_folders` に書いたフォルダ）: 返信の判定はせず、件名から数字・ID・日付と `[External]`・`Re:` を除いたものを「種類」として数えます。受信タブに「種類 × 1 時間ごと」の表（同じ種類が 1 時間に 5 通以上で 🔥）、種類ごとの Claude の要約（1 種類 1 回）、**同じ種類の過去のメール に書いたメモ**（前回は何が原因だったか）を出します。`monitor_days` 日前までさかのぼります。
+- **Outlook への書き戻し（任意）**: `mark_read: true` で「返信不要」「返信した」を押すと Outlook でも既読に。`reply_category: 要返信` で Claude（またはオーナー）が返信が必要としたメールに Outlook の分類「要返信」（赤。なければ作る）を付け、返信不要・返信したで外します。Outlook が閉じている・メールが移動済みのときは何もしません（アプリ側の判定はそのまま）。
+- **フォルダ別に見る**: 受信タブの一覧の上に Outlook のフォルダごとのボタン（件数つき）。監視フォルダを押すと、そのフォルダの監視メールだけ出ます。
+- **要対応への起票**: Claude は返信要否に加えて `action`（reply = 返信 / check = 返信は要らないが確認・申込・期限対応が要る / none）と「やること」「期限」を返します。reply と check は `workspace/action_items/mail-M-xxxx.md`（要対応タブ・ダッシュボードの「要対応（open）」）に起票し、返信案があれば添えます。読んだ・返信不要・返信したで閉じ、「返信が必要」に直すと起票します。Planner のタスクには自動では起票しません。
+- **ボタン**: 一覧の各メールに「✓ 読んだ」「返信不要」（要返信は「✓ 返信した」）、メールを開くと全部のボタンとメモ欄。監視メールは「✓ 読んだ」だけ（監視の表には残る）。
+- **返信不要は隠す**: Claude が返信不要と判定したもの・自分で読んだ／返信不要／返信したにしたものは一覧から隠れます（「返信不要・完了も表示」で出す）。
 - **Outlook で開く／返信**: メールを開くと「📨 Outlook で開く」「↩ Outlook で返信」。返信は Outlook の返信画面に返信案を差し込んで開くだけで、送信は Outlook で自分が押します。
 - **メモ**: メールごとのメモは「御用聞き」（`nakama/goyoukiki.py`）が受け取ります。メモはその場で `workspace/goyoukiki/shared.md` に載り、**全エージェントの実行プロンプト**（「オーナーからの共有メモ」）とメールの判定に入ります。続けて Claude が読み、全体に伝えるべきこと・このアプリへの要望（要望タブに起票）・メールの扱い方（仕分けルールとして学習）に分けます。
 - **データ**: すべて `workspace/` の下（git 管理外）。本文は判定のとき Claude に渡ります（ツールなし・1 回の問い合わせ）。渡したくないときは `triage: false`（取り込むだけ）。
@@ -173,6 +179,8 @@ outlook:                    # config/fleet.yaml（git 管理外）
   interval_minutes: 10
   triage: true
   model: claude-sonnet-5-5
+  mark_read: true           # 返信不要 / 返信した -> Outlook でも既読
+  reply_category: 要返信     # 返信が必要なメールに Outlook の分類（赤）
 ```
 
 ### 勤怠（Teams / Loop との二重管理をやめる）

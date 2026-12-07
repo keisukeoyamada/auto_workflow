@@ -309,7 +309,7 @@ def system_jobs() -> list[dict]:
 
 # Inbox mails still waiting for the owner: hand-made "new", Outlook mails not yet judged
 # (triage / hold) and those Claude says need a reply. Monitor alerts and handled mail are left out.
-INBOX_WAITING = {"new", "triage", "hold", "reply"}
+INBOX_WAITING = {"new", "triage", "hold", "reply", "check"}
 
 def _inbox_counts(items: list[dict], now: datetime) -> dict:
     """Dashboard numbers: mail that arrived in the last 24 h (monitor alerts counted apart),
@@ -333,6 +333,7 @@ def _inbox_counts(items: list[dict], now: datetime) -> dict:
         "inbox_new": new,
         "inbox_alerts": alerts,
         "inbox_reply": sum(1 for i in items if i["meta"].get("status") == "reply"),
+        "inbox_check": sum(1 for i in items if i["meta"].get("status") == "check"),
         "inbox_waiting": sum(1 for i in items if i["meta"].get("status") in INBOX_WAITING),
     }
 

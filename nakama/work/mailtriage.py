@@ -47,7 +47,12 @@ _lock = threading.Lock()
 
 SYSTEM_PROMPT = """あなたは業務メールの一次仕分け担当です。1 通のメールを読み、JSON だけを返します（前後に文章を書かない）。
 {"summary": "2〜3 文の要約（誰が・何を・いつまでに）", "needs_reply": true/false, "priority": "high|normal|low",
- "reason": "返信要否の理由（1 文）", "draft": "返信の本文（needs_reply が true のときだけ。署名・件名は不要）"}
+ "reason": "返信要否の理由（1 文）", "draft": "返信の本文（needs_reply が true のときだけ。署名・件名は不要）",
+ "action": "reply|check|none", "todo": "オーナーがやること（1 文。action が none なら空）", "due": "YYYY-MM-DD（期限が読み取れるときだけ。なければ空）"}
+action の目安:
+- reply: 返信が必要（needs_reply が true なら必ず reply）
+- check: 返信は要らないが、オーナーが何か確かめる・登録する・期限までに対応する必要がある（締切のある申込・承認依頼・障害の確認・会議の準備など）
+- none: 読めば済む（通知・お知らせ・広告・共有だけ）
 判断の目安:
 - 返信が必要: 自分（宛先の本人）に質問・依頼・確認・日程調整が来ている、返事を待たれている
 - 不要: 通知・広告・メルマガ・自動送信・一斉配信・CC で共有されただけ・お礼だけ
@@ -212,7 +217,10 @@ def parse_answer(text: str) -> dict[str, Any]:
     d = json.loads(m.group(0))
     return {"summary": str(d.get("summary") or "").strip(), "needs_reply": bool(d.get("needs_reply")),
             "priority": str(d.get("priority") or "normal") if d.get("priority") in ("high", "normal", "low") else "normal",
-            "reason": str(d.get("reason") or "").strip(), "draft": str(d.get("draft") or "").strip()}
+            "reason": str(d.get("reason") or "").strip(), "draft": str(d.get("draft") or "").strip(),
+            "action": "reply" if d.get("needs_reply") else (d.get("action") if d.get("action") in ("check", "none") else "none"),
+            "todo": str(d.get("todo") or "").strip(),
+            "due": str(d.get("due") or "").strip() if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(d.get("due") or "").strip()) else ""}
 
 
 def write_draft(mid: str, meta: dict[str, str], summary: str, draft: str) -> Path:
@@ -241,9 +249,64 @@ def triage_one(path: Path, ask=None) -> dict[str, Any]:
     mid = path.stem
     if ans["needs_reply"] and ans["draft"]:
         write_draft(mid, meta, ans["summary"], ans["draft"])
+    status = {"reply": "reply", "check": "check"}.get(ans["action"], "info")
     update(path, summary=ans["summary"], needs_reply="yes" if ans["needs_reply"] else "no", priority=ans["priority"],
-           reason=ans["reason"], status="reply" if ans["needs_reply"] else "info")
+           reason=ans["reason"], status=status)
+    if ans["action"] in ("reply", "check"):
+        raise_action(mid, ans["action"], ans["todo"] or ans["summary"], ans["due"], ans["priority"])
+    if ans["needs_reply"]:
+        _write_back(mid, meta, "reply")
     return {"id": mid, **{k: ans[k] for k in ("needs_reply", "priority")}}
+
+
+ACTION_ITEMS = WORKSPACE_DIR / "action_items"
+ACTION_LABEL = {"reply": "返信", "check": "要確認"}
+
+
+def action_path(mid: str) -> Path:
+    return ACTION_ITEMS / f"mail-{mid}.md"
+
+
+def raise_action(mid: str, action: str, todo: str, due: str = "", priority: str = "normal") -> Path:
+    """Put the mail on 要対応 (workspace/action_items): open until the owner reads / answers it."""
+    meta, _ = read(mail_path(mid))
+    ACTION_ITEMS.mkdir(parents=True, exist_ok=True)
+    p = action_path(mid)
+    draft = f"workspace/mail/drafts/{draft_path(mid).name}" if action == "reply" and draft_path(mid).exists() else ""
+    head = ["---", "status: open", f"owner_action: {'reply' if action == 'reply' else 'check'}",
+            f"remind_on: {due or datetime.now().date().isoformat()}", "source: mailtriage", f"priority: {priority}",
+            f"related: {mid} / workspace/mail/inbox/{mid}.md{' / ' + draft if draft else ''}", "---"]
+    body = [f"# 【{ACTION_LABEL[action]}】{meta.get('subject', '')}", "",
+            f"- やること: {todo}", f"- 差出人: {meta.get('from_name', '')} <{meta.get('from', '')}>",
+            f"- 受信: {meta.get('date', '')[:16].replace('T', ' ')}" + (f"／期限: {due}" if due else ""),
+            f"- 要約: {meta.get('summary', '')}"]
+    if draft:
+        body.append(f"- 返信案: `{draft}`（受信タブで直して Outlook で返信）")
+    p.write_text("\n".join(head + body) + "\n", encoding="utf-8")
+    update(mail_path(mid), action_item=p.name, todo=todo)
+    return p
+
+
+def close_action(mid: str) -> None:
+    """The owner handled the mail: its 要対応 item is done."""
+    p = action_path(mid)
+    if p.exists():
+        text = p.read_text(encoding="utf-8")
+        p.write_text(re.sub(r"^status: open$", "status: done", text, count=1, flags=re.M), encoding="utf-8")
+
+
+def _write_back(mid: str, meta: dict[str, Any], status: str) -> None:
+    """Mirror the decision in Outlook when fleet.yaml asks for it (outlook.mark_read / outlook.reply_category)."""
+    if meta.get("source") != "outlook":
+        return
+    from . import outlookmail
+
+    s = outlookmail.settings()
+    cat = s["reply_category"]
+    if status == "reply" and cat:
+        outlookmail.mark_in_outlook(mid, add_category=cat)
+    elif status in ("skipped", "done", "read"):
+        outlookmail.mark_in_outlook(mid, read=s["mark_read"], remove_category=cat)
 
 
 # ---------- alert mail (monitor folders) ----------
@@ -400,7 +463,13 @@ def detail(mid: str) -> dict[str, Any]:
         same = {"kind": meta["kind"], "summary": kind.get("summary", ""), "total": len(seen), "variant": var,
                 "variant_total": sum(1 for o in seen if len(o) > 2 and o[2] == var),
                 "memos": kind.get("memos", [])[-10:][::-1], "recent": [o[1] for o in seen[-6:]][::-1]}
-    return {"id": mid, "meta": meta, "body": body, "draft": draft_text(mid), "rules": learned_rules(),
+    ap = action_path(mid)
+    action = None
+    if ap.exists():
+        a_meta, _ = read(ap)
+        action = {"file": f"workspace/action_items/{ap.name}", "status": a_meta.get("status", ""),
+                  "kind": a_meta.get("owner_action", ""), "due": a_meta.get("remind_on", ""), "todo": meta.get("todo", "")}
+    return {"id": mid, "meta": meta, "body": body, "draft": draft_text(mid), "rules": learned_rules(), "action": action,
             "feedback": len(_events()), "same_kind": same}
 
 
@@ -427,11 +496,16 @@ def save_memo(mid: str, text: str) -> dict[str, Any]:
 
 
 def set_judgement(mid: str, status: str) -> dict[str, Any]:
-    """返信不要 (skipped) / 返信が必要 (reply) / 返信した (done) / もう一度判定 (triage); disagreements are feedback."""
-    if status not in ("skipped", "reply", "done", "triage"):
+    """読んだ (read) / 返信不要 (skipped) / 返信が必要 (reply) / 返信した (done) / もう一度判定 (triage);
+    disagreements with Claude are feedback. 読んだ on a monitor alert only marks it (it stays on the board)."""
+    if status not in ("read", "skipped", "reply", "done", "triage"):
         raise ValueError("status が不正です")
     path = mail_path(mid)
     meta, _ = read(path)
+    if status == "read" and meta.get("status") in ("alert", "monitor"):
+        update(path, read="yes")
+        _write_back(mid, meta, "read")
+        return detail(mid)
     if status == "skipped" and meta.get("needs_reply") == "yes":
         record("no_reply", meta)
     elif status == "reply" and meta.get("needs_reply") == "no":
@@ -439,6 +513,11 @@ def set_judgement(mid: str, status: str) -> dict[str, Any]:
     elif status == "done":
         record("replied", meta)
     update(path, status=status)
+    if status in ("read", "skipped", "done"):
+        close_action(mid)
+    elif status == "reply" and not action_path(mid).exists():
+        raise_action(mid, "reply", meta.get("todo") or meta.get("summary") or meta.get("subject", ""), "", meta.get("priority") or "normal")
+    _write_back(mid, meta, status)
     return detail(mid)
 
 

@@ -82,6 +82,7 @@ __NAKAMA_ICON_HEAD__
   .mon-t a { color: var(--text); font-weight: 600; text-decoration: none; } .mon-t a:hover { color: var(--accent); text-decoration: underline; }
   .mon-sum { color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.5; }
   details.mon > summary { cursor: pointer; font-weight: 600; }
+  .btn.btn-xs { padding: 2px 8px; font-size: 11px; }
   .mon-var td { border-top: 0; padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
   .mon-var td:first-child { padding-left: 22px; } .mon-var a { font-weight: 400; font-family: ui-monospace, Consolas, monospace; }
   .mon-var .mon-c { height: 12px; }
@@ -1816,7 +1817,7 @@ function renderHome() {
       ${tile("レビュー待ちの下書き", o.counts.drafts, "drafts")}
       ${tile("要対応（open）", o.counts.action_items_open, "action_items")}
       ${tile("新着メール（24 時間）", o.counts.inbox_new, "inbox",
-        `<div class="muted" style="font-size:12px">${o.counts.inbox_reply ? `<span style="color:var(--bad);font-weight:600">要返信 ${o.counts.inbox_reply}</span>` : "要返信 0"}・監視 ${o.counts.inbox_alerts || 0}</div>`)}
+        `<div class="muted" style="font-size:12px">${o.counts.inbox_reply ? `<span style="color:var(--bad);font-weight:600">要返信 ${o.counts.inbox_reply}</span>` : "要返信 0"}・要確認 ${o.counts.inbox_check || 0}・監視 ${o.counts.inbox_alerts || 0}</div>`)}
       ${tile("未処理の変更依頼", o.counts.requests_open, "requests")}
       ${o.checks ? `${tile("期限切れのタスク", o.checks.overdue ? `<span style="color:var(--bad)">${o.checks.overdue}</span>` : 0, "tasks")}
       ${tile("今日が期日", o.checks.duetoday, "tasks")}
@@ -1945,17 +1946,33 @@ async function renderKind(tab) {
   try { items = await api("/api/list?kind=" + tab.kind + "&" + sq()); }
   catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const hasStatus = items.some(i => i.meta.status);
-  const hidden = hasStatus && !state.showDone ? items.filter(i => DONE_STATUS.has(i.meta.status)).length : 0;
-  if (hidden) items = items.filter(i => !DONE_STATUS.has(i.meta.status));
+  // In 受信 the mail judged 返信不要 (by Claude: info, by the owner: skipped) is hidden too
+  const doneSet = tab.id === "inbox" ? new Set([...DONE_STATUS, "info", "read"]) : DONE_STATUS;
+  const allItems = items;
+  const hidden = hasStatus && !state.showDone ? items.filter(i => doneSet.has(i.meta.status)).length : 0;
+  if (hidden) items = items.filter(i => !doneSet.has(i.meta.status));
+  document.getElementById("mail-folders")?.remove();
   if (tab.id === "inbox") {
-    const rank = m => m.status === "reply" ? (m.priority === "high" ? 0 : 1) : m.status === "triage" || m.status === "new" ? 2 : 3;
-    items = items.filter(i => state.showAlerts || !["monitor", "alert"].includes(i.meta.status))
+    const rank = m => m.status === "reply" ? (m.priority === "high" ? 0 : 1) : m.status === "check" ? 2 : m.status === "triage" || m.status === "new" ? 3 : 4;
+    // Outlook folders as filter chips (monitor alerts show when their folder is picked)
+    const isAlert = i => ["monitor", "alert"].includes(i.meta.status);
+    // every folder that has mail gets a chip; the number is what is shown now (hidden 返信不要 / 監視 not counted)
+    const folders = {};
+    allItems.forEach(i => { if (i.meta.folder && !(i.meta.folder in folders)) folders[i.meta.folder] = 0; });
+    items.forEach(i => { if (i.meta.folder && (state.showAlerts || !isAlert(i) || state.mailFolder === i.meta.folder)) folders[i.meta.folder] += 1; });
+    if (state.mailFolder && !(state.mailFolder in folders)) state.mailFolder = "";
+    const order = Object.keys(folders).sort((a, b) => (b === "受信トレイ") - (a === "受信トレイ") || folders[b] - folders[a] || a.localeCompare(b));
+    if (order.length > 1 || state.mailFolder) document.querySelector("#main .split").insertAdjacentHTML("beforebegin",
+      `<div id="mail-folders" class="row" style="gap:6px;flex-wrap:wrap;margin:0 0 8px">
+        <button class="btn${state.mailFolder ? "" : " primary"}" data-mailfolder="">すべて</button>
+        ${order.map(f => `<button class="btn${state.mailFolder === f ? " primary" : ""}" data-mailfolder="${esc(f)}" title="${esc(f)}">📁 ${esc(f.split("/").pop())}${folders[f] ? ` ${folders[f]}` : ' <span class="muted">0</span>'}</button>`).join("")}</div>`);
+    items = items.filter(i => state.mailFolder ? i.meta.folder === state.mailFolder : state.showAlerts || !isAlert(i))
       .sort((a, b) => rank(a.meta) - rank(b.meta) || (b.meta.date || "").localeCompare(a.meta.date || ""));
   }
   document.getElementById("show-done-wrap")?.remove();
   if (hasStatus) document.querySelector("#main .split").insertAdjacentHTML("beforebegin",
     `<label id="show-done-wrap" class="cal-legend" style="display:block;margin:0 0 6px;cursor:pointer"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}>
-      完了も表示${hidden ? `（${hidden} 件を非表示）` : ""}</label>`);
+      ${tab.id === "inbox" ? "返信不要・完了も表示" : "完了も表示"}${hidden ? `（${hidden} 件を非表示）` : ""}</label>`);
   try { if (false) throw 0; }
   catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const list = document.getElementById("list");
@@ -1974,14 +1991,25 @@ async function renderKind(tab) {
 
 // ---------- Outlook import (受信 tab, Work only): classic Outlook is read via COM, nothing is sent or marked read ----------
 const MAIL_STATUS_BTN = {};
-const MAIL_ST = { reply: ["要返信", "bad"], triage: ["判定待ち", "waiting"], hold: ["判定待ち", "waiting"], info: ["返信不要（AI）", ""],
-  skipped: ["返信不要", ""], done: ["返信済み", "good"], alert: ["監視", ""], monitor: ["監視", ""] };
+const MAIL_ST = { reply: ["要返信", "bad"], check: ["要確認", "warn"], triage: ["判定待ち", "waiting"], hold: ["判定待ち", "waiting"],
+  info: ["返信不要（AI）", ""], skipped: ["返信不要", ""], read: ["読んだ", ""], done: ["返信済み", "good"], alert: ["監視", ""], monitor: ["監視", ""] };
+// Buttons on a mail: what can be done from its current state (読んだ / 返信不要 hide it; 返信が必要 puts it on 要対応)
+const mailActions = (st, mid, small) => {
+  const b = (s, t, primary) => `<button class="btn${primary ? " primary" : ""}${small ? " btn-xs" : ""}" data-mailjudge="${s}" data-mid="${esc(mid)}">${t}</button>`;
+  if (st === "alert" || st === "monitor") return b("read", "✓ 読んだ");
+  if (st === "reply") return b("done", "✓ 返信した", !small) + b("skipped", "返信不要") + (small ? "" : b("read", "読んだ"));
+  if (["read", "skipped", "done"].includes(st)) return small ? "" : b("reply", "返信が必要") + b("triage", "↻ 戻す（もう一度判定）");
+  return b("read", "✓ 読んだ", !small && st === "check") + b("skipped", "返信不要") + (small ? "" : b("reply", "返信が必要"));
+};
 function mailItem(it) {
   const m = it.meta, [label, cls] = MAIL_ST[m.status] || [m.status || "", ""];
   const hot = m.status === "reply";
+  const acts = mailActions(m.status, it.name.replace(/\.md$/, ""), true);
   return `<div class="item${hot ? " mail-hot" : ""}" data-path="${esc(it.path)}"><div class="t">${hot && m.priority === "high" ? "🔥 " : ""}${esc(it.title || it.name)}</div>
     ${m.summary ? `<div class="s mail-sum">${esc(m.summary)}</div>` : ""}
-    <div class="s">${pill(label, cls)} ${esc(m.from_name || m.from || "")} ${esc((m.date || "").slice(5, 16).replace("T", " ").replace("-", "/"))}${m.folder && m.folder !== "受信トレイ" ? ` <span class="muted">📁 ${esc(m.folder.split("/").pop())}</span>` : ""}${m.memo ? " 📝" : ""}</div></div>`;
+    ${m.todo && ["reply", "check"].includes(m.status) ? `<div class="s" style="font-weight:600">📌 ${esc(m.todo)}</div>` : ""}
+    <div class="s">${pill(label, cls)} ${esc(m.from_name || m.from || "")} ${esc((m.date || "").slice(5, 16).replace("T", " ").replace("-", "/"))}${m.folder && m.folder !== "受信トレイ" ? ` <span class="muted">📁 ${esc(m.folder.split("/").pop())}</span>` : ""}${m.memo ? " 📝" : ""}</div>
+    ${acts ? `<div class="row mail-acts" style="gap:4px;margin-top:4px">${acts}</div>` : ""}</div>`;
 }
 async function mailPanel(mid) {
   const box = document.getElementById("mail-panel"); if (!box) return;
@@ -2000,8 +2028,12 @@ async function mailPanel(mid) {
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
         <button class="btn" data-mailol="open" data-mid="${esc(mid)}">📨 Outlook で開く</button>
         <button class="btn primary" data-mailol="reply" data-mid="${esc(mid)}" title="Outlook の返信画面を開き、下の返信案を差し込む（送信は自分で）">↩ Outlook で返信</button>
-        ${st === "reply" ? btn("done", "✓ 返信した") + btn("skipped", "返信不要") : st === "alert" || st === "monitor" ? "" : btn("reply", "返信が必要")}
-        ${st !== "alert" && st !== "monitor" ? btn("triage", "↻ もう一度判定") : ""}</div></div>
+        ${mailActions(st, mid, false)}
+        ${!["alert", "monitor", "read", "skipped", "done"].includes(st) ? btn("triage", "↻ もう一度判定") : ""}</div>
+      ${d.action ? `<div class="cal-legend" style="margin:8px 0 0">📌 要対応に${d.action.status === "open" ? "起票済み" : "起票（完了）"}:
+        <b>${d.action.kind === "reply" ? "返信" : "要確認"}</b> ${esc(d.action.todo || "")}${d.action.due ? `（${esc(d.action.due)} まで）` : ""}
+        <a href="#" data-mailaction="${esc(d.action.file)}" style="margin-left:4px">要対応を開く</a></div>` : ""}
+      ${m.read === "yes" ? '<div class="cal-legend" style="margin:6px 0 0">✓ 読んだ</div>' : ""}</div>
     ${same}
     ${st === "alert" || st === "monitor" ? "" : `<div class="cal-legend" style="margin:8px 0 2px;font-weight:600">返信案 ${tipi("直して保存すると、その直し方を学習します（次の返信案に反映）")}</div>
     <textarea id="mail-draft" style="min-height:140px;width:100%" placeholder="${st === "reply" ? "" : "返信が必要なら、ここに書いて保存（「返信が必要」として学習）"}">${esc(d.draft || "")}</textarea>
@@ -2048,6 +2080,12 @@ async function monitorBoard() {
   document.getElementById("mon-all")?.addEventListener("click", () => { state.monAll = !state.monAll; monitorBoard(); });
 }
 document.addEventListener("change", e => { if (e.target.id === "olk-alerts") { state.showAlerts = e.target.checked; render(); } });
+document.addEventListener("click", e => {
+  const f = e.target.closest("[data-mailfolder]");
+  if (f) { state.mailFolder = f.dataset.mailfolder; render(); }
+  const a = e.target.closest("[data-mailaction]");
+  if (a) { e.preventDefault(); jumpToItem("action_items", a.dataset.mailaction); }
+});
 document.addEventListener("click", async e => {
   const open = e.target.closest("[data-mailopen]");
   if (open) { e.preventDefault(); state.showAlerts = true; openFile("workspace/mail/inbox/" + open.dataset.mailopen + ".md"); return; }
@@ -2060,7 +2098,7 @@ document.addEventListener("click", async e => {
     if (ol) { await api("/api/mail/outlook", { id: ol.dataset.mid, reply: ol.dataset.mailol === "reply", text: (document.getElementById("mail-draft") || {}).value || "" });
               toast(ol.dataset.mailol === "reply" ? "Outlook に返信画面を開きました（送信は Outlook で）" : "Outlook で開きました"); return; }
     if (j) { await api("/api/mail/judge", { id: j.dataset.mid, status: j.dataset.mailjudge });
-             toast({ done: "返信済みにしました", skipped: "返信不要にしました（学習します）", reply: "返信が必要にしました（学習します）", triage: "もう一度判定します（数分）" }[j.dataset.mailjudge]); }
+             toast({ read: "読んだにしました（一覧から隠します）", done: "返信済みにしました", skipped: "返信不要にしました（学習します）", reply: "返信が必要にしました（学習します）", triage: "もう一度判定します（数分）" }[j.dataset.mailjudge]); }
     if (id === "mail-draft-save") { await api("/api/mail/draft", { id: e.target.dataset.mid, text: document.getElementById("mail-draft").value }); toast("返信案を保存しました（直し方を学習します）"); }
     if (id === "mail-memo-save") { await api("/api/mail/memo", { id: e.target.dataset.mid, text: document.getElementById("mail-memo").value }); toast("メモを保存し、御用聞きに渡しました（全エージェントに共有）"); }
   } catch (er) { toast(er.message); return; }
@@ -2074,13 +2112,13 @@ async function olkCard() {
   const s = r.settings, last = r.last || {};
   box.style.display = "";
   if (!s.enabled) {
-    box.innerHTML = `<h2>📥 Outlook から取り込む</h2><div class="cal-legend" style="margin:0">fleet.yaml に <code>outlook: {enabled: true}</code> を書くと使えます（従来版の Outlook が起動している間だけ。読むだけで、送信・既読・移動はしません）。</div>`;
+    box.innerHTML = `<h2>📥 Outlook から取り込む</h2><div class="cal-legend" style="margin:0">fleet.yaml に <code>outlook: {enabled: true}</code> を書くと使えます（従来版の Outlook が起動している間だけ。送信・移動・削除はしません。既読と分類だけ、設定したときに書き戻します）。</div>`;
     return;
   }
   const when = last.at ? last.at.slice(5, 16).replace("T", " ").replace("-", "/") : "まだ";
   const res = last.error ? `<span style="color:var(--bad)">${esc(last.error)}</span>`
     : last.at ? `新着 ${(last.added || []).length} 件${last.skipped ? `・対象外の差出人 ${last.skipped} 件` : ""}` : "";
-  box.innerHTML = `<h2>📥 Outlook から取り込む ${tipi("従来版の Outlook を COM で読むだけ（送信・既読・移動はしない）。取り込んだメールは Claude が要約し、返信が要るものは「要返信」で上に並べて返信案を作ります。返信不要・添削・メモはすべて学習に使われます。")}</h2>
+  box.innerHTML = `<h2>📥 Outlook から取り込む ${tipi("従来版の Outlook を COM で読みます（送信・移動・削除はしない。設定 mark_read / reply_category で既読と「要返信」の分類だけ書き戻す）。取り込んだメールは Claude が要約し、返信が要るものは「要返信」で上に並べて返信案を作ります。返信不要・添削・メモはすべて学習に使われます。")}</h2>
     <div class="row"><button class="btn primary" id="olk-fetch">📥 今すぐ取り込む</button>
       <span class="cal-legend" style="margin:0">最終取り込み ${esc(when)}　${res}</span></div>
     <div class="cal-legend" style="margin:6px 0 0">対象: ${s.folders.map(f => esc(f || "受信トレイ")).join("・")} の過去 ${s.days} 日・${s.senders.length ? "差出人 " + s.senders.map(esc).join(", ") : "差出人の絞り込みなし"}・${s.interval_minutes ? s.interval_minutes + " 分ごとに自動" : "自動なし"}・${s.triage ? "取り込んだら Claude が要約・返信要否・返信案" : "取り込みだけ（Claude に渡さない）"}・これまで ${r.imported} 件</div>

@@ -26,6 +26,7 @@ The new Outlook for Windows (olk.exe) has no COM interface, so this needs the cl
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from datetime import datetime, timedelta
@@ -34,6 +35,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from ..config import WORKSPACE_DIR, load_fleet
+
+log = logging.getLogger(__name__)
 
 INBOX = WORKSPACE_DIR / "mail" / "inbox"
 SEEN = WORKSPACE_DIR / "mail" / "outlook_seen.json"      # EntryID -> inbox id (never import a mail twice)
@@ -62,7 +65,10 @@ def settings() -> dict[str, Any]:
             "exclude_folders": [str(f).strip() for f in raw.get("exclude_folders") or [] if str(f).strip()],
             "monitor_days": max(1, min(90, int(raw.get("monitor_days") or 14))),
             "interval_minutes": max(0, int(raw.get("interval_minutes", 10) or 0)),
-            "triage": raw.get("triage", True) is not False}
+            "triage": raw.get("triage", True) is not False,
+            # write-back to Outlook (off unless set): mark read on 返信不要 / 返信した, a category on needs-reply mail
+            "mark_read": bool(raw.get("mark_read")),
+            "reply_category": str(raw.get("reply_category") or "").strip()}
 
 
 def sender_allowed(addr: str, senders: list[str]) -> bool:
@@ -378,6 +384,56 @@ def _html(text: str) -> str:
     import html
 
     return "<div style=\"font-family:Meiryo UI,sans-serif;font-size:11pt\">" + "<br>".join(html.escape(ln) for ln in text.splitlines()) + "</div><br>"
+
+
+OL_CATEGORY_RED = 1  # olCategoryColorRed
+_categories_ready: set[str] = set()
+
+
+def _ensure_category(ns, name: str) -> None:
+    """A category Outlook does not know shows without colour: add it once, red."""
+    if name in _categories_ready:
+        return
+    try:
+        names = {ns.Categories.Item(i + 1).Name for i in range(ns.Categories.Count)}
+        if name not in names:
+            ns.Categories.Add(name, OL_CATEGORY_RED)
+    except Exception:  # noqa: BLE001 - colour is a nicety; the category itself still works
+        pass
+    _categories_ready.add(name)
+
+
+def _split_categories(value: str) -> list[str]:
+    return [c.strip() for c in re.split(r"[,;、]", value or "") if c.strip()]
+
+
+def mark_in_outlook(mid: str, read: bool = False, add_category: str = "", remove_category: str = "", app=None) -> bool:
+    """Write the owner's decision back to the mail in Outlook: mark it read and/or add / remove a category.
+    Returns False (never raises) when Outlook is closed or the mail moved: the app's own state is what counts."""
+    if not (read or add_category or remove_category):
+        return False
+    try:
+        eid = entry_id(mid)
+        ns = (app or _app()).GetNamespace("MAPI")
+        item = ns.GetItemFromID(eid)
+        cats = _split_categories(str(item.Categories or ""))
+        changed = False
+        if read and item.UnRead:
+            item.UnRead, changed = False, True
+        if add_category and add_category not in cats:
+            _ensure_category(ns, add_category)
+            cats.append(add_category)
+            changed = True
+        if remove_category and remove_category in cats:
+            cats.remove(remove_category)
+            changed = True
+        if changed:
+            item.Categories = ", ".join(cats)
+            item.Save()
+        return True
+    except Exception as exc:  # noqa: BLE001 - Outlook closed / mail moved or deleted
+        log.info("Outlook write-back for %s skipped: %s", mid, exc)
+        return False
 
 
 def open_in_outlook(mid: str, reply: bool = False, body: str = "", app=None) -> dict[str, Any]:
