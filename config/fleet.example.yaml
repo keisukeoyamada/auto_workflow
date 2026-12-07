@@ -276,6 +276,16 @@ agents:
 #   root: "C:/path/to/vault/work"   # 作業フォルダを作る場所（WBS タブが探す Vault の下にすると WBS も一覧に出る）
 #   model: claude-opus-5-5
 
+# Outlook（従来版のデスクトップ版）から受信メールを取り込む（Work だけ・読むだけ。送信・既読・移動はしない）
+# 取り込んだメールは受信タブに「保留」で並び、Claude には渡さない。「返信案を作る」を押したものだけ Henji へ。
+# outlook:
+#   enabled: true
+#   folders: [""]             # "" = 受信トレイ。"受信トレイ/案件A" のようにサブフォルダも
+#   senders: []               # 差出人の許可リスト（"a@example.com" / "@example.com"）。空 = 全員
+#   days: 3                   # 何日前まで見るか
+#   interval_minutes: 15      # 自動取り込みの間隔（0 = ボタンだけ）
+#   auto_reply: false         # true にすると取り込んだメールをすぐ Henji に渡す
+
 # 改善ループ（設定 > 改善ループ）: タブの利用履歴（workspace/usage/、日時とタブ id だけ）から数日ごとに改善案を作り、
 # エスカレ欄で評価を依頼。評価は次の案と間隔に反映、「採用」は要望に起票。既定で有効（止めるときは enabled: false）
 # improve:

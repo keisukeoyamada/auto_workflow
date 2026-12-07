@@ -98,6 +98,7 @@ EDITABLE_STATUS = {
     WORKSPACE_DIR / "action_items": {"open", "waiting", "done"},
     WORKSPACE_DIR / "requests": {"open", "done"},
     WORKSPACE_DIR / "memos": {"new", "triaged", "done"},
+    WORKSPACE_DIR / "mail" / "inbox": {"new", "hold", "skipped"},  # new = hand to Henji; hold = imported, not given to Claude
 }
 MAX_LIST = 200
 MAX_FILE_BYTES = 512 * 1024
@@ -3309,6 +3310,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/playbook":
             from . import playbooks
             self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
+        elif url.path == "/api/outlook":  # Outlook import: settings + last run (Work only)
+            from .work import outlookmail
+            self._dispatch(lambda: outlookmail.status() | {"work": spaces.has("work")})
         elif url.path == "/api/intake":  # 仕事を投げる: recent throws (newest first) and whether the folder root is set
             from .work import intake
             def _intake_view():
@@ -3740,6 +3744,15 @@ class _Handler(BaseHTTPRequestHandler):
                 os.startfile(str(target))  # noqa: S606 - local desktop app, path comes from discovery
                 return {"ok": True, "opened": str(target)}
             self._dispatch(wbs_open)
+        elif url.path == "/api/outlook/fetch":  # 「Outlook から取り込む」 (read only)
+            from .work import outlookmail
+            def outlook_fetch():
+                if not spaces.has("work"):
+                    raise ValueError("Outlook の取り込みは Work だけです")
+                if not outlookmail.settings()["enabled"]:
+                    raise ValueError("fleet.yaml の outlook.enabled が true になっていません")
+                return outlookmail.fetch()
+            self._dispatch(outlook_fetch)
         elif url.path == "/api/reload":  # 「🔄 最新を読み込む」 on any tab that reads Excel / Markdown
             self._dispatch(lambda: reload_tab(str(body.get("tab", ""))[:40]))
         elif url.path == "/api/wbs/reload":  # 「最新の Excel を読み込む」

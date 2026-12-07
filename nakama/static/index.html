@@ -1922,9 +1922,11 @@ async function renderKind(tab) {
           <select id="att-source"><option value="teams">Teams スレッド</option><option value="loop">Loop の表</option></select>
           <button class="btn primary" id="att-paste">保存</button>
           ${tipi("保存すると次の Kintai 実行（最大1時間後）でチェック。急ぐならダッシュボードの「今すぐ実行」")}</div></div>` : ""}
+    ${tab.id === "inbox" ? '<div class="card" id="olk-card" style="display:none"></div>' : ""}
     <div class="split"><div class="list" id="list"><div class="empty">読み込み中…</div></div>
     <div class="viewer" id="viewer"><div class="empty">左の一覧から選んでください</div></div></div>`;
   if (tab.id === "attendance") fillCalendar("calgrid", calendarGrid, "?past=all&ahead=61");
+  if (tab.id === "inbox") olkCard();
   let items = [];
   try { items = await api("/api/list?kind=" + tab.kind + "&" + sq()); }
   catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
@@ -1949,6 +1951,34 @@ async function renderKind(tab) {
   else if (items.length && window.innerWidth > 760) openFile(items[0].path);
 }
 
+// ---------- Outlook import (受信 tab, Work only): classic Outlook is read via COM, nothing is sent or marked read ----------
+const MAIL_STATUS_BTN = { new: "✉ 返信案を作る（Henji に渡す）", hold: "保留（Claude に渡さない）", skipped: "返信不要" };
+async function olkCard() {
+  const box = document.getElementById("olk-card"); if (!box) return;
+  let r; try { r = await api("/api/outlook"); } catch { return; }
+  if (!r.work) return;
+  const s = r.settings, last = r.last || {};
+  box.style.display = "";
+  if (!s.enabled) {
+    box.innerHTML = `<h2>📥 Outlook から取り込む</h2><div class="cal-legend" style="margin:0">fleet.yaml に <code>outlook: {enabled: true}</code> を書くと使えます（従来版の Outlook が起動している間だけ。読むだけで、送信・既読・移動はしません）。</div>`;
+    return;
+  }
+  const when = last.at ? last.at.slice(5, 16).replace("T", " ").replace("-", "/") : "まだ";
+  const res = last.error ? `<span style="color:var(--bad)">${esc(last.error)}</span>`
+    : last.at ? `新着 ${(last.added || []).length} 件${last.skipped ? `・対象外の差出人 ${last.skipped} 件` : ""}` : "";
+  box.innerHTML = `<h2>📥 Outlook から取り込む ${tipi("従来版の Outlook を読むだけ（送信・既読・移動はしない）。取り込んだメールは「保留」で並び、Claude には渡しません。返信案が欲しいメールだけ「返信案を作る」を押すと Henji が下書きを作ります。")}</h2>
+    <div class="row"><button class="btn primary" id="olk-fetch">📥 今すぐ取り込む</button>
+      <span class="cal-legend" style="margin:0">最終取り込み ${esc(when)}　${res}</span></div>
+    <div class="cal-legend" style="margin:6px 0 0">対象: ${s.folders.map(f => esc(f || "受信トレイ")).join("・")} の過去 ${s.days} 日・${s.senders.length ? "差出人 " + s.senders.map(esc).join(", ") : "差出人の絞り込みなし"}・${s.interval_minutes ? s.interval_minutes + " 分ごとに自動" : "自動なし"}・${s.auto_reply ? "<b>取り込むと Henji に渡す</b>" : "取り込みは保留（Claude に渡さない）"}・これまで ${r.imported} 件</div>`;
+}
+document.addEventListener("click", async e => {
+  if (e.target.id !== "olk-fetch") return;
+  const b = e.target; b.disabled = true; b.textContent = "⏳ 取り込み中…";
+  try { const r = await api("/api/outlook/fetch", {});
+    toast(r.error || `Outlook から ${r.added.length} 件取り込みました${r.skipped ? `（対象外 ${r.skipped} 件）` : ""}`); }
+  catch (er) { toast(er.message); }
+  if (state.tab === "inbox") render();
+});
 async function openFile(path) {
   state.selected[state.tab] = path;
   document.querySelectorAll(".list .item").forEach(el => el.classList.toggle("active", el.dataset.path === path));
@@ -1956,7 +1986,7 @@ async function openFile(path) {
   try {
     const f = await api("/api/file?path=" + encodeURIComponent(path));
     const [fm, body] = path.endsWith(".json") ? ["", "```\n" + f.content + "\n```"] : splitFrontMatter(f.content);
-    const statusBtns = f.editable_status.map(s => `<button class="btn" data-status="${esc(s)}">${esc(s)} にする</button>`).join("");
+    const statusBtns = f.editable_status.map(s => `<button class="btn${path.includes("/mail/inbox/") && s === "new" ? " primary" : ""}" data-status="${esc(s)}">${esc((path.includes("/mail/inbox/") && MAIL_STATUS_BTN[s]) || s + " にする")}</button>`).join("");
     const assistBtn = path.includes("/action_items/") ? '<button class="btn" data-assist="action">🤖 相談</button>' : "";
     let copyBtn = path.includes("/mail/drafts/") ? '<button class="btn primary" id="copy">本文をコピー（要約を除く）</button>' : "";
     if (path.includes("/attendance/outbox/")) {
