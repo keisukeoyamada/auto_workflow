@@ -52,8 +52,13 @@ def _helper_servers(spec: AgentSpec, fleet: Fleet, review: bool = False) -> tupl
     extra_read: tuple = ()
     extra_write: tuple = ()
     for name in spec.helpers:
+        if name == "slides":  # slide making through PowerPoint / Excel (no shell); reads are checked by the tools
+            from .helpers import slides
+
+            servers[slides.SERVER_NAME] = slides.build_server()
+            continue
         if name != "ticketing":
-            raise ConfigError(f"{spec.name}: unknown helper '{name}' (available: ticketing)")
+            raise ConfigError(f"{spec.name}: unknown helper '{name}' (available: ticketing, slides)")
         from .helpers import ticketing
 
         base = (fleet.ticketing or {}).get("base")
@@ -213,6 +218,7 @@ async def run_agent(name: str, *, force: bool = False, dry_run: bool = False, ex
             log.info("%s: start (model=%s, effort=%s, auth=%s)", name, spec.model, spec.effort, auth)
             async for message in query(prompt=prompt, options=options):
                 trace.write(json.dumps(_to_jsonable(message), ensure_ascii=False, default=str) + "\n")
+                trace.flush()  # the dashboard follows a running agent (nakama/traces.py)
                 if isinstance(message, AssistantMessage):
                     texts = [b.text for b in message.content if isinstance(b, TextBlock)]
                     if texts:

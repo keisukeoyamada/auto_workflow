@@ -254,6 +254,14 @@ connectors:
 - 送信系のツールは `disallowed_tools: ["mcp__gmail__send_email"]` のように明示的に塞いでください（ツール名は使う MCP サーバー次第）。
 - Slack にレポートを流すだけなら MCP 不要。`.env` の `SLACK_WEBHOOK_URL` を設定するだけです。
 
+### プライベートの Gmail / カレンダー（概要タブのカード・任意）
+
+> **仕事用アカウント・仕事用 PC では有効化しないでください。** 仕事側で MCP を繋ぐのは自分の判断で、このアプリは自動では繋ぎません。
+
+- 既定はオフ。次の 3 つがそろったときだけ、読み取り専用で接続します: ① `fleet.yaml` の `private_mcp.enabled: true` ② git 管理外の `config/private-mcp.yaml` に `private: true` ③ トークンのアカウントが同ファイルの `allowed_accounts` に入っている。欠けるとき・判定エラー時は接続せず、「概要」に「無効：理由」を出します。
+- **有効化**: `config/private-mcp.example.yaml` を `config/private-mcp.yaml` にコピーして埋め、`fleet.yaml` で `enabled: true`。**無効化**: `enabled: false`（または `config/private-mcp.yaml` かトークンを消す）。
+- 実設定・トークン・取得内容は git に入れません。エージェント・Slack 通知・ログ・チャットにも流しません。詳細は `docs/GUIDE.md`。
+
 ## 認証方式（API キー / サブスクリプション）
 
 `config/fleet.yaml` の `auth:` で切り替えます。既定の `auto` は、`CLAUDE_CODE_OAUTH_TOKEN` があればサブスクリプション、なければ API キーを使います。

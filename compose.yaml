@@ -27,6 +27,10 @@ services:
       - ./knowledge:/app/knowledge
       - ./workspace:/app/workspace
       - ./logs:/app/logs
+      # Encryption key of the family/guest chat and notes. Nothing here excludes it from backups, so point
+      # NAKAMA_USERKEY_DIR (in .env) at a NAS folder that is NOT in your backup / sync jobs, outside this repo
+      # (e.g. /volume1/docker/nakama-userkey). The default ./userkey is git-ignored but sits next to the repo.
+      - ${NAKAMA_USERKEY_DIR:-./userkey}:/app/userkey
     # Dashboard at http://localhost:8765 . Inside the container it must bind 0.0.0.0;
     # the port mapping below keeps it reachable from this host only.
     command: ["serve", "--ui", "--host", "0.0.0.0"]

@@ -1,0 +1,4 @@
+[
+  {"name": "Example service", "description": "ダミーの説明", "url": "http://nas.example.invalid:8080/", "check": "nas.example.invalid:8080"},
+  {"name": "Link only", "description": "check を省くと稼働状態は出ません", "url": "http://nas.example.invalid:9000/"}
+]

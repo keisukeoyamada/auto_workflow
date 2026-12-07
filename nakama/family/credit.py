@@ -29,7 +29,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from .config import WORKSPACE_DIR, load_fleet
+from ..config import WORKSPACE_DIR, load_fleet
 
 DIR = WORKSPACE_DIR / "credit"
 SPLITS = ("shared", "a", "b", "half", "custom")

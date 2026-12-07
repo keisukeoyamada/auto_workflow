@@ -5,6 +5,9 @@ The real board at home: rows = chores, columns = Mon..Sun, then a "Done" column.
 - Do it: move the magnet to the Done column and write K / Y in the cell    -> the plan becomes an entry
   (same id) that keeps its minutes and the original plan; the magnet is drawn in the Done column.
 - A magnet still on the board at the end of the week = planned, not done; a new week carries it over.
+- Suggested magnets: from the last few weeks of what was actually done, the board proposes who takes which
+  cell (`suggest` in the week view, computed, never stored). Tapping one makes it a plan; erasing one adds the
+  cell to `dismissed` so it is not proposed again that week.
 - Older weeks (and photo reads) also have plain letters (`entries` without a plan), Done-column magnets
   without a chore (`done_magnets`) or only a per-person total (`minutes_total`).
 
@@ -29,7 +32,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
-from .config import ROOT, WORKSPACE_DIR, load_fleet
+from ..config import ROOT, WORKSPACE_DIR, load_fleet
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +45,8 @@ DEFAULT_TASKS = ["ゴミ(燃える)", "ゴミ(ビン・カン)", "ゴミ(ペッ�
 DEFAULT_MODEL = "claude-opus-5-5"  # handwriting on a photo: the stronger model misreads less
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_TASKS, MAX_ITEMS, MAX_MINUTES = 40, 400, 600
-BOARD_KEYS = ("tasks", "entries", "plans", "done_magnets", "minutes_total", "unfinished", "notes")
+BOARD_KEYS = ("tasks", "once", "entries", "plans", "done_magnets", "minutes_total", "unfinished", "notes")
+SUGGEST_WEEKS = 4  # suggestions look at this many weeks before the one shown
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
 _lock = threading.Lock()
@@ -203,7 +207,8 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     if len(gone) == 1 and len(added) == 1:
         out.append(f"📝 家事名を変更 {gone[0]} → {added[0]}")
     else:
-        out += [f"📝 家事を追加 {t}" for t in added] + [f"📝 家事を削除 {t}" for t in gone]
+        once = set(new.get("once") or [])
+        out += [f"📝 家事を追加 {t}{'（今週だけ）' if t in once else ''}" for t in added] + [f"📝 家事を削除 {t}" for t in gone]
     for k in names:
         a, b = (old.get("done_magnets") or {}).get(k) or [], (new.get("done_magnets") or {}).get(k) or []
         if sorted(a) != sorted(b):
@@ -212,6 +217,9 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         out.append("📝 未実施を更新")
     if (old.get("notes") or "") != (new.get("notes") or ""):
         out.append("📝 メモを更新")
+    gone_sug = set(new.get("dismissed") or []) - set(old.get("dismissed") or [])
+    if gone_sug:
+        out.append(f"💡 おすすめを外す {len(gone_sug)} 個")
     return out
 
 
@@ -229,6 +237,7 @@ def aggregate(w: dict[str, Any]) -> dict[str, Any]:
     minutes: dict[str, int] = defaultdict(int)
     by_task: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     by_day: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    task_minutes: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for e in w.get("entries", []):
         people = _people(e.get("person", ""))
         for p in people:
@@ -239,6 +248,7 @@ def aggregate(w: dict[str, Any]) -> dict[str, Any]:
             share, rest = divmod(int(e["minutes"]), len(people))
             for j, p in enumerate(people):
                 minutes[p] += share + (1 if j < rest else 0)  # 35 min for two -> 18 + 17, none lost
+                task_minutes[e.get("task", "")][p] += share + (1 if j < rest else 0)
     done = w.get("done_magnets") or {}
     if any(done.get(k) for k in done):
         for k, v in done.items():
@@ -250,8 +260,64 @@ def aggregate(w: dict[str, Any]) -> dict[str, Any]:
     plans_open = len(w.get("plans") or [])
     return {"counts": dict(counts), "minutes": dict(minutes),
             "by_task": {k: dict(v) for k, v in by_task.items()}, "by_day": {k: dict(v) for k, v in by_day.items()},
+            "task_minutes": {k: dict(v) for k, v in task_minutes.items()},
             "plans_done": plans_done, "plans_open": plans_open,
             "unfinished": plans_open + len(w.get("unfinished") or [])}
+
+
+# ---------- suggestions ----------
+
+def _median(vals: list[int]) -> int | None:
+    if not vals:
+        return None
+    v = sorted(vals)
+    return v[len(v) // 2] if len(v) % 2 else round((v[len(v) // 2 - 1] + v[len(v) // 2]) / 2)
+
+
+def suggestions(ws: str, w: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Magnets to propose for a week, from the last SUGGEST_WEEKS weeks before it.
+    A cell (chore x day) is proposed when it was done in at least half of those weeks; the person is the one
+    who did it most often there (a tie goes to whoever did it most recently); the minutes are that person's
+    median for the chore (else anyone's). Cells already planned / done, or dismissed this week, are skipped."""
+    ws = _week_ok(ws)
+    w = w if w is not None else _load(ws)
+    past = [x for x in _all_weeks() if x.get("week_start", "") < ws][-SUGGEST_WEEKS:]
+    if not past:
+        return []
+    cell_weeks: dict[tuple[str, str], int] = defaultdict(int)  # weeks in which anyone did the cell
+    by_person: dict[tuple[str, str], dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))  # -> week indexes
+    mins: dict[tuple[str, str], list[int]] = defaultdict(list)  # (chore, person) -> minutes
+    for i, pw in enumerate(past):
+        done: set[tuple[str, str, str]] = set()
+        for e in pw.get("entries") or []:
+            people = [p for p in _people(e.get("person", "")) if p in ("K", "Y")]
+            for p in people:
+                done.add((e.get("task", ""), e.get("day", ""), p))
+                if e.get("minutes"):
+                    mins[(e.get("task", ""), p)].append(int(e["minutes"]))
+        for p in pw.get("plans") or []:  # magnets left on the board still say how long a chore takes
+            if p.get("minutes"):
+                mins[(p.get("task", ""), str(p.get("person", "")).split(",")[0])].append(int(p["minutes"]))
+        for t, d, p in done:
+            by_person[(t, d)][p].append(i)
+        for t, d in {(t, d) for t, d, _ in done}:
+            cell_weeks[(t, d)] += 1
+    need = (len(past) + 1) // 2  # 4 weeks -> 2, 3 -> 2, 1 -> 1
+    taken = {(x.get("task"), x.get("day")) for x in (w.get("entries") or []) + (w.get("plans") or [])}
+    dismissed = set(w.get("dismissed") or [])
+    out = []
+    for task in w.get("tasks") or []:
+        for day in DAYS:
+            n = cell_weeks.get((task, day), 0)
+            if n < need or (task, day) in taken or f"{task}|{day}" in dismissed:
+                continue
+            person = max(by_person[(task, day)].items(), key=lambda kv: (len(kv[1]), max(kv[1])))[0]
+            m = _median(mins.get((task, person), [])) or _median(mins.get((task, "K"), []) + mins.get((task, "Y"), []))
+            item: dict[str, Any] = {"task": task, "day": day, "person": person, "weeks": n, "of": len(past)}
+            if m and 0 < m <= MAX_MINUTES:
+                item["minutes"] = m
+            out.append(item)
+    return out
 
 
 # ---------- read ----------
@@ -285,7 +351,8 @@ def overview() -> dict[str, Any]:
 def week_view(ws: str) -> dict[str, Any]:
     _require_enabled()
     w = _load(ws)
-    return w | {"agg": aggregate(w), "photo": bool(_photo_path(ws)),
+    current = w.get("week_end", "") >= date.today().isoformat()  # no suggestions for weeks already over
+    return w | {"agg": aggregate(w), "suggest": suggestions(ws, w) if current else [], "photo": bool(_photo_path(ws)),
                 "reading": _reading_state().get(_week_ok(ws)), "history": history(ws, 60)}
 
 
@@ -308,7 +375,8 @@ def _new(ws: str) -> dict[str, Any]:
     d = date.fromisoformat(ws)
     prev = _previous_week(ws)
     return {"week_start": ws, "week_end": (d + timedelta(days=6)).isoformat(),
-            "tasks": list((prev or {}).get("tasks") or DEFAULT_TASKS), "entries": [], "plans": [],
+            "tasks": [x for x in (prev or {}).get("tasks") or DEFAULT_TASKS if x not in set((prev or {}).get("once") or [])],
+            "entries": [], "plans": [],
             "done_magnets": {"K": [], "Y": []}, "unfinished": [], "notes": "", "updated": ""}
 
 
@@ -333,10 +401,11 @@ def new_week(ws: str, who: dict[str, Any] | None = None, carry: str = "rest") ->
         prev = _previous_week(ws)
         src: list[dict[str, Any]] = []
         if prev and carry != "none":
-            src = [p for p in prev.get("plans") or []]
+            src = [p for p in prev.get("plans") or [] if p.get("task") not in set(prev.get("once") or [])]
             if carry == "all":
                 src += [{"task": e["task"], "day": e["plan"].get("day", e["day"]), "person": e["plan"].get("person", e["person"]),
-                         "minutes": e["plan"].get("minutes")} for e in prev.get("entries") or [] if e.get("plan")]
+                         "minutes": e["plan"].get("minutes")} for e in prev.get("entries") or []
+                        if e.get("plan") and e["task"] not in set(prev.get("once") or [])]
         now = _now()
         for p in src:
             item = {"id": _new_id(), "day": p["day"], "task": p["task"], "person": p["person"], "at": now, "by": name,
@@ -419,6 +488,10 @@ def _clean(payload: dict[str, Any]) -> dict[str, Any]:
             unfinished.append({"task": t, "note": _clean_text(u.get("note"), 300)})
     out = {"tasks": tasks, "entries": entries, "plans": plans, "done_magnets": done, "unfinished": unfinished,
            "notes": _clean_text(payload.get("notes"), 4000)}
+    if "once" in payload:  # chores added for this week only: not carried over to the next week
+        out["once"] = [x for x in tasks if x in {_clean_text(v, 40) for v in payload.get("once") or []}]
+    if "dismissed" in payload:  # suggested cells the couple did not want this week ("chore|day")
+        out["dismissed"] = sorted({_clean_text(x, 50) for x in (payload.get("dismissed") or [])[:MAX_ITEMS] if _clean_text(x, 50)})
     if "minutes_total" in payload:  # older weeks: only the per-person total was kept
         mt = {k: _clean_minutes(v) for k, v in (payload.get("minutes_total") or {}).items() if k in ("K", "Y")}
         out["minutes_total"] = {k: v for k, v in mt.items() if v}
@@ -530,50 +603,17 @@ READ_SYSTEM = (
 
 
 async def _ask_claude(image: bytes, media_type: str, prompt: str) -> tuple[str, float]:
-    """One call, no tools; the photo goes inline as an image block (streaming input)."""
-    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
+    """One call, no tools; the photo goes inline as an image block (nakama/vision.py)."""
+    from ..vision import ask_image
 
-    from .runner import resolve_auth
-
-    resolve_auth(load_fleet())
-    options = ClaudeAgentOptions(
-        system_prompt=READ_SYSTEM, model=str(config().get("model") or DEFAULT_MODEL),
-        tools=[], allowed_tools=[], permission_mode="dontAsk", max_turns=1, cwd=str(ROOT),
-        setting_sources=[], extra_args={"no-session-persistence": None},
-    )
-
-    async def messages():
-        yield {"type": "user", "session_id": "", "parent_tool_use_id": None,
-               "message": {"role": "user", "content": [
-                   {"type": "image", "source": {"type": "base64", "media_type": media_type,
-                                                "data": base64.b64encode(image).decode()}},
-                   {"type": "text", "text": prompt}]}}
-
-    text, cost = "", 0.0
-    async for message in query(prompt=messages(), options=options):
-        if isinstance(message, AssistantMessage):
-            parts = [b.text for b in message.content if isinstance(b, TextBlock)]
-            if parts:
-                text = "\n".join(parts)
-        elif isinstance(message, ResultMessage):
-            cost = message.total_cost_usd or 0.0
-            if message.is_error:
-                raise RuntimeError(f"Claude がエラーを返しました: {message.subtype}")
-    return text, cost
+    return await ask_image(image, media_type, prompt, READ_SYSTEM, str(config().get("model") or DEFAULT_MODEL))
 
 
 def parse_reply(text: str) -> dict[str, Any]:
     """The JSON object in Claude's reply (tolerates a ```json fence)."""
-    m = re.search(r"\{.*\}", text, re.S)
-    if not m:
-        raise ValueError("読み取り結果が JSON ではありませんでした")
-    try:
-        data = json.loads(m.group(0))
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"読み取り結果の JSON が壊れていました: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ValueError("読み取り結果の形が想定と違いました")
-    return data
+    from ..vision import parse_json_reply
+
+    return parse_json_reply(text)
 
 
 def _reading_state() -> dict[str, Any]:
@@ -592,7 +632,7 @@ def _set_reading(ws: str, value: dict[str, Any]) -> None:
 async def read_photo(ws: str, ask: Ask | None = None, who: dict[str, Any] | None = None) -> dict[str, Any]:
     """Read the week's photo and replace the board with what Claude saw (the previous board is kept in
     `previous` so a bad read can be undone from the tab)."""
-    from .state import record_cost, spend_on
+    from ..state import record_cost, spend_on
 
     fleet = load_fleet()
     budget = float(fleet.limits.get("daily_budget_usd") or 0)

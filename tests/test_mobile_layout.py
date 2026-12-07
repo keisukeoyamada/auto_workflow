@@ -21,6 +21,27 @@ def _mobile_block(html):
     raise AssertionError("unbalanced")
 
 
+def test_floating_reload_button():
+    html = _html()
+    assert 'id="fl-reload"' in html and 'aria-label="更新"' in html
+    assert "#fl-reload { background: transparent" in html  # skeleton: icon only
+    assert "position: fixed; left: 0; top: 0; z-index: 2147483000" in html  # above the bottom nav on every width
+    assert 'for (const id of ["fl-reload"])' in html
+    assert "if (reloading) return;" in html
+    # cancelling the confirm returns before `reloading`/busy are set, so the button can be pressed again
+    i = html.index("const doReload")
+    body = html[i : html.index("};", i)]
+    assert body.index("confirm(") < body.index("reloading = true") < body.index('classList.add("busy")')
+    assert "return;" in body[body.index("confirm(") : body.index("reloading = true")]
+
+
+def test_floating_reload_avoids_qbar_memo_and_only_mode():
+    html = _html()
+    assert "body.only:not(.guest) .fbtn { display: none !important; }" in html
+    assert "body.only .fbtn" not in html  # guest ?only= view keeps the buttons
+    assert "bnav" in html and "z-index: 60" in html  # the floating z-index (2147483000) is above this
+
+
 def test_viewport_meta():
     assert '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' in _html()
 
@@ -69,6 +90,15 @@ def test_no_global_wrap_changes_outside_media():
     assert "main, .card, .split > *, .dash > * { min-width: 0; max-width: 100%; }" not in outside
 
 
+def test_phone_single_scroller_and_dvh():
+    html = _html()
+    block, _, _ = _mobile_block(html)
+    assert ".tablewrap, .list, .dash .esc, .dash .tasksq, pre.log, .gantt-wrap.big { max-height: none; }" in block
+    assert "height: 100dvh" in html
+    i = html.index("body.chat-open { overflow: hidden; }")
+    assert "max-width: 960px" in html[html.rindex("@media", 0, i):i]  # scroll lock is phone/tablet only
+
+
 def test_mobile_table_rules():
     block, _, _ = _mobile_block(_html())
     assert ".card.small .tablewrap { overflow-x: auto; }" in block
@@ -84,3 +114,64 @@ def test_history_and_agent_tables_are_wrapped():
         assert html[i - len(opener) + len("<tr>") - len("<tr>") : i].endswith(opener), head
         j = html.index("</table>", i)
         assert html[j : j + len("</table></div>")] == "</table></div>", head
+
+
+def test_devreq_table_does_not_trap_vertical_swipe_on_phone():
+    html = _html()
+    assert '<div class="tablewrap dqwrap"><table><tr><th>#</th>' in html
+    block, _, _ = _mobile_block(html)
+    rules = dict(re.findall(r"(\.dqwrap(?: tr:first-child > th)?) \{([^}]*)\}", block))
+    wrap = rules[".dqwrap"]
+    # only vertical overflow allowed is hidden (auto height, nothing clipped); never auto/scroll
+    assert re.search(r"overflow-y:\s*hidden", wrap) and "max-height: none" in wrap
+    assert not re.search(r"overflow-y:\s*(auto|scroll)|overflow:\s*(auto|scroll)", wrap)
+    assert "touch-action" not in wrap  # would block pinch zoom
+    assert "position: static" in rules[".dqwrap tr:first-child > th"]  # no sticky header inside the wrapper
+    # nothing in the phone-only (<=640px) rules turns #main into a vertical scroller
+    tail = html[html.index("phone UI (<= 640px)"):]
+    assert not re.search(r"#main[^{]*\{[^}]*overflow-y:\s*(auto|scroll)", tail)
+
+
+def test_devreq_phone_card_list_and_status_filter():
+    html = _html()
+    i = html.index("@media (max-width: 640px) {  /* requests tab only")
+    block = html[i : html.index("\n  }", i)]
+    assert ".dq-desk { display: none; }" in block and ".dq-mob { display: block; }" in block
+    assert "min-height: 44px" in block and "font-size: 14px" in block
+    assert ".dq-mob { display: none; }" in html[:i]  # PC keeps the table
+    for key in ("data-dqfilter", "nakama.dqfilter", 'id="dq-more"', "function dqEditor(", "state.dqLimit"):
+        assert key in html
+    # filter / more buttons are routed by the shared click handler
+    assert "[data-dqfilter],#dq-more" in html
+    # finished requests: newest first by `updated`
+    assert '(b.updated || "").localeCompare(a.updated || "")' in html
+    # the guest scope is unchanged: still the family-only API list
+    assert "devreq.for_family() if guest else devreq.load()" in (INDEX.parents[1] / "ui.py").read_text(encoding="utf-8")
+
+
+def test_popovers_stay_inside_viewport_on_phone():
+    html = _html()
+    i = html.index("@media (max-width: 640px) {  /* phone: detail popovers")
+    block = html[i : html.index("\n  }", i)]
+    assert ".crstep .tip" in block and "details.memenu .menu" in block
+    assert "position: fixed" in block and "max-width: calc(100vw - 16px)" in block
+    assert "overflow-y: auto" in block and "overflow-wrap: anywhere" in block
+    assert "function popFit()" in html and 'addEventListener("resize", popFit)' in html
+
+
+def test_phone_chat_panel_above_bottom_nav():
+    html = _html()
+    assert "--bnav-h: 56px" in html
+    assert "height: calc(var(--vvh, 100dvh) - var(--bnav-h) - env(safe-area-inset-bottom, 0px))" in html
+    assert "#chatlog { flex: 1 1 auto; min-height: 0; overflow-y: auto; }" in html
+    assert "#chatpanel .chead, #chatpanel .cfoot { flex-shrink: 0; }" in html
+    assert "window.visualViewport" in html
+
+
+def test_home_tiles_square_three_columns_scoped():
+    html = _html()
+    assert html.count('class="tiles home-tiles"') == 1  # other tabs keep plain .tiles
+    assert ".tiles.home-tiles { grid-template-columns: repeat(3, minmax(0, 150px))" in html
+    assert ".tiles.home-tiles .tile { aspect-ratio: 1 / 1" in html
+    assert "body.mob .mt-body .tiles.home-tiles { grid-template-columns: repeat(5, minmax(0, 1fr))" in html
+    assert "home-tiles .tile { order" not in html  # display order is left untouched

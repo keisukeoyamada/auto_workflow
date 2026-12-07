@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .config import WORKSPACE_DIR, load_fleet
+from ..config import WORKSPACE_DIR, load_fleet
 
 DECKS_DIR = WORKSPACE_DIR / "decks"
 EXTRACT_DIR = DECKS_DIR / "extract"

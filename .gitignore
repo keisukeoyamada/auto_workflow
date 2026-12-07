@@ -54,10 +54,20 @@ references/
 
 # Written into the image at build time (see Dockerfile); a local copy is only for trying the footer
 build-info.json
+# Family chat/notes encryption key (kept on the NAS only); their data lives in workspace/userdata (ignored via workspace/**)
+userkey/
 # Synology metadata folders
 @eaDir/
 
 # devbox: its clone of the repository, and secrets (GitHub token, forbidden words)
 devbox/
+
+# Private Gmail/Calendar MCP: token folder and local settings (never commit; see docs/GUIDE.md)
+private-mcp/
+config/private-mcp.yaml
+config/mcp-work.json
+config/mcp-private.json
+token.json
+*.token.json
 secrets/*
 !secrets/.gitkeep

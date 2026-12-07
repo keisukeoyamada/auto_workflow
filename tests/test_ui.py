@@ -11,7 +11,7 @@ from nakama.config import WORKSPACE_DIR
 
 def test_index_has_reload_button():
     html = ui.INDEX_HTML.read_text(encoding="utf-8")
-    assert 'id="reload-btn"' in html
+    assert 'id="fl-reload"' in html
     assert "location.reload()" in html
 
 
@@ -121,6 +121,23 @@ def test_settings_whitelist_and_validation():
 
 def test_samples_are_recognised():
     assert (WORKSPACE_DIR / "crm" / "leads" / "L-0001.json").resolve() in ui._sample_paths()
+
+
+def test_calendar_all_past_through_two_months(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    cal = tmp_path / "calendar.json"
+    monkeypatch.setattr(ui, "CALENDAR_JSON", cal)
+    today = datetime.now(ZoneInfo(ui.load_fleet().timezone)).date()  # same "today" as the calendar (CI runs in UTC)
+    old = (today - timedelta(days=100)).isoformat()
+    cal.write_text(json.dumps({"members": [{"name": "A"}], "entries": [
+        {"date": old, "member": "A", "kind": "有休", "level": "off"}, {"date": "garbage", "member": "A"}]}), encoding="utf-8")
+    out = ui.attendance_calendar(past_all=True, ahead=61)
+    assert out["days"][0]["date"] == old                       # starts at the earliest record
+    assert len(out["days"]) == 100 + 1 + 61 and len(out["entries"]) == 1
+    cal.write_text(json.dumps({"entries": []}), encoding="utf-8")
+    assert len(ui.attendance_calendar(past_all=True, ahead=61)["days"]) == 30 + 1 + 61  # at least 30 days back
 
 
 def test_calendar_window_offset():
@@ -248,7 +265,9 @@ def test_system_jobs_list_only_enabled_ones(tmp_path, monkeypatch):
     import json
     from types import SimpleNamespace
 
-    from nakama import devimpl, devreq, devtriage, rongo
+    from nakama import devimpl, devreq, devtriage
+
+    from nakama.personal import rongo
 
     fleet = SimpleNamespace(rongo={"enabled": False}, devreq={"triage": {"enabled": True}, "implement": {"enabled": True}},
                             timezone="Asia/Tokyo", limits={})
@@ -257,7 +276,11 @@ def test_system_jobs_list_only_enabled_ones(tmp_path, monkeypatch):
     monkeypatch.setattr(devreq, "FILE", tmp_path / "r.json")
     monkeypatch.setattr(devtriage, "STATE", tmp_path / "triage.json")
     monkeypatch.setattr(devimpl, "QUEUE", tmp_path / "devq")
-    (tmp_path / "triage.json").write_text(json.dumps({"running": True}))
+    from nakama.work import memoreview
+    monkeypatch.setattr(memoreview, "skill_dir", lambda: tmp_path / "no-skill")  # this PC may have the skill installed
+    from datetime import datetime
+    # a live run: started just now by another process (a run without pid / too old is shown as interrupted)
+    (tmp_path / "triage.json").write_text(json.dumps({"running": True, "started": datetime.now().isoformat(), "pid": -1}))
     jobs = {j["id"]: j for j in ui.system_jobs()}
     assert set(jobs) == {"devtriage", "devbox"}  # rongo is off
     assert jobs["devtriage"]["running"] and jobs["devbox"]["error"]  # no heartbeat from the devbox yet
@@ -288,3 +311,34 @@ def test_deploy_check_in_the_footer(tmp_path, monkeypatch):
     assert "15 分" in ui.deploy_check(now=1000 + 16 * 60)["problem"]  # the task stopped running
     f.write_text(json.dumps({"at": 1000, "result": "fetch failed"}))
     assert ui.deploy_check(now=1100)["problem"] == "自動デプロイ: fetch failed"
+
+
+def test_set_answer_records_without_done(monkeypatch, tmp_path):
+    folder = tmp_path / "action_items"
+    folder.mkdir()
+    monkeypatch.setattr(ui, "WORKSPACE_DIR", tmp_path)
+    monkeypatch.setattr(ui, "_safe_path", lambda rel: (tmp_path / rel).resolve())
+    (folder / "a.md").write_text("---\nstatus: open\n---\nbody\n", encoding="utf-8")  # old item: no answer fields
+    r = ui.set_answer("action_items/a.md", "はい")
+    text = (folder / "a.md").read_text(encoding="utf-8")
+    assert "answer: はい" in text and "answered_at: " in text and "status: open" in text and r["answer"] == "はい"
+    ui.set_answer("action_items/a.md", " いいえ\nです ")  # changing replaces, not duplicates
+    assert (folder / "a.md").read_text(encoding="utf-8").count("\nanswer:") == 1
+    for bad in ("", "   "):
+        with pytest.raises(ValueError):
+            ui.set_answer("action_items/a.md", bad)
+    (tmp_path / "other.md").write_text("---\n---\n", encoding="utf-8")
+    with pytest.raises(PermissionError):
+        ui.set_answer("other.md", "はい")
+
+
+def test_answer_api_is_owner_only_and_ui_has_buttons(server):
+    token = server.RequestHandlerClass.token
+    html = ui.INDEX_HTML.read_text(encoding="utf-8")
+    for s in ('data-answer="はい"', 'data-answer="いいえ"', "data-answer-other", "answer-send"):
+        assert s in html
+    assert not any("/api/answer".startswith(p) for p in sum(ui.GUEST_TAB_APIS.values(), ()))  # guests cannot answer
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=30)
+    conn.request("POST", "/api/answer", body=json.dumps({"path": ".env", "answer": "はい"}),
+                 headers={"Host": "localhost", "X-Nakama-Token": token, "Content-Type": "application/json"})
+    assert conn.getresponse().status in (400, 403)

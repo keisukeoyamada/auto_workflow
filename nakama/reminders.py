@@ -2,6 +2,7 @@
 
   [{id, date: "YYYY-MM-DD", title, link, note, notify_from: "YYYY-MM-DD", done: false, created}]
 A reminder appears from notify_from (default: the day before) until it is marked done.
+Optional snoozed_until "YYYY-MM-DD": hidden while today < snoozed_until (snooze()); old rows without it work as before.
 """
 from __future__ import annotations
 
@@ -62,9 +63,25 @@ def set_done(rid: str, done: bool = True) -> dict[str, Any]:
     return row
 
 
+SNOOZE_DAYS = 10  # calendar days (weekends and holidays count), fixed
+
+
+def snooze(rid: str, today: date) -> dict[str, Any]:
+    """Hide a reminder until today + SNOOZE_DAYS (pressing again pushes it out another 10 days from that day)."""
+    with _lock:
+        rows = load()
+        row = next((r for r in rows if r["id"] == rid), None)
+        if row is None:
+            raise ValueError("リマインドが見つかりません")
+        row["snoozed_until"] = (today + timedelta(days=SNOOZE_DAYS)).isoformat()
+        _save(rows)
+    return row
+
+
 def due(today: date) -> list[dict[str, Any]]:
-    """Not done and already in its notice window (overdue ones stay until done)."""
-    return [r for r in load() if not r.get("done") and r.get("notify_from", r["date"]) <= today.isoformat()]
+    """Not done, already in its notice window (overdue ones stay until done) and not snoozed past today."""
+    t = today.isoformat()
+    return [r for r in load() if not r.get("done") and r.get("notify_from", r["date"]) <= t and not (r.get("snoozed_until") or "") > t]
 
 
 WEEKDAYS = "月火水木金土日"

@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from nakama import kaji, ui
+from nakama import ui
+
+from nakama.family import kaji
 
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
 OLD_WEEK = {  # the schema of the old 家事可視化 folder: only the per-person total of the settled magnets
@@ -187,6 +189,57 @@ def test_new_week_carries_over_the_magnets_left_on_the_board(cfg):
     assert kaji.history("2026-11-30")[1]["action"] == "週を削除（ボードと写真）"  # deleting keeps the trail
     with pytest.raises(ValueError):
         kaji.new_week("2026-12-14", KEI, carry="x")
+
+
+def test_quick_plan_without_minutes_done_and_undone_keep_history(cfg):
+    ACT_A, ACT_B = {"name": "利用者A", "role": "owner"}, {"name": "利用者B", "role": "guest"}
+    v = kaji.new_week("2026-11-30", ACT_A, carry="none")
+    board = {"tasks": ["ゴミ出し"], "entries": [], "done_magnets": {}, "unfinished": [], "notes": "",
+             "plans": [{"id": "q1", "day": "M", "task": "ゴミ出し", "person": "K"}]}  # name only: no minutes
+    v = kaji.save_week("2026-11-30", board, v["updated"], ACT_A)
+    assert v["plans"][0]["id"] == "q1" and "minutes" not in v["plans"][0]
+    board |= {"plans": [], "entries": [{"id": "q1", "day": "M", "task": "ゴミ出し", "person": "K", "plan": {"day": "M", "person": "K"}}]}
+    v = kaji.save_week("2026-11-30", board, v["updated"], ACT_B)  # done in one tap: no K / Y typing, no minutes
+    assert v["agg"]["plans_done"] == 1 and v["history"][0]["changes"][0].startswith("✅ 完了 ゴミ出し（月）")
+    assert v["history"][0]["by"] == "利用者B"
+    board |= {"entries": [], "plans": [{"id": "q1", "day": "M", "task": "ゴミ出し", "person": "K"}]}
+    v = kaji.save_week("2026-11-30", board, v["updated"], ACT_B)
+    assert v["history"][0]["changes"][0].startswith("↩ 完了を取り消し ゴミ出し（月）")
+    with pytest.raises(ValueError):  # a stale screen never overwrites someone else's change
+        kaji.save_week("2026-11-30", board, "stale", ACT_A)
+
+
+def test_one_off_chore_is_counted_but_not_carried_over(cfg):
+    _put({"week_start": "2026-11-23", "week_end": "2026-11-29", "tasks": ["料理"], "updated": "u", "entries": [], "plans": []})
+    board = {"tasks": ["料理", "大掃除", "窓ふき"], "once": ["大掃除", "存在しない"],
+             "entries": [{"id": "e1", "day": "S", "task": "大掃除", "person": "K,Y", "minutes": 35}],
+             "plans": [{"id": "p1", "day": "S2", "task": "大掃除", "person": "K", "minutes": 20},
+                       {"id": "p2", "day": "M", "task": "窓ふき", "person": "Y", "minutes": 10}]}
+    saved = kaji.save_week("2026-11-23", board, "u", KEI)
+    assert saved["once"] == ["大掃除"]  # unknown names dropped
+    assert "📝 家事を追加 大掃除（今週だけ）" in saved["history"][0]["changes"]
+    assert saved["agg"]["counts"] == {"K": 1, "Y": 1} and saved["agg"]["task_minutes"] == {"大掃除": {"K": 18, "Y": 17}}
+    nxt = kaji.new_week("2026-11-30", KEI)
+    assert nxt["tasks"] == ["料理", "窓ふき"]  # the one-off row stays in its week
+    assert [p["task"] for p in nxt["plans"]] == ["窓ふき"]  # and its open magnet is not carried either
+
+
+def test_suggestions_come_from_recent_weeks_and_can_be_dismissed(cfg):
+    def week(ws, entries):
+        end = (kaji.date.fromisoformat(ws) + kaji.timedelta(days=6)).isoformat()
+        _put({"week_start": ws, "week_end": end, "tasks": ["料理", "玄関"], "entries": entries, "plans": [], "updated": "u"})
+    week("2026-11-02", [{"day": "M", "task": "料理", "person": "Y", "minutes": 40}])
+    week("2026-11-09", [{"day": "M", "task": "料理", "person": "Y", "minutes": 30}, {"day": "S", "task": "玄関", "person": "K"}])
+    week("2026-11-16", [{"day": "M", "task": "料理", "person": "K", "minutes": 20}])
+    week("2026-11-23", [{"day": "M", "task": "料理", "person": "K"}])
+    week("2026-11-30", [])
+    # 料理 on Monday: done all 4 weeks, 2-2 tie -> K (the most recent); K's median 20 min. 玄関: 1 of 4 weeks, not enough
+    assert kaji.suggestions("2026-11-30") == [{"task": "料理", "day": "M", "person": "K", "weeks": 4, "of": 4, "minutes": 20}]
+    saved = kaji.save_week("2026-11-30", {"tasks": ["料理", "玄関"], "dismissed": ["料理|M"]}, "u", KEI)
+    assert saved["dismissed"] == ["料理|M"] and kaji.suggestions("2026-11-30") == []
+    assert "💡 おすすめを外す 1 個" in saved["history"][0]["changes"]
+    # a week already over gets no suggestions in the view
+    assert kaji.week_view("2026-11-23")["suggest"] == []
 
 
 def test_disabled_tab_refuses_writes(cfg):
