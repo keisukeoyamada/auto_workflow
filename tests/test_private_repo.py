@@ -31,13 +31,13 @@ def test_devbox_clones_and_fetches_with_the_token(monkeypatch, tmp_path):
 def test_credential_helper_answers_github_only(tmp_path):
     (tmp_path / "scripts").mkdir()
     helper = tmp_path / "scripts" / "git-credential-env.sh"
-    helper.write_text((ROOT / "scripts" / "git-credential-env.sh").read_text())
-    (tmp_path / ".env").write_text('A=1\nGITHUB_READ_TOKEN="tok123"\n')
-    ask = lambda op, host: subprocess.run(["sh", str(helper), op], input=f"protocol=https\nhost={host}\n\n",  # noqa: E731
-                                           capture_output=True, text=True).stdout
+    helper.write_bytes((ROOT / "scripts" / "git-credential-env.sh").read_bytes())  # bytes: no CRLF on Windows
+    (tmp_path / ".env").write_bytes(b'A=1\nGITHUB_READ_TOKEN="tok123"\n')
+    ask = lambda op, host: subprocess.run(["sh", helper.as_posix(), op], input=f"protocol=https\nhost={host}\n\n".encode(),  # noqa: E731
+                                           capture_output=True).stdout.decode()  # bytes: Windows text mode would send CRLF
     assert ask("get", "github.com") == "username=x-access-token\npassword=tok123\n"
     assert ask("get", "example.com") == "" and ask("store", "github.com") == ""
-    (tmp_path / ".env").write_text("A=1\n")
+    (tmp_path / ".env").write_bytes(b"A=1\n")
     assert ask("get", "github.com") == ""
 
 
