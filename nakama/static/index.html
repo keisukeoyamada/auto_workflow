@@ -6188,6 +6188,33 @@ async function remindLater(tabId) {
   } catch (e) { toast(e.message); }
 }
 document.addEventListener("click", e => { const b = e.target.closest("[data-remindtab]"); if (b) remindLater(b.dataset.remindtab); });
+// 「🔄 最新を読み込む」: tabs that show Excel / Markdown / agent output files. The server forgets its in-memory reads
+// (and starts Kintai when the attendance inputs changed), then the tab is drawn again from the files.
+// WBS has its own button (per file, with the Excel save time).
+const RELOAD_TABS = new Set(["home", "tasks", "completed", "note", "vault", "routine", "kihyo", "attendance", "overtime",
+  "timesheet", "workplan", "pay", "prompts", "agenda", "decks", "deckprep", "memos", "knowledge", "action_items", "reports"]);
+const hhmmss = d => d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+function reloadBtnHtml(tabId) {
+  if (!RELOAD_TABS.has(tabId) || GUEST_TABS.length) return "";
+  const at = (state.readAt ||= {})[tabId] = new Date();  // every render reads the tab's data again
+  return ` <button class="btn" data-reloadtab="${esc(tabId)}" title="キャッシュを捨てて、Excel / Markdown を今すぐ読み直す">🔄 最新を読み込む</button>`
+    + ` <span class="cal-legend" style="display:inline;margin:0" id="reload-at" title="このタブのデータを最後に読んだ時刻">最終読み込み ${hhmmss(at)}</span>`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-reloadtab]"); if (!b) return;
+  const tabId = b.dataset.reloadtab;
+  if (tabId === "note" && state.noteDirty && !confirm("未保存の変更を捨てて読み込み直しますか？")) return;
+  if ((tabId === "vault" || tabId === "prompts") && state.vaultEditing && !confirm("編集中の内容を捨てて読み込み直しますか？")) return;
+  b.disabled = true; b.textContent = "⏳ 読み込み中…";
+  try {
+    const r = await api("/api/reload", { tab: tabId });
+    refreshOverview(true).catch(() => {});  // header badges read the same files
+    toast(r.message || "最新のファイルを読み直しました");
+  } catch (er) { toast(er.message); }
+  if (tabId === "note") state.noteDirty = false;
+  if (tabId === "vault" || tabId === "prompts") state.vaultEditing = false;
+  if (state.tab === tabId) render();
+});
 async function render() {
   if (GUEST_TABS.length) {  // a guest can switch only between its own tabs (by URL hash); the server enforces the rest
     document.body.classList.add("only");
@@ -6199,7 +6226,8 @@ async function render() {
   navRecord();  // for the 戻る button
   // short があるタブだけ短いラベル＋ⓘ。家族も使う feature 系・概要・使い方・ゲスト画面は従来どおり常時表示
   document.getElementById("desc").innerHTML = (tab.short && !GUEST_TABS.length ? `${esc(tab.short)} ${tipi(tab.tip)}` : esc(tab.desc || ""))
-    + (!GUEST_TABS.length && !ASK_HOMES[tab.id] ? ` <button class="btn remind-later" data-remindtab="${esc(tab.id)}" title="このタブの作業をあとで思い出す（エスカレ欄にリマインド。押すとこのタブに戻る）">⏰ 後でリマインド</button>` : "");
+    + (!GUEST_TABS.length && !ASK_HOMES[tab.id] ? ` <button class="btn remind-later" data-remindtab="${esc(tab.id)}" title="このタブの作業をあとで思い出す（エスカレ欄にリマインド。押すとこのタブに戻る）">⏰ 後でリマインド</button>` : "")
+    + reloadBtnHtml(tab.id);
   recentTabPush(tab.id);
   usageRecord(tab.id);
   renderHeader();

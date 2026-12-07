@@ -42,7 +42,7 @@ from .work.wbs import WbsError
 from .work.decks import DeckError
 from .scripts import ScriptError
 from .spawn import spawn_agent, spawn_nakama
-from .state import LOCK_DIR, STALE_LOCK_SECONDS, last_success, spend_on
+from .state import LOCK_DIR, STALE_LOCK_SECONDS, changed_files, last_success, spend_on
 
 log = logging.getLogger(__name__)
 
@@ -727,6 +727,39 @@ def _ttl(key: tuple, seconds: int, fn):
     value = fn()
     _ttl_cache[key] = (time.time(), value)
     return value
+
+
+RELOAD_KINTAI_TABS = {"attendance", "timesheet", "overtime", "home"}  # tabs that show Kintai's calendar.json
+
+
+def reload_tab(tab: str = "") -> dict:
+    """「🔄 最新を読み込む」: forget every in-memory read of Excel / Markdown / JSON so the next request reads the
+    files again. The parse caches on disk are keyed by the file's mtime, so they stay (an unchanged file needs no
+    re-parse). On a tab that shows the Kintai calendar, Kintai is started when its inputs changed since its last run
+    (calendar.json is Kintai's output: reading it again alone would not pick up a new paste or mine.md entry)."""
+    from . import bizdays, procdocs
+    from .work import wbs, workplan
+
+    _ttl_cache.clear()
+    _json_cache.clear()
+    _derived_cache.clear()
+    workplan._cache.clear()
+    wbs._cache.clear()
+    procdocs._cache = (0.0, (), [])
+    procdocs._sug_cache.clear()
+    bizdays._cache = None
+    message = ""
+    if tab in RELOAD_KINTAI_TABS:
+        spec = load_fleet().agents.get("kintai")
+        pending = len(changed_files(spec.trigger_paths, last_success("kintai"))) if spec and spec.trigger_paths else 0
+        if pending and _is_running("kintai"):
+            message = "Kintai が実行中です（終わると表に反映）"
+        elif pending:
+            try:
+                message = f"勤怠の元データに未反映の変更が {pending} 件 → " + start_run("kintai")
+            except ValueError as exc:
+                message = f"Kintai を起動できません: {exc}"
+    return {"at": datetime.now().isoformat(timespec="seconds"), "message": message}
 
 
 def _norm_title(s: str) -> str:
@@ -3690,6 +3723,8 @@ class _Handler(BaseHTTPRequestHandler):
                 os.startfile(str(target))  # noqa: S606 - local desktop app, path comes from discovery
                 return {"ok": True, "opened": str(target)}
             self._dispatch(wbs_open)
+        elif url.path == "/api/reload":  # 「🔄 最新を読み込む」 on any tab that reads Excel / Markdown
+            self._dispatch(lambda: reload_tab(str(body.get("tab", ""))[:40]))
         elif url.path == "/api/wbs/reload":  # 「最新の Excel を読み込む」
             from .work import wbs
             def wbs_reload():
