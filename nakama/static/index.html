@@ -1068,6 +1068,7 @@ const TABS = [
   { id: "action_items", label: "要対応", desc: "エージェントが自分では判断せずに回してきた案件。対応したら done にする。", kind: "action_items", badge: c => c.action_items_open },
   { id: "reports", label: "レポート", desc: "エージェントごとの作業報告。", kind: "reports" },
   { id: "inbox", label: "受信", desc: "Henji が返信案を作る受信メール。", kind: "inbox" },
+  { id: "teams", label: "Teams", desc: "Teams のメッセージ（Power Automate で取り込み）。メールと同じく Claude が要約・返信要否・返信案・要対応への起票。", kind: "inbox", source: "teams" },
   { id: "leads", label: "リード", desc: "見込み客。Furiwake が割当、Sabaki が初回メール案。", kind: "leads" },
   { id: "opportunities", label: "商談", desc: "商談の記録。Shoudan がステージと次の一手を更新。", kind: "opportunities" },
   { id: "assignments", label: "割り当て", desc: "Furiwake の割り当て表（毎朝）。", kind: "assignments" },
@@ -1122,7 +1123,7 @@ const store = {  // per-browser UI preferences; storage may be unavailable (priv
 const GROUPS = [
   { id: "g-home", label: "ダッシュボード", tabs: ["home", "askai", "agents"] },
   { id: "g-work", label: "タスク", tabs: ["tasks", "completed", "wbs", "note", "vault", "routine", "kihyo"] },
-  { id: "g-inbox", label: "対応", tabs: ["action_items", "drafts", "inbox", "memos", "requests"] },
+  { id: "g-inbox", label: "対応", tabs: ["action_items", "drafts", "inbox", "teams", "memos", "requests"] },
   { id: "g-team", label: "勤怠", tabs: ["attendance", "overtime", "timesheet", "workplan"] },
   { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks", "deckprep", "slidereq"] },
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
@@ -1938,21 +1939,25 @@ async function renderKind(tab) {
           <button class="btn primary" id="att-paste">保存</button>
           ${tipi("保存すると次の Kintai 実行（最大1時間後）でチェック。急ぐならダッシュボードの「今すぐ実行」")}</div></div>` : ""}
     ${tab.id === "inbox" ? '<div class="card" id="olk-card" style="display:none"></div>' : ""}
+    ${tab.id === "teams" ? '<div class="card" id="teams-card"><div class="empty">読み込み中…</div></div>' : ""}
     <div class="split"><div class="list" id="list"><div class="empty">読み込み中…</div></div>
     <div class="viewer" id="viewer"><div class="empty">左の一覧から選んでください</div></div></div>`;
   if (tab.id === "attendance") fillCalendar("calgrid", calendarGrid, "?past=all&ahead=61");
   if (tab.id === "inbox") olkCard();
+  if (tab.id === "teams") teamsCard();
   let items = [];
   try { items = await api("/api/list?kind=" + tab.kind + "&" + sq()); }
   catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const isInbox = tab.kind === "inbox";
+  if (isInbox) items = items.filter(i => tab.source === "teams" ? i.meta.source === "teams" : i.meta.source !== "teams");
   const hasStatus = items.some(i => i.meta.status);
   // In 受信 the mail judged 返信不要 (by Claude: info, by the owner: skipped) is hidden too
-  const doneSet = tab.id === "inbox" ? new Set([...DONE_STATUS, "info", "read"]) : DONE_STATUS;
+  const doneSet = isInbox ? new Set([...DONE_STATUS, "info", "read"]) : DONE_STATUS;
   const allItems = items;
   const hidden = hasStatus && !state.showDone ? items.filter(i => doneSet.has(i.meta.status)).length : 0;
   if (hidden) items = items.filter(i => !doneSet.has(i.meta.status));
   document.getElementById("mail-folders")?.remove();
-  if (tab.id === "inbox") {
+  if (isInbox) {
     const rank = m => m.status === "reply" ? (m.priority === "high" ? 0 : 1) : m.status === "check" ? 2 : m.status === "triage" || m.status === "new" ? 3 : 4;
     // Outlook folders as filter chips (monitor alerts show when their folder is picked)
     const isAlert = i => ["monitor", "alert"].includes(i.meta.status);
@@ -1973,7 +1978,7 @@ async function renderKind(tab) {
   document.getElementById("show-done-wrap")?.remove();
   if (hasStatus) document.querySelector("#main .split").insertAdjacentHTML("beforebegin",
     `<label id="show-done-wrap" class="cal-legend" style="display:block;margin:0 0 6px;cursor:pointer"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}>
-      ${tab.id === "inbox" ? "返信不要・完了も表示" : "完了も表示"}${hidden ? `（${hidden} 件を非表示）` : ""}</label>`);
+      ${isInbox ? "返信不要・完了も表示" : "完了も表示"}${hidden ? `（${hidden} 件を非表示）` : ""}</label>`);
   try { if (false) throw 0; }
   catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const list = document.getElementById("list");
@@ -1982,7 +1987,7 @@ async function renderKind(tab) {
     const sub = [it.sample && pill("サンプル", "waiting"), m.status && pill(m.status), m.owner_action && pill(m.owner_action), m.owner && pill("担当 " + m.owner),
                  m.priority && pill(m.priority), m.stage && pill(m.stage), m.agent && esc(m.agent), m.from && esc(m.from),
                  esc(fmtTime(it.mtime))].filter(Boolean).join(" ");
-    if (tab.id === "inbox" && m.source === "outlook") return mailItem(it);
+    if (isInbox && (m.source === "outlook" || m.source === "teams")) return mailItem(it);
     return `<div class="item" data-path="${esc(it.path)}"><div class="t">${esc(it.title || it.name)}</div><div class="s">${sub}</div></div>`;
   }).join("") : `<div class="empty">${hasStatus ? "未対応のものはありません 🎉" : "ありません"}</div>`;
   const sel = state.selected[tab.id];
@@ -2028,8 +2033,10 @@ async function mailPanel(mid, given) {
       ${m.summary ? `<div style="margin:6px 0;font-weight:600">${esc(m.summary)}</div>` : ""}
       <div class="cal-legend" style="margin:0">${judged}</div>
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
-        <button class="btn" data-mailol="open" data-mid="${esc(mid)}">📨 Outlook で開く</button>
-        <button class="btn primary" data-mailol="reply" data-mid="${esc(mid)}" title="Outlook の返信画面を開き、下の返信案を差し込む（送信は自分で）">↩ Outlook で返信</button>
+        ${m.source === "teams" ? `${m.link ? `<a class="btn" href="${esc(m.link)}" target="_blank" rel="noopener">💬 Teams で開く</a>
+          <button class="btn primary" data-teamsreply="${esc(m.link)}" title="返信案をコピーして Teams のメッセージを開く（貼り付けて送るのは自分で）">↩ 返信案をコピーして Teams へ</button>` : ""}`
+        : `<button class="btn" data-mailol="open" data-mid="${esc(mid)}">📨 Outlook で開く</button>
+        <button class="btn primary" data-mailol="reply" data-mid="${esc(mid)}" title="Outlook の返信画面を開き、下の返信案を差し込む（送信は自分で）">↩ Outlook で返信</button>`}
         ${mailActions(st, mid, false)}
         ${!["alert", "monitor", "read", "skipped", "done"].includes(st) ? btn("triage", "↻ もう一度判定") : ""}</div>
       ${d.action ? `<div class="cal-legend" style="margin:8px 0 0">📌 要対応に${d.action.status === "open" ? "起票済み" : "起票（完了）"}:
@@ -2114,7 +2121,7 @@ document.addEventListener("click", async e => {
     if (id === "mail-draft-save") { d = await api("/api/mail/draft", { id: e.target.dataset.mid, text: document.getElementById("mail-draft").value }); toast("返信案を保存しました（直し方を学習します）"); }
     if (id === "mail-memo-save") { d = await api("/api/mail/memo", { id: e.target.dataset.mid, text: document.getElementById("mail-memo").value }); toast("メモを保存し、御用聞きに渡しました（全エージェントに共有）"); }
   } catch (er) { toast(er.message); return; }
-  if (d && state.tab === "inbox") mailSoftUpdate(d);
+  if (d && ["inbox", "teams"].includes(state.tab)) mailSoftUpdate(d);
 });
 // Update just the changed mail (its list row and, if open, its panel) instead of re-rendering the tab
 function mailSoftUpdate(d) {
@@ -2139,6 +2146,35 @@ function mailSoftUpdate(d) {
   }
   if (document.getElementById("viewer")?.dataset.path === path) mailPanel(d.id, d);
 }
+// Teams tab: import status + the Power Automate setup guide (open until it is set up)
+async function teamsCard() {
+  const box = document.getElementById("teams-card"); if (!box) return;
+  let r; try { r = await api("/api/teams"); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const s = r.settings, last = r.last || {};
+  const state_ = !r.work ? "Work のときだけ使えます" : !s.enabled ? "まだ設定されていません（下の手順で Power Automate のフローを作り、fleet.yaml に teams_inbox を書く）"
+    : !r.folder_ok ? `フォルダが見つかりません: ${esc(s.folder)}（OneDrive の同期を確認）`
+    : `フォルダ ${esc(s.folder)}・未取り込み ${r.waiting} 件・これまで ${r.imported} 件・${s.interval_minutes ? s.interval_minutes + " 分ごとに自動" : "自動取り込みなし"}`;
+  box.innerHTML = `<h2>💬 Teams から取り込む ${tipi("Power Automate が Teams のメッセージを 1 件 1 ファイル（JSON）で OneDrive に書き、このアプリがそれを読みます。取り込んだら Claude が要約・返信要否・返信案を作り、返信や確認が要るものは要対応に起票します。Teams には何も送りません。")}</h2>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      ${s.enabled && r.work ? '<button class="btn primary" id="teams-fetch">📥 今すぐ取り込む</button>' : ""}
+      <span class="cal-legend" style="margin:0">${state_}</span>
+      ${last.at ? `<span class="cal-legend" style="margin:0">最終 ${esc(last.at.slice(5, 16).replace("T", " "))}・新着 ${(last.added || []).length} 件${last.error ? `・<span style="color:var(--bad)">${esc(last.error)}</span>` : ""}</span>` : ""}</div>
+    <details style="margin-top:8px" ${s.enabled ? "" : "open"}><summary style="cursor:pointer;font-weight:600">⚙️ 設定方法（Power Automate のフローの作り方）</summary>
+      <div class="md" style="margin-top:6px">${r.guide ? renderMarkdown(r.guide) : "docs/teams-import.md が見つかりません"}</div></details>`;
+}
+document.addEventListener("click", async e => {
+  if (e.target.id === "teams-fetch") {
+    const b = e.target; b.disabled = true; b.textContent = "⏳ 取り込み中…";
+    try { const r = await api("/api/teams/fetch", {}); toast(r.error || `Teams から ${r.added.length} 件取り込みました`); } catch (er) { toast(er.message); }
+    if (state.tab === "teams") render();
+    return;
+  }
+  const tr = e.target.closest("[data-teamsreply]");
+  if (tr) {
+    try { await navigator.clipboard.writeText((document.getElementById("mail-draft") || {}).value || ""); toast("返信案をコピーしました。Teams で貼り付けて送ってください"); } catch { toast("コピーできませんでした"); }
+    window.open(tr.dataset.teamsreply, "_blank", "noopener");
+  }
+});
 async function olkCard() {
   const box = document.getElementById("olk-card"); if (!box) return;
   let r; try { r = await api("/api/outlook"); } catch { return; }
@@ -2198,7 +2234,7 @@ async function openFile(path) {
           <button class="btn primary answer-btn" id="answer-send">送信</button></div>`}
       </div>`;
     }
-    const isMail = /\/mail\/inbox\/M-\d+\.md$/.test(path) && /^source:\s*outlook/m.test(fm);
+    const isMail = /\/mail\/inbox\/M-\d+\.md$/.test(path) && /^source:\s*(outlook|teams)/m.test(fm);
     viewer.innerHTML = `
       <div class="toolbar"><span class="path">${esc(path)}</span>${copyBtn}${assistBtn}${statusBtns}</div>
       ${isMail ? '<div id="mail-panel"><div class="empty">読み込み中…</div></div>' : fm ? `<div class="fm">${esc(fm)}</div>` : ""}${answerBox}
@@ -2611,9 +2647,11 @@ async function renderTimesheet() {
   document.getElementById("ts-export").addEventListener("click", async () => {
     try { const r = await api("/api/timesheet/export", {}); toast(`Excel に出力しました: ${r.path}`); } catch (e) { toast(e.message); }
   });
+  const rd = document.getElementById("ts-read");
+  if (rd) rd.addEventListener("click", () => tsRead(document.getElementById("ts-read-period").value));
   const undo = document.getElementById("ts-undo");
   if (undo) undo.addEventListener("click", async () => {
-    if (!confirm("最後に取り込んだスクショの分を取り消して、その前の数字に戻します")) return;
+    if (!confirm("最後に取り込んだ分（スクショ・サイトからの読み取り）を取り消して、その前の数字に戻します")) return;
     try { const r = await api("/api/timesheet/undo", {}); toast(`取り消しました（${r.undone}）`); renderTimesheet(); } catch (e) { toast(e.message); }
   });
 }

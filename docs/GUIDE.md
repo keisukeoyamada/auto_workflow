@@ -140,6 +140,8 @@ status: new
 
 **方法 B：MCP サーバーでつなぐ（自動）** 次の「7. コネクタを追加する」を参照してください。
 
+**方法 D：Teams のメッセージ（Work・Power Automate）** 対応 > Teams。Power Automate が 1 メッセージ 1 ファイルを OneDrive に書き、それを取り込んでメールと同じく判定します。手順は [teams-import.md](teams-import.md)（Teams タブにも表示）。
+
 **方法 C：Windows の Outlook（従来版）から取り込む（Work・自動）** 対応 > 受信 の「📥 Outlook から取り込む」。
 
 仕組み:

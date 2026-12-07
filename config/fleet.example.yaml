@@ -278,6 +278,14 @@ agents:
 
 # Outlook（従来版のデスクトップ版）から受信メールを取り込む（Work だけ・読むだけ。送信・既読・移動はしない）
 # 取り込んだメールは Claude が要約・返信要否・返信案を作り、受信タブで「要返信」を上に並べる。仕組みは docs/GUIDE.md。
+# Teams のメッセージ（Work）: Power Automate が OneDrive に 1 件 1 JSON を書き、それを取り込む（手順 docs/teams-import.md）
+# teams_inbox:
+#   enabled: true
+#   folder: "C:/Users/you/OneDrive - Example/Apps/teams-inbox"   # この PC に同期されたフォルダ
+#   interval_minutes: 10      # 0 = ボタンだけ
+#   days: 14                  # これより古いメッセージは取り込まない
+#   me: ["自分の表示名"]       # 自分の発言は取り込まない
+
 # outlook:
 #   enabled: true
 #   folders: ["*"]            # "*" = メールボックスのメールフォルダ全部（仕分けルールのフォルダも）。"" = 受信トレイだけ

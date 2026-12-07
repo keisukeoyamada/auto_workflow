@@ -74,6 +74,16 @@ def _outlook_job() -> None:
         log.info("mail triage: done=%d errors=%s", len(t.get("done", [])), t.get("errors"))
 
 
+def _teams_job() -> None:
+    from .work import mailtriage, teamsmsg
+
+    r = teamsmsg.fetch()
+    if r["added"] or r["error"]:
+        log.info("teams import: added=%d skipped=%d error=%s", len(r["added"]), r["skipped"], r["error"])
+    if r["added"]:
+        mailtriage.triage()
+
+
 def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
     fleet = load_fleet()
     grace = int(fleet.limits.get("misfire_grace_seconds") or 3600)
@@ -102,6 +112,13 @@ def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
     if spaces.has("work") and ol["enabled"] and ol["interval_minutes"]:  # read-only copy of new mails into the inbox
         scheduler.add_job(_outlook_job, "interval", minutes=ol["interval_minutes"], id="outlook#import",
                           max_instances=1, coalesce=True, next_run_time=datetime.now() + timedelta(minutes=1))
+    if spaces.has("work"):
+        from .work import teamsmsg
+
+        tm = teamsmsg.settings()
+        if tm["enabled"] and tm["interval_minutes"]:
+            scheduler.add_job(_teams_job, "interval", minutes=tm["interval_minutes"], id="teams#import",
+                              max_instances=1, coalesce=True, next_run_time=datetime.now() + timedelta(minutes=2))
     impl_cfg = (fleet.devreq or {}).get("implement") or {}
     if impl_cfg.get("enabled"):  # hands 着手OK requests to the devbox container (which does the work)
         from .devimpl import DEFAULT_SCHEDULE as IMPL_SCHEDULE

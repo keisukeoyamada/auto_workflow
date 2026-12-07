@@ -3350,6 +3350,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/outlook":  # Outlook import: settings + last run (Work only)
             from .work import outlookmail
             self._dispatch(lambda: outlookmail.status() | {"work": spaces.has("work")})
+        elif url.path == "/api/teams":  # Teams import: settings, folder check, last run, the setup guide (Work only)
+            from .work import teamsmsg
+            self._dispatch(lambda: teamsmsg.status() | {"work": spaces.has("work")})
         elif url.path == "/api/intake":  # 仕事を投げる: recent throws (newest first) and whether the folder root is set
             from .work import intake
             def _intake_view():
@@ -3793,6 +3796,17 @@ class _Handler(BaseHTTPRequestHandler):
                 mailtriage.triage_async()  # Claude reads them in the background (a few seconds per mail)
                 return r
             self._dispatch(outlook_fetch)
+        elif url.path == "/api/teams/fetch":  # 「Teams を今すぐ取り込む」 (reads the Power Automate folder)
+            from .work import teamsmsg
+            def teams_fetch():
+                if not spaces.has("work"):
+                    raise ValueError("Teams の取り込みは Work だけです")
+                r = teamsmsg.fetch()
+                if r["added"]:
+                    from .work import mailtriage
+                    mailtriage.triage_async()
+                return r
+            self._dispatch(teams_fetch)
         elif url.path == "/api/mail/judge":  # 返信不要 / 返信が必要 / 返信した / もう一度判定
             from .work import mailtriage
             def mail_judge():

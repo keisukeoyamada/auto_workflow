@@ -244,13 +244,16 @@ def _q(s: str) -> str:
     return json.dumps(s.replace("\r", " ").replace("\n", " "), ensure_ascii=False)  # one quoted line
 
 
-def write_mail(mail: dict[str, Any], status: str, num: int | None = None, kind: str = "") -> str:
+def write_mail(mail: dict[str, Any], status: str, num: int | None = None, kind: str = "", source: str = "outlook",
+               extra: dict[str, str] | None = None) -> str:
+    """One inbox file. `source` / `extra` let other importers (Teams) share the format and the triage."""
     INBOX.mkdir(parents=True, exist_ok=True)
     mid = f"M-{num or _next_id():04d}"
     thread = "T-" + (mail["thread"][:12] or mid[2:])
     head = [f"id: {mid}", f"thread_id: {thread}", f"from: {_q(mail['from'])}", f"from_name: {_q(mail['from_name'])}",
             f"to: {_q(mail['to'])}", f"cc: {_q(mail['cc'])}", f"subject: {_q(mail['subject'])}", f"date: {mail['date']}",
-            "lang: ja", f"status: {status}", "source: outlook", f"folder: {_q(mail['folder'])}"] + ([f"kind: {_q(kind)}"] if kind else [])
+            "lang: ja", f"status: {status}", f"source: {source}", f"folder: {_q(mail['folder'])}"] + ([f"kind: {_q(kind)}"] if kind else [])
+    head += [f"{k}: {_q(v)}" for k, v in (extra or {}).items() if v]
     body = mail["body"].replace("\r\n", "\n").strip()
     (INBOX / f"{mid}.md").write_text("---\n" + "\n".join(head) + "\n---\n" + body + "\n", encoding="utf-8")
     return mid

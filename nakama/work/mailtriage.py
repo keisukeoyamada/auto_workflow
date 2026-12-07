@@ -205,8 +205,9 @@ def _prompt(meta: dict[str, str], body: str) -> str:
     shared = goyoukiki.shared_block(20)
     return (f"## 学習したルール\n{rules or '（まだない）'}\n\n## 最近の修正例\n{chr(10).join(recent) or '（まだない）'}\n\n"
             + (f"## オーナーからの共有メモ（御用聞き）\n{shared}\n\n" if shared else "")
-            +
-            f"## メール\n差出人: {meta.get('from_name', '')} <{meta.get('from', '')}>\n宛先: {meta.get('to', '')}\n"
+            + ("## これは Teams のチャットメッセージです。返信案はチャット向けに短く（宛名・署名・定型のあいさつなし）\n\n"
+               if meta.get("source") == "teams" else "")
+            + f"## メール\n差出人: {meta.get('from_name', '')} <{meta.get('from', '')}>\n宛先: {meta.get('to', '')}\n"
             f"CC: {meta.get('cc', '')}\n件名: {meta.get('subject', '')}\n日時: {meta.get('date', '')}\n\n{body[:BODY_MAX]}")
 
 
@@ -419,7 +420,7 @@ def pending() -> list[Path]:
     out = []
     for p in sorted(INBOX.glob("M-*.md")):
         meta, _ = read(p)
-        if meta.get("source") == "outlook" and meta.get("status") in PENDING:
+        if meta.get("source") in ("outlook", "teams") and meta.get("status") in PENDING:
             out.append(p)
     return out
 
