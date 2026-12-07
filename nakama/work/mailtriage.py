@@ -1,0 +1,418 @@
+"""Mail triage for the Outlook import: every mail gets a summary, a needs-reply judgement and (when needed) a draft.
+
+Flow (Work only; the Outlook side stays read-only):
+  outlookmail.fetch() writes inbox files with `status: triage`
+  -> triage() asks Claude once per mail (no tools) -> front matter gets summary / needs_reply / priority / reason,
+     status `reply` (needs a reply, draft in workspace/mail/drafts/D-<id>.md) or `info` (no reply needed)
+  -> the owner corrects it in the 受信 tab: 返信不要 / 返信が必要 / edits the draft / 返信した
+  -> each correction is a feedback event (workspace/mail/feedback.jsonl); every LEARN_EVERY events Claude rewrites
+     the learned rules (workspace/mail/learned.md). Rules + the latest events go into every triage prompt.
+Alert mail (outlook.monitor_folders) comes in as `status: monitor`: no reply judgement. Each one is indexed by
+its kind (subject without numbers / ids) into workspace/mail/monitor_kinds.json -> counts per hour, bursts, and
+the memos written on earlier mails of the same kind ("what was it last time"); Claude summarises each kind once.
+A memo on any mail goes to the 御用聞き (nakama/goyoukiki.py), which shares it with every agent.
+Everything here is under workspace/ (git-ignored): mail text never goes into the repository.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import threading
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from ..config import WORKSPACE_DIR, load_fleet
+
+MAIL_DIR = WORKSPACE_DIR / "mail"
+INBOX = MAIL_DIR / "inbox"
+DRAFTS = MAIL_DIR / "drafts"
+FEEDBACK = MAIL_DIR / "feedback.jsonl"
+LEARNED = MAIL_DIR / "learned.md"
+LEARN_STATE = MAIL_DIR / "learned_state.json"  # how many feedback events the rules already include
+MONITOR = MAIL_DIR / "monitor_kinds.json"      # alert kind -> summary, occurrences, memos
+BURST = 5            # this many of one kind within an hour = a burst (highlighted)
+KIND_SUMMARIES = 15  # Claude summaries of new alert kinds per run (the first import can bring dozens of kinds)
+DEFAULT_MODEL = "claude-sonnet-5-5"
+LEARN_EVERY = 5      # rewrite the learned rules after this many new feedback events
+EXAMPLES = 8         # latest raw feedback events shown to Claude next to the rules
+BODY_MAX = 8000
+PENDING = ("triage", "hold")  # hold = imported before triage existed
+
+MONITOR_PROMPT = """あなたはシステム運用の監視担当です。監視・アラートのメール 1 通（同じ種類の代表）を読み、
+JSON だけを返します: {"summary": "何のアラートか・考えられる原因・まず確認すること（2〜3 文）"}
+同じ種類の過去のメモ（オーナーが書いた原因・対応）があれば、それを踏まえて書く。"""
+_lock = threading.Lock()
+
+SYSTEM_PROMPT = """あなたは業務メールの一次仕分け担当です。1 通のメールを読み、JSON だけを返します（前後に文章を書かない）。
+{"summary": "2〜3 文の要約（誰が・何を・いつまでに）", "needs_reply": true/false, "priority": "high|normal|low",
+ "reason": "返信要否の理由（1 文）", "draft": "返信の本文（needs_reply が true のときだけ。署名・件名は不要）"}
+判断の目安:
+- 返信が必要: 自分（宛先の本人）に質問・依頼・確認・日程調整が来ている、返事を待たれている
+- 不要: 通知・広告・メルマガ・自動送信・一斉配信・CC で共有されただけ・お礼だけ
+- priority high: 期限が近い、上長や取引先からの依頼、障害・トラブル
+返信案は日本語のメールなら日本語、英語なら英語。丁寧で短く、確約できない事（金額・日程の確定など）は確認する形にする。
+「学習したルール」と「最近の修正例」があれば、それを最優先で守る（オーナーが直した判断・文面の傾向）。"""
+
+LEARN_PROMPT = """あなたはメール仕分けの改善担当です。オーナーが AI の判断や返信案をどう直したかの記録から、
+次回以降に守るべきルールを箇条書きで作り直してください。出力は Markdown の箇条書きだけ（最大 30 行）。
+- 「〜からのメールは返信不要」「〜には返信が必要」「返信案は〜のように書く（結論を先に、等）」のように具体的に
+- 既存のルールと矛盾する新しい記録があれば、新しい記録を優先して書き換える
+- 個人名・メールアドレスはそのまま使ってよい（この出力は手元の PC にだけ保存される）"""
+
+
+def settings() -> dict[str, Any]:
+    raw = dict(getattr(load_fleet(), "outlook", None) or {})
+    return {"enabled": raw.get("triage", True) is not False, "model": str(raw.get("model") or DEFAULT_MODEL)}
+
+
+# ---------- front matter (own tiny parser: values written by outlookmail are JSON-quoted) ----------
+
+def read(path: Path) -> tuple[dict[str, str], str]:
+    text = path.read_text(encoding="utf-8")
+    m = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n?", text, re.S)
+    if not m:
+        return {}, text
+    meta = {}
+    for line in m.group(1).splitlines():
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        v = v.strip()
+        if v.startswith('"'):
+            try:
+                v = json.loads(v)
+            except ValueError:
+                v = v.strip('"')
+        meta[k.strip()] = v
+    return meta, text[m.end():]
+
+
+def _q(s: str) -> str:
+    # one quoted line; the dashboard's list parser cuts at " #" and strips quotes, so keep those out
+    s = str(s).replace("\r", " ").replace("\n", " ").replace('"', "”").replace(" #", " ＃")
+    return json.dumps(s, ensure_ascii=False)
+
+
+def update(path: Path, **fields: str) -> None:
+    meta, body = read(path)
+    text = path.read_text(encoding="utf-8")
+    m = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n?", text, re.S)
+    lines = m.group(1).splitlines() if m else []
+    for k, v in fields.items():
+        val = v if k in ("status", "needs_reply", "priority") else _q(v)  # free text is always quoted
+        new = f"{k}: {val}"
+        idx = next((i for i, ln in enumerate(lines) if ln.split(":", 1)[0].strip() == k), None)
+        if idx is None:
+            lines.append(new)
+        else:
+            lines[idx] = new
+    path.write_text("---\n" + "\n".join(lines) + "\n---\n" + body, encoding="utf-8")
+
+
+def mail_path(mid: str) -> Path:
+    if not re.fullmatch(r"M-\d{1,6}", mid or ""):
+        raise ValueError("メールの id が不正です")
+    p = INBOX / f"{mid}.md"
+    if not p.exists():
+        raise FileNotFoundError(mid)
+    return p
+
+
+def draft_path(mid: str) -> Path:
+    return DRAFTS / f"D-{mid}.md"
+
+
+# ---------- learning ----------
+
+def _events() -> list[dict[str, Any]]:
+    try:
+        return [json.loads(ln) for ln in FEEDBACK.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def record(kind: str, meta: dict[str, str], **extra: Any) -> None:
+    """One correction by the owner: no_reply / needs_reply / edit / replied."""
+    MAIL_DIR.mkdir(parents=True, exist_ok=True)
+    ev = {"at": datetime.now().isoformat(timespec="seconds"), "type": kind, "from": meta.get("from", ""),
+          "from_name": meta.get("from_name", ""), "subject": meta.get("subject", ""),
+          "ai_needs_reply": meta.get("needs_reply", ""), "ai_reason": meta.get("reason", "")} | extra
+    with FEEDBACK.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+
+
+def _describe(ev: dict[str, Any]) -> str:
+    who = f"{ev.get('from_name') or ''} <{ev.get('from') or ''}>「{ev.get('subject') or ''}」"
+    if ev["type"] == "no_reply":
+        return f"- {who}: AI は返信が必要と判断 → オーナーは返信不要にした（AI の理由: {ev.get('ai_reason', '')}）"
+    if ev["type"] == "needs_reply":
+        return f"- {who}: AI は返信不要と判断 → オーナーは返信が必要にした"
+    if ev["type"] == "edit":
+        return f"- {who}: 返信案を直した\n  AI の案: {ev.get('before', '')[:600]}\n  直した後: {ev.get('after', '')[:600]}"
+    if ev["type"] == "replied":
+        return f"- {who}: 返信した（AI の判断どおり）"
+    if ev["type"] == "rule":
+        return f"- ルール（オーナーのメモから・{who}）: {ev.get('rule', '')}"
+    return ""
+
+
+def learned_rules() -> str:
+    try:
+        return LEARNED.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _ask(prompt: str, system: str) -> str:
+    from ..devtriage import _ask_claude
+
+    text, _cost = asyncio.run(_ask_claude(prompt, system_prompt=system, model=settings()["model"]))
+    return text
+
+
+def learn(force: bool = False, ask=None) -> bool:
+    """Rewrite learned.md when LEARN_EVERY new events came in since the last rewrite."""
+    events = _events()
+    try:
+        done = int(json.loads(LEARN_STATE.read_text(encoding="utf-8")).get("events", 0))
+    except (OSError, ValueError):
+        done = 0
+    if not events or (not force and len(events) - done < LEARN_EVERY):
+        return False
+    prompt = (f"## 今のルール\n{learned_rules() or '（まだない）'}\n\n## オーナーの修正の記録（新しい順に最大 40 件）\n"
+              + "\n".join(_describe(e) for e in reversed(events[-40:])))
+    rules = (ask or _ask)(prompt, LEARN_PROMPT).strip()
+    if rules:
+        LEARNED.write_text(rules + "\n", encoding="utf-8")
+        LEARN_STATE.write_text(json.dumps({"events": len(events), "at": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
+    return bool(rules)
+
+
+# ---------- triage ----------
+
+def _prompt(meta: dict[str, str], body: str) -> str:
+    from .. import goyoukiki
+
+    rules = learned_rules()
+    recent = [d for d in (_describe(e) for e in _events()[-EXAMPLES:]) if d]
+    shared = goyoukiki.shared_block(20)
+    return (f"## 学習したルール\n{rules or '（まだない）'}\n\n## 最近の修正例\n{chr(10).join(recent) or '（まだない）'}\n\n"
+            + (f"## オーナーからの共有メモ（御用聞き）\n{shared}\n\n" if shared else "")
+            +
+            f"## メール\n差出人: {meta.get('from_name', '')} <{meta.get('from', '')}>\n宛先: {meta.get('to', '')}\n"
+            f"CC: {meta.get('cc', '')}\n件名: {meta.get('subject', '')}\n日時: {meta.get('date', '')}\n\n{body[:BODY_MAX]}")
+
+
+def parse_answer(text: str) -> dict[str, Any]:
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        raise ValueError("Claude の答えに JSON がありません")
+    d = json.loads(m.group(0))
+    return {"summary": str(d.get("summary") or "").strip(), "needs_reply": bool(d.get("needs_reply")),
+            "priority": str(d.get("priority") or "normal") if d.get("priority") in ("high", "normal", "low") else "normal",
+            "reason": str(d.get("reason") or "").strip(), "draft": str(d.get("draft") or "").strip()}
+
+
+def write_draft(mid: str, meta: dict[str, str], summary: str, draft: str) -> Path:
+    DRAFTS.mkdir(parents=True, exist_ok=True)
+    subj = meta.get("subject", "")
+    head = ["---", f"id: D-{mid}", f"thread_id: {meta.get('thread_id', '')}", "agent: mailtriage", f"in_reply_to: {mid}",
+            f"to: {_q(meta.get('from', ''))}", f"subject: {_q(subj if subj.lower().startswith('re:') else 'Re: ' + subj)}", "---"]
+    p = draft_path(mid)
+    p.write_text("\n".join(head) + f"\n> **要約（送信しない）**\n> {summary}\n\n{draft}\n", encoding="utf-8")
+    return p
+
+
+def draft_text(mid: str) -> str:
+    """The reply body of a draft (without the summary block)."""
+    try:
+        text = draft_path(mid).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    body = re.sub(r"^---\r?\n.*?\r?\n---\r?\n?", "", text, count=1, flags=re.S)
+    return re.sub(r"^(>.*\n)+\n?", "", body).strip()
+
+
+def triage_one(path: Path, ask=None) -> dict[str, Any]:
+    meta, body = read(path)
+    ans = parse_answer((ask or _ask)(_prompt(meta, body), SYSTEM_PROMPT))
+    mid = path.stem
+    if ans["needs_reply"] and ans["draft"]:
+        write_draft(mid, meta, ans["summary"], ans["draft"])
+    update(path, summary=ans["summary"], needs_reply="yes" if ans["needs_reply"] else "no", priority=ans["priority"],
+           reason=ans["reason"], status="reply" if ans["needs_reply"] else "info")
+    return {"id": mid, **{k: ans[k] for k in ("needs_reply", "priority")}}
+
+
+# ---------- alert mail (monitor folders) ----------
+
+def _kinds() -> dict[str, Any]:
+    try:
+        return json.loads(MONITOR.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_kinds(k: dict[str, Any]) -> None:
+    MAIL_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = MONITOR.with_suffix(".tmp")
+    tmp.write_text(json.dumps(k, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(MONITOR)
+
+
+def index_monitor(ask=None) -> int:
+    """New alert mails -> their kind's occurrence list (status monitor -> alert); one Claude summary per new kind."""
+    kinds, n, asked = _kinds(), 0, 0
+    for p in sorted(INBOX.glob("M-*.md")):
+        meta, body = read(p)
+        if meta.get("status") != "monitor":
+            continue
+        k = meta.get("kind") or "(件名なし)"
+        row = kinds.setdefault(k, {"summary": "", "folder": meta.get("folder", ""), "seen": [], "memos": []})
+        row["seen"].append([meta.get("date", ""), p.stem])
+        row["seen"] = row["seen"][-2000:]
+        if not row["summary"] and asked < KIND_SUMMARIES:
+            asked += 1
+            memos = "\n".join(f"- {m['at']}: {m['text']}" for m in row["memos"][-5:])
+            try:
+                ans = (ask or _ask)(f"## 過去のメモ\n{memos or '（なし）'}\n\n## メール\n件名: {meta.get('subject', '')}\n"
+                                    f"差出人: {meta.get('from', '')}\n日時: {meta.get('date', '')}\n\n{body[:4000]}", MONITOR_PROMPT)
+                row["summary"] = parse_answer(ans)["summary"]
+            except Exception:  # noqa: BLE001 - leave it for the next run
+                pass
+        update(p, status="alert", summary=row["summary"])
+        n += 1
+    if n:
+        _save_kinds(kinds)
+    return n
+
+
+def monitor_board(now: datetime | None = None, hours: int = 24) -> dict[str, Any]:
+    """Kinds seen in the last `hours`: count per hour (oldest -> newest), bursts, latest memos."""
+    now = now or datetime.now().astimezone()
+    start = (now - timedelta(hours=hours - 1)).replace(minute=0, second=0, microsecond=0)
+    rows = []
+    for k, row in _kinds().items():
+        per = [0] * hours
+        total, last, last_id = 0, "", ""
+        for at, mid in row.get("seen", []):
+            try:
+                t = datetime.fromisoformat(at)
+            except ValueError:
+                continue
+            total += 1
+            if at > last:
+                last, last_id = at, mid
+            if t >= start:
+                per[min(hours - 1, int((t - start).total_seconds() // 3600))] += 1
+        if not sum(per):
+            continue
+        rows.append({"kind": k, "summary": row.get("summary", ""), "folder": row.get("folder", ""), "hours": per,
+                     "recent": sum(per), "total": total, "last": last, "last_id": last_id,
+                     "burst": max(per) >= BURST, "memos": row.get("memos", [])[-3:][::-1]})
+    rows.sort(key=lambda r: (not r["burst"], -r["recent"]))
+    return {"start": start.isoformat(timespec="minutes"), "hours": hours, "kinds": rows}
+
+
+def pending() -> list[Path]:
+    out = []
+    for p in sorted(INBOX.glob("M-*.md")):
+        meta, _ = read(p)
+        if meta.get("source") == "outlook" and meta.get("status") in PENDING:
+            out.append(p)
+    return out
+
+
+def triage(limit: int = 30, ask=None) -> dict[str, Any]:
+    """Judge every waiting mail (one Claude call each), then refresh the learned rules if enough feedback came in."""
+    if not settings()["enabled"]:
+        return {"done": [], "errors": [], "skipped": "off"}
+    with _lock:
+        done, errors = [], []
+        try:
+            index_monitor(ask)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"monitor: {exc}")
+        for p in pending()[:limit]:
+            try:
+                done.append(triage_one(p, ask))
+            except Exception as exc:  # noqa: BLE001 - one bad mail must not stop the rest
+                errors.append(f"{p.stem}: {exc}")
+        try:
+            learn(ask=ask)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"learn: {exc}")
+        return {"done": done, "errors": errors}
+
+
+def triage_async() -> None:
+    threading.Thread(target=triage, daemon=True, name="mail-triage").start()
+
+
+# ---------- owner actions (受信 tab) ----------
+
+def detail(mid: str) -> dict[str, Any]:
+    meta, body = read(mail_path(mid))
+    kind = _kinds().get(meta.get("kind", "")) if meta.get("kind") else None
+    same = None
+    if kind:
+        seen = kind.get("seen", [])
+        same = {"kind": meta["kind"], "summary": kind.get("summary", ""), "total": len(seen),
+                "memos": kind.get("memos", [])[-10:][::-1], "recent": [m for _, m in seen[-6:]][::-1]}
+    return {"id": mid, "meta": meta, "body": body, "draft": draft_text(mid), "rules": learned_rules(),
+            "feedback": len(_events()), "same_kind": same}
+
+
+def save_memo(mid: str, text: str) -> dict[str, Any]:
+    """A memo on a mail: kept on the mail (and on its alert kind), and handed to the 御用聞き for everyone."""
+    from .. import goyoukiki
+
+    path = mail_path(mid)
+    meta, _ = read(path)
+    text = text.strip()
+    update(path, memo=text)
+    if not text:
+        return detail(mid)
+    if meta.get("kind"):
+        kinds = _kinds()
+        row = kinds.setdefault(meta["kind"], {"summary": "", "folder": meta.get("folder", ""), "seen": [], "memos": []})
+        row["memos"].append({"at": datetime.now().isoformat(timespec="minutes"), "mid": mid, "text": text})
+        _save_kinds(kinds)
+    ctx = f"件名: {meta.get('subject', '')}\n差出人: {meta.get('from', '')}\nフォルダ: {meta.get('folder', '')}\n要約: {meta.get('summary', '')}"
+    goyoukiki.hear(text, f"メール {mid}「{meta.get('subject', '')[:40]}」", ctx,
+                   on_rule=lambda rule: record("rule", meta, rule=rule))
+    return detail(mid)
+
+
+def set_judgement(mid: str, status: str) -> dict[str, Any]:
+    """返信不要 (skipped) / 返信が必要 (reply) / 返信した (done) / もう一度判定 (triage); disagreements are feedback."""
+    if status not in ("skipped", "reply", "done", "triage"):
+        raise ValueError("status が不正です")
+    path = mail_path(mid)
+    meta, _ = read(path)
+    if status == "skipped" and meta.get("needs_reply") == "yes":
+        record("no_reply", meta)
+    elif status == "reply" and meta.get("needs_reply") == "no":
+        record("needs_reply", meta)
+    elif status == "done":
+        record("replied", meta)
+    update(path, status=status)
+    return detail(mid)
+
+
+def save_draft(mid: str, text: str) -> dict[str, Any]:
+    """The owner's edited reply: saved as the draft, and the difference is feedback."""
+    path = mail_path(mid)
+    meta, _ = read(path)
+    before = draft_text(mid)
+    text = text.strip()
+    if not text:
+        raise ValueError("返信案が空です")
+    write_draft(mid, meta, meta.get("summary", ""), text)
+    if before and before != text:
+        record("edit", meta, before=before, after=text)
+    if meta.get("status") in ("info", "triage", "hold"):
+        update(path, status="reply")
+    return detail(mid)

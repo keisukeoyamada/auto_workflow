@@ -22,11 +22,25 @@ def mail(eid, subject, sender, hour, cls=43, kind="SMTP"):
                            Body="本文\r\n2 行目", ReceivedTime=datetime(2026, 12, 7, hour, 0, tzinfo=timezone.utc))
 
 
+class Folders(list):
+    def Item(self, name):  # noqa: N802 - COM name
+        for f in self:
+            if f.Name == name:
+                return f
+        raise KeyError(name)
+
+
 def fake_app(mails):
-    inbox = SimpleNamespace(Name="受信トレイ", Items=Items(mails), Folders={})
-    inbox.Parent = SimpleNamespace(Folders={"受信トレイ": inbox})
-    inbox.Folders["案件"] = SimpleNamespace(Name="案件", Items=Items([mail("x9", "案件のメール", "c@client.example", 11)]))
-    ns = SimpleNamespace(GetDefaultFolder=lambda n: inbox)
+    inbox = SimpleNamespace(Name="受信トレイ", Items=Items(mails), Folders=Folders(), DefaultItemType=0, EntryID="in")
+    inbox.Folders.append(SimpleNamespace(Name="案件", Items=Items([mail("x9", "案件のメール", "c@client.example", 11)]),
+                                         Folders=Folders(), DefaultItemType=0, EntryID="sub"))
+    sent = SimpleNamespace(Name="送信済みアイテム", Items=Items([mail("s1", "送ったメール", "me@example.com", 11)]),
+                           Folders=Folders(), DefaultItemType=0, EntryID="sent")
+    alerts = SimpleNamespace(Name="ALERTS@example.com", Items=Items([mail("al", "[ALERT] Job 1 failed", "mon@example.com", 8)]),
+                             Folders=Folders(), DefaultItemType=0, EntryID="al")
+    cal = SimpleNamespace(Name="予定表", Items=Items([]), Folders=Folders(), DefaultItemType=1, EntryID="cal")
+    inbox.Parent = SimpleNamespace(Folders=Folders([inbox, sent, alerts, cal]))
+    ns = SimpleNamespace(GetDefaultFolder=lambda n: {6: inbox, 5: sent}.get(n) or (_ for _ in ()).throw(KeyError(n)))
     return SimpleNamespace(GetNamespace=lambda name: ns)
 
 
@@ -43,27 +57,38 @@ def ws(tmp_path, monkeypatch):
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=TZ)
 
 
-def test_imports_new_mails_once_as_hold(ws):
+def test_imports_new_mails_once_for_triage(ws):
     tmp, _ = ws
     app = fake_app([mail("a", "見積の件", "a@example.com", 9), mail("b", "会議招集", "b@example.com", 10, cls=53),
                     mail("c", "Re: 見積の件", "a@example.com", 10)])
     r = om.fetch(app, NOW)
-    assert [x["subject"] for x in r["added"]] == ["見積の件", "Re: 見積の件"]  # oldest first, meeting item skipped
-    text = (tmp / "inbox" / "M-0001.md").read_text(encoding="utf-8")
-    assert "status: hold" in text and 'subject: "見積の件"' in text and "source: outlook" in text
+    # every mail folder of the mailbox ("*": rule folders next to the inbox too, not sent / calendar), oldest first,
+    # meeting item skipped
+    assert [x["subject"] for x in r["added"]] == ["[ALERT] Job 1 failed", "見積の件", "Re: 見積の件", "案件のメール"]
+    text = (tmp / "inbox" / "M-0002.md").read_text(encoding="utf-8")  # M-0001 = the 08:00 alert
+    assert "status: triage" in text and 'subject: "見積の件"' in text and "source: outlook" in text
     assert "date: 2026-12-07T09:00:00+09:00" in text and text.rstrip().endswith("本文\n2 行目")
     assert om.fetch(app, NOW)["added"] == []  # second run: nothing twice
 
 
 def test_sender_filter_days_and_auto_reply(ws):
     tmp, cfg = ws
-    cfg.update(senders=["@example.com"], days=1, auto_reply=True)
+    cfg.update(senders=["@example.com"], days=1, triage=False, folders=[""])
     app = fake_app([mail("a", "社内", "a@example.com", 9), mail("z", "外部", "z@other.example", 10),
                     SimpleNamespace(**{**vars(mail("old", "古い", "a@example.com", 9)),
                                        "ReceivedTime": datetime(2026, 12, 1, 9, tzinfo=timezone.utc)})])
     r = om.fetch(app, NOW)
     assert [x["subject"] for x in r["added"]] == ["社内"] and r["skipped"] == 1
-    assert "status: new" in (tmp / "inbox" / "M-0001.md").read_text(encoding="utf-8")
+    assert "status: hold" in (tmp / "inbox" / "M-0001.md").read_text(encoding="utf-8")  # triage off: never to Claude
+
+
+def test_monitor_folder_gets_kind(ws):
+    tmp, cfg = ws
+    cfg["monitor_folders"] = ["ALERTS@example.com"]
+    r = om.fetch(fake_app([]), NOW)
+    text = (tmp / "inbox" / f"{r['added'][0]['id']}.md").read_text(encoding="utf-8")
+    assert "status: monitor" in text and 'kind: "[ALERT] Job # failed"' in text
+    assert "status: triage" in (tmp / "inbox" / f"{r['added'][1]['id']}.md").read_text(encoding="utf-8")
 
 
 def test_subfolder_and_missing_folder(ws):
@@ -79,3 +104,10 @@ def test_sender_allowed():
     assert om.sender_allowed("A@Example.com", ["@example.com"])
     assert not om.sender_allowed("a@example.com.evil", ["@example.com"])
     assert om.sender_allowed("a@x.jp", ["a@x.jp"]) and not om.sender_allowed("b@x.jp", ["a@x.jp"])
+
+
+def test_alert_kind_groups_the_same_alert():
+    k = om.alert_kind
+    assert k("[External] Developer script exception : 'Batch_A' for job id '707fR00001DQgIL'") ==         k("[External] Fwd: Developer script exception : 'Batch_A' for job id '707fR00001DWxrl'")
+    assert k("[External] Re: [ERROR][win01]Data Purge Error") == "[ERROR][win#]Data Purge Error"  # severity / host stay
+    assert k("[SFDC-IF][RECOVERY][batch01]Disk I/O") != k("[SFDC-IF:ALERT][WARN][batch01]Disk I/O")

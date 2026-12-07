@@ -1,18 +1,25 @@
 """Outlook (classic desktop app, COM) -> workspace/mail/inbox/*.md. Read only: nothing is sent, moved or marked read.
 
-Work space only. Each new mail becomes one inbox file in the same shape Henji reads (front matter + body).
-By default a mail comes in as `status: hold`: it is listed in the 受信 tab but NOT given to Claude; pressing
-「返信案を作る」 (status new) hands that one mail to Henji. `auto_reply: true` makes every imported mail `new`.
+Work space only. Each new mail becomes one inbox file (front matter + body) with `status: triage`; mailtriage.py
+then has Claude summarise every mail, judge whether it needs a reply and write a reply draft (see that module).
+`triage: false` imports as `status: hold` instead (listed, never given to Claude).
 
 config/fleet.yaml (local, git-ignored):
   outlook:
     enabled: true
-    folders: [""]            # "" = the default inbox; "受信トレイ/案件A" = a subfolder (path from the mailbox root or the inbox)
+    folders: ["*"]           # "*" = every mail folder of the mailbox (the inbox and the folders rules move mail
+                             # to), minus sent / deleted / drafts / junk / sync issues / outbox / RSS;
+                             # "" = the inbox only; "受信トレイ/案件A" = one folder
+    exclude_folders: []      # folder names "*" should skip as well (e.g. アーカイブ)
+    monitor_days: 14         # alert folders are read further back (history of each alert kind)
+    monitor_folders: []      # folder names (or paths) of system-alert mail: grouped by kind, counted per hour,
+                             # past memos shown per kind; no reply judgement / draft, one Claude summary per kind
     senders: []              # allow list: "a@example.com" or "@example.com"; empty = every sender in those folders
     days: 3                  # look back this many days
     max_per_run: 50
-    interval_minutes: 15     # background import; 0 = only by the button
-    auto_reply: false        # true: imported mails go straight to Henji (status new)
+    interval_minutes: 10     # background import (+ triage); 0 = only by the button
+    triage: true             # false: import only, nothing goes to Claude
+    model: claude-sonnet-5-5 # model for the summary / judgement / draft
 
 The new Outlook for Windows (olk.exe) has no COM interface, so this needs the classic OUTLOOK.EXE, running.
 """
@@ -45,14 +52,17 @@ def settings() -> dict[str, Any]:
     raw = dict(getattr(load_fleet(), "outlook", None) or {})
     folders = raw.get("folders")
     if folders is None:
-        folders = [""]
+        folders = ["*"]
     return {"enabled": bool(raw.get("enabled")),
             "folders": [str(f or "").strip("/ ") for f in (folders if isinstance(folders, list) else [folders])],
             "senders": [str(s).strip().lower() for s in raw.get("senders") or [] if str(s).strip()],
             "days": max(1, min(30, int(raw.get("days") or 3))),
-            "max_per_run": max(1, min(500, int(raw.get("max_per_run") or 50))),
-            "interval_minutes": max(0, int(raw.get("interval_minutes", 15) or 0)),
-            "auto_reply": bool(raw.get("auto_reply"))}
+            "max_per_run": max(1, min(2000, int(raw.get("max_per_run") or 300))),
+            "monitor_folders": [str(f).strip("/ ") for f in raw.get("monitor_folders") or [] if str(f).strip("/ ")],
+            "exclude_folders": [str(f).strip() for f in raw.get("exclude_folders") or [] if str(f).strip()],
+            "monitor_days": max(1, min(90, int(raw.get("monitor_days") or 14))),
+            "interval_minutes": max(0, int(raw.get("interval_minutes", 10) or 0)),
+            "triage": raw.get("triage", True) is not False}
 
 
 def sender_allowed(addr: str, senders: list[str]) -> bool:
@@ -114,23 +124,95 @@ def _local(dt, tz: ZoneInfo) -> datetime:
     return datetime(dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second, tzinfo=tz)
 
 
-def read_mails(app, folders: list[str], since: datetime, tz: ZoneInfo, limit: int) -> list[dict[str, Any]]:
+def _subfolders(folder, path: str):
+    """(path, folder) for the folder and everything under it."""
+    yield path, folder
+    try:
+        children = list(folder.Folders)
+    except Exception:  # noqa: BLE001 - no subfolders / not readable
+        children = []
+    for c in children:
+        yield from _subfolders(c, f"{path}/{c.Name}" if path else str(c.Name))
+
+
+# Default folders "*" never reads: deleted 3, outbox 4, sent 5, conflicts 19, sync issues 20, local / server
+# failures 21 / 22, drafts 16, junk 23, RSS 25. Non-mail folders (calendar, contacts...) are skipped by item type.
+SKIP_DEFAULT = (3, 4, 5, 16, 19, 20, 21, 22, 23, 25)
+SKIP_NAMES = {"会話の履歴", "Conversation History", "Yammer のルート", "Yammer Root", "Conversation Action Settings",
+              "クイック操作設定", "Quick Step Settings", "同期の問題", "Sync Issues"}
+
+
+def _all_mail_folders(ns, exclude: list[str]):
+    """Every mail folder of the default mailbox (rules move mail to folders next to the inbox, not under it)."""
+    inbox = ns.GetDefaultFolder(OL_FOLDER_INBOX)
+    skip = set()
+    for n in SKIP_DEFAULT:
+        try:
+            skip.add(str(ns.GetDefaultFolder(n).EntryID))
+        except Exception:  # noqa: BLE001 - this mailbox has no such folder
+            pass
+    names = SKIP_NAMES | set(exclude)
+    try:
+        roots = list(inbox.Parent.Folders)
+    except Exception:  # noqa: BLE001 - no parent (tests / odd stores): the inbox tree only
+        roots = [inbox]
+    for top in roots:
+        try:
+            if int(getattr(top, "DefaultItemType", 0)) != 0 or str(top.Name) in names or str(getattr(top, "EntryID", "")) in skip:
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        for path, f in _subfolders(top, str(top.Name)):
+            if str(f.Name) not in names:
+                yield path, f
+
+
+def _targets(ns, folders: list[str], exclude: list[str] | None = None):
+    seen = set()
+    for path in folders:
+        if path == "*":
+            pairs = _all_mail_folders(ns, exclude or [])
+        else:
+            f = _folder(ns, path)
+            pairs = [(path or str(f.Name), f)]
+        for p, f in pairs:
+            if p not in seen:
+                seen.add(p)
+                yield p, f
+
+
+def is_monitor(folder_path: str, monitor: list[str]) -> bool:
+    """A monitor entry matches the folder's own name or its whole path."""
+    name = folder_path.rsplit("/", 1)[-1]
+    return any(m in (name, folder_path) for m in monitor)
+
+
+def read_mails(app, folders: list[str], since: datetime, tz: ZoneInfo, limit: int, known: set | None = None,
+               monitor: list[str] | None = None, monitor_since: datetime | None = None,
+               exclude: list[str] | None = None) -> list[dict[str, Any]]:
+    """Newest mails since `since` (alert folders: `monitor_since`); `limit` per folder (a busy alert folder must not
+    starve the others). Newest first, so reading a folder stops at the first mail already imported (`known`)."""
     ns = app.GetNamespace("MAPI")
     out: list[dict[str, Any]] = []
-    for path in folders:
-        items = _folder(ns, path).Items
-        items.Sort("[ReceivedTime]", True)  # newest first: stop at the first one older than `since`
+    known = known or set()
+    for path, folder in _targets(ns, folders, exclude):
+        mon = is_monitor(path, monitor or [])
+        floor = monitor_since if mon and monitor_since else since
+        items = folder.Items
+        items.Sort("[ReceivedTime]", True)  # newest first: stop at the first one older than the floor
+        n = 0
         for m in items:
-            if len(out) >= limit:
-                return out
+            if n >= (limit * 10 if mon else limit):
+                break
             try:
                 if int(m.Class) != OL_MAIL:
                     continue
                 at = _local(m.ReceivedTime, tz)
             except Exception:  # noqa: BLE001 - odd item (no ReceivedTime etc.)
                 continue
-            if at < since:
+            if at < floor or str(m.EntryID) in known:
                 break
+            n += 1
             out.append({"entry_id": str(m.EntryID), "thread": str(getattr(m, "ConversationID", "") or ""),
                         "from": _sender(m), "from_name": str(m.SenderName or ""), "to": str(m.To or ""),
                         "cc": str(m.CC or ""), "subject": str(m.Subject or ""), "date": at.isoformat(timespec="seconds"),
@@ -156,13 +238,13 @@ def _q(s: str) -> str:
     return json.dumps(s.replace("\r", " ").replace("\n", " "), ensure_ascii=False)  # one quoted line
 
 
-def write_mail(mail: dict[str, Any], status: str) -> str:
+def write_mail(mail: dict[str, Any], status: str, num: int | None = None, kind: str = "") -> str:
     INBOX.mkdir(parents=True, exist_ok=True)
-    mid = f"M-{_next_id():04d}"
+    mid = f"M-{num or _next_id():04d}"
     thread = "T-" + (mail["thread"][:12] or mid[2:])
     head = [f"id: {mid}", f"thread_id: {thread}", f"from: {_q(mail['from'])}", f"from_name: {_q(mail['from_name'])}",
             f"to: {_q(mail['to'])}", f"cc: {_q(mail['cc'])}", f"subject: {_q(mail['subject'])}", f"date: {mail['date']}",
-            "lang: ja", f"status: {status}", "source: outlook", f"folder: {_q(mail['folder'])}"]
+            "lang: ja", f"status: {status}", "source: outlook", f"folder: {_q(mail['folder'])}"] + ([f"kind: {_q(kind)}"] if kind else [])
     body = mail["body"].replace("\r\n", "\n").strip()
     (INBOX / f"{mid}.md").write_text("---\n" + "\n".join(head) + "\n---\n" + body + "\n", encoding="utf-8")
     return mid
@@ -176,16 +258,21 @@ def fetch(app=None, now: datetime | None = None) -> dict[str, Any]:
     with _lock:
         result: dict[str, Any] = {"at": now.isoformat(timespec="seconds"), "added": [], "skipped": 0, "error": ""}
         try:
-            mails = read_mails(app or _app(), s["folders"], now - timedelta(days=s["days"]), tz, s["max_per_run"])
             seen = _read_json(SEEN, {})
-            status = "new" if s["auto_reply"] else "hold"
-            for mail in reversed(mails):  # oldest first, so ids follow the arrival order
+            mails = read_mails(app or _app(), s["folders"], now - timedelta(days=s["days"]), tz, s["max_per_run"],
+                               set(seen), s["monitor_folders"], now - timedelta(days=s["monitor_days"]), s["exclude_folders"])
+            status = "triage" if s["triage"] else "hold"
+            num = _next_id()
+            mails.sort(key=lambda m: m["date"])  # oldest first, so ids follow the arrival order
+            for mail in mails:
                 if mail["entry_id"] in seen:
                     continue
                 if not sender_allowed(mail["from"], s["senders"]):
                     result["skipped"] += 1
                     continue
-                mid = write_mail(mail, status)
+                mon = is_monitor(mail["folder"], s["monitor_folders"])
+                mid = write_mail(mail, "monitor" if mon else status, num, alert_kind(mail["subject"]) if mon else "")
+                num += 1
                 seen[mail["entry_id"]] = mid
                 result["added"].append({"id": mid, "subject": mail["subject"], "from": mail["from_name"] or mail["from"]})
             SEEN.parent.mkdir(parents=True, exist_ok=True)
@@ -199,6 +286,62 @@ def fetch(app=None, now: datetime | None = None) -> dict[str, Any]:
         return result
 
 
+NOISE_TAGS = ("external", "外部", "外部メール", "ext")  # added by the mail gateway, not part of the alert
+
+
+def alert_kind(subject: str) -> str:
+    """Same kind of alert = same subject once reply prefixes, gateway tags, ids, numbers and dates are taken out.
+    Tags such as [ERROR][win01] stay: they are what tells one alert from another."""
+    s = (subject or "").strip()
+    while True:  # leading "Re:" / "Fwd:" / "[External]" in any order
+        t = re.sub(r"^((re|fw|fwd|転送|返信)\s*[:：]\s*)", "", s, flags=re.I)
+        m = re.match(r"^[\[【]\s*([^\]】]*)\s*[\]】]\s*", t)
+        if m and m.group(1).strip().lower() in NOISE_TAGS:
+            t = t[m.end():]
+        if t == s:
+            break
+        s = t
+    s = re.sub(r"(?<![A-Za-z0-9])(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{8,}(?![A-Za-z0-9])", "<id>", s)  # ids
+    s = re.sub(r"\d+([:/.\-]\d+)*", "#", s)
+    return re.sub(r"\s+", " ", s).strip()[:120] or "(件名なし)"
+
+
 def status() -> dict[str, Any]:
     s = settings()
     return {"settings": s, "last": _read_json(STATUS, {}), "imported": len(_read_json(SEEN, {}))}
+
+
+# ---------- open / reply in Outlook (the owner sends it; nothing is sent from here) ----------
+
+def entry_id(mid: str) -> str:
+    for eid, m in _read_json(SEEN, {}).items():
+        if m == mid:
+            return eid
+    raise OutlookError(f"{mid} は Outlook から取り込んだメールではありません")
+
+
+def _html(text: str) -> str:
+    import html
+
+    return "<div style=\"font-family:Meiryo UI,sans-serif;font-size:11pt\">" + "<br>".join(html.escape(ln) for ln in text.splitlines()) + "</div><br>"
+
+
+def open_in_outlook(mid: str, reply: bool = False, body: str = "", app=None) -> dict[str, Any]:
+    """Show the mail in Outlook, or a reply window with `body` put above the quoted original (not sent)."""
+    eid = entry_id(mid)
+    try:
+        item = (app or _app()).GetNamespace("MAPI").GetItemFromID(eid)
+    except OutlookError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - moved / deleted in Outlook
+        raise OutlookError("Outlook にこのメールが見つかりません（移動・削除された可能性）") from exc
+    if not reply:
+        item.Display()
+        return {"ok": True}
+    r = item.Reply()
+    if body.strip():
+        h = str(r.HTMLBody or "")
+        m = re.search(r"<body[^>]*>", h, re.I)
+        r.HTMLBody = h[:m.end()] + _html(body) + h[m.end():] if m else _html(body) + h
+    r.Display()
+    return {"ok": True}

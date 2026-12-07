@@ -277,14 +277,18 @@ agents:
 #   model: claude-opus-5-5
 
 # Outlook（従来版のデスクトップ版）から受信メールを取り込む（Work だけ・読むだけ。送信・既読・移動はしない）
-# 取り込んだメールは受信タブに「保留」で並び、Claude には渡さない。「返信案を作る」を押したものだけ Henji へ。
+# 取り込んだメールは Claude が要約・返信要否・返信案を作り、受信タブで「要返信」を上に並べる。仕組みは docs/GUIDE.md。
 # outlook:
 #   enabled: true
-#   folders: [""]             # "" = 受信トレイ。"受信トレイ/案件A" のようにサブフォルダも
+#   folders: ["*"]            # "*" = メールボックスのメールフォルダ全部（仕分けルールのフォルダも）。"" = 受信トレイだけ
+#   exclude_folders: []       # "*" から外すフォルダ名
+#   monitor_folders: []       # システム監視のフォルダ名: 種類 × 1 時間の件数・過去のメモ（返信の判定はしない）
+#   monitor_days: 14          # 監視フォルダは何日前までさかのぼるか
 #   senders: []               # 差出人の許可リスト（"a@example.com" / "@example.com"）。空 = 全員
 #   days: 3                   # 何日前まで見るか
-#   interval_minutes: 15      # 自動取り込みの間隔（0 = ボタンだけ）
-#   auto_reply: false         # true にすると取り込んだメールをすぐ Henji に渡す
+#   interval_minutes: 10      # 自動取り込みの間隔（0 = ボタンだけ）
+#   triage: true              # false = 取り込むだけ（Claude に渡さない）
+#   model: claude-sonnet-5-5  # 要約・判定・返信案のモデル
 
 # 改善ループ（設定 > 改善ループ）: タブの利用履歴（workspace/usage/、日時とタブ id だけ）から数日ごとに改善案を作り、
 # エスカレ欄で評価を依頼。評価は次の案と間隔に反映、「採用」は要望に起票。既定で有効（止めるときは enabled: false）

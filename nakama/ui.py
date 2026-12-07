@@ -98,7 +98,6 @@ EDITABLE_STATUS = {
     WORKSPACE_DIR / "action_items": {"open", "waiting", "done"},
     WORKSPACE_DIR / "requests": {"open", "done"},
     WORKSPACE_DIR / "memos": {"new", "triaged", "done"},
-    WORKSPACE_DIR / "mail" / "inbox": {"new", "hold", "skipped"},  # new = hand to Henji; hold = imported, not given to Claude
 }
 MAX_LIST = 200
 MAX_FILE_BYTES = 512 * 1024
@@ -3310,6 +3309,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/playbook":
             from . import playbooks
             self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
+        elif url.path == "/api/mail":  # one imported mail: summary / judgement / draft / learned rules
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.detail(str(q.get("id", ""))[:12]))
+        elif url.path == "/api/mail/monitor":  # alert mail: kinds x hours, bursts, past memos
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.monitor_board(hours=max(6, min(72, int(q.get("hours") or 24)))))
         elif url.path == "/api/outlook":  # Outlook import: settings + last run (Work only)
             from .work import outlookmail
             self._dispatch(lambda: outlookmail.status() | {"work": spaces.has("work")})
@@ -3751,8 +3756,29 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError("Outlook の取り込みは Work だけです")
                 if not outlookmail.settings()["enabled"]:
                     raise ValueError("fleet.yaml の outlook.enabled が true になっていません")
-                return outlookmail.fetch()
+                r = outlookmail.fetch()
+                from .work import mailtriage
+                mailtriage.triage_async()  # Claude reads them in the background (a few seconds per mail)
+                return r
             self._dispatch(outlook_fetch)
+        elif url.path == "/api/mail/judge":  # 返信不要 / 返信が必要 / 返信した / もう一度判定
+            from .work import mailtriage
+            def mail_judge():
+                r = mailtriage.set_judgement(str(body.get("id", ""))[:12], str(body.get("status", "")))
+                if body.get("status") == "triage":
+                    mailtriage.triage_async()
+                return r
+            self._dispatch(mail_judge)
+        elif url.path == "/api/mail/memo":  # memo on a mail -> kept + 御用聞き shares it with every agent
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.save_memo(str(body.get("id", ""))[:12], str(body.get("text", ""))[:4000]))
+        elif url.path == "/api/mail/draft":  # the owner's edited reply (the edit is feedback)
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.save_draft(str(body.get("id", ""))[:12], str(body.get("text", ""))[:20000]))
+        elif url.path == "/api/mail/outlook":  # open the mail / a reply window in Outlook (never sends)
+            from .work import outlookmail
+            self._dispatch(lambda: outlookmail.open_in_outlook(str(body.get("id", ""))[:12], bool(body.get("reply")),
+                                                              str(body.get("text", ""))[:20000]))
         elif url.path == "/api/reload":  # 「🔄 最新を読み込む」 on any tab that reads Excel / Markdown
             self._dispatch(lambda: reload_tab(str(body.get("tab", ""))[:40]))
         elif url.path == "/api/wbs/reload":  # 「最新の Excel を読み込む」

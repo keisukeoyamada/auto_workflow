@@ -140,6 +140,41 @@ status: new
 
 **方法 B：MCP サーバーでつなぐ（自動）** 次の「7. コネクタを追加する」を参照してください。
 
+**方法 C：Windows の Outlook（従来版）から取り込む（Work・自動）** 対応 > 受信 の「📥 Outlook から取り込む」。
+
+仕組み:
+```
+Outlook（従来版 OUTLOOK.EXE・起動中のもの）
+  │ COM（pywin32: GetActiveObject("Outlook.Application") → MAPI）で読むだけ
+  │   送信・既読・移動・削除はしない。Outlook が起動していなければ何もしない（勝手に起動もしない）
+  ▼ 10 分ごと（＋ボタン）: nakama/work/outlookmail.py
+workspace/mail/inbox/M-xxxx.md（front matter ＋ 本文。EntryID で二重取り込みなし）
+  ▼ nakama/work/mailtriage.py（Claude・ツールなし・1 通 1 回）
+要約・返信要否・急ぎ・理由 → 返信が要るものは「要返信」で一覧の上に、返信案は workspace/mail/drafts/D-M-xxxx.md
+  ▼ 受信タブでオーナーが直す
+返信不要／返信が必要／返信案の添削／返信した／メモ → workspace/mail/feedback.jsonl
+  ▼ 5 件たまるごとに Claude が「学習したルール」（workspace/mail/learned.md）を書き直す → 次の判定から効く
+```
+- **対象のフォルダ**: `folders: ["*"]` はメールボックスのメールフォルダ全部（仕分けルールで受信トレイを通らずに入るフォルダも）。送信済み・削除済み・下書き・迷惑メール・同期の問題・送信トレイ・RSS と、メール以外（予定表・連絡先など）は読みません。`exclude_folders` で更に外せます。過去 `days` 日分。
+- **監視メール**（`monitor_folders` に書いたフォルダ）: 返信の判定はせず、件名から数字・ID・日付と `[External]`・`Re:` を除いたものを「種類」として数えます。受信タブに「種類 × 1 時間ごと」の表（同じ種類が 1 時間に 5 通以上で 🔥）、種類ごとの Claude の要約（1 種類 1 回）、**同じ種類の過去のメール に書いたメモ**（前回は何が原因だったか）を出します。`monitor_days` 日前までさかのぼります。
+- **Outlook で開く／返信**: メールを開くと「📨 Outlook で開く」「↩ Outlook で返信」。返信は Outlook の返信画面に返信案を差し込んで開くだけで、送信は Outlook で自分が押します。
+- **メモ**: メールごとのメモは「御用聞き」（`nakama/goyoukiki.py`）が受け取ります。メモはその場で `workspace/goyoukiki/shared.md` に載り、**全エージェントの実行プロンプト**（「オーナーからの共有メモ」）とメールの判定に入ります。続けて Claude が読み、全体に伝えるべきこと・このアプリへの要望（要望タブに起票）・メールの扱い方（仕分けルールとして学習）に分けます。
+- **データ**: すべて `workspace/` の下（git 管理外）。本文は判定のとき Claude に渡ります（ツールなし・1 回の問い合わせ）。渡したくないときは `triage: false`（取り込むだけ）。
+- **新しい Outlook（olk.exe）では動きません**（COM がないため）。従来版 Outlook に切り替えて使ってください。
+
+```yaml
+outlook:                    # config/fleet.yaml（git 管理外）
+  enabled: true
+  folders: ["*"]
+  exclude_folders: [アーカイブ]
+  monitor_folders: [ALERTS@example.com]   # システム監視のフォルダ名
+  monitor_days: 14
+  days: 3
+  interval_minutes: 10
+  triage: true
+  model: claude-sonnet-5-5
+```
+
 ### 勤怠（Teams / Loop との二重管理をやめる）
 
 **自分の勤怠は Nakama の `workspace/attendance/mine.md` を正とします。** Teams と Loop には、Kintai が作る文面を貼るだけにします。

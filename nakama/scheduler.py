@@ -64,9 +64,14 @@ def _improve_job() -> None:
 def _outlook_job() -> None:
     from .work import outlookmail
 
+    from .work import mailtriage
+
     r = outlookmail.fetch()
     if r["added"] or r["error"]:
         log.info("outlook import: added=%d skipped=%d error=%s", len(r["added"]), r["skipped"], r["error"])
+    t = mailtriage.triage()  # summary + needs-reply + draft for every waiting mail
+    if t.get("done") or t.get("errors"):
+        log.info("mail triage: done=%d errors=%s", len(t.get("done", [])), t.get("errors"))
 
 
 def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
