@@ -21,6 +21,27 @@ def _mobile_block(html):
     raise AssertionError("unbalanced")
 
 
+def test_floating_reload_button():
+    html = _html()
+    assert 'id="fl-reload"' in html and 'aria-label="更新"' in html
+    assert "#fl-reload { background: transparent" in html  # skeleton: icon only
+    assert "position: fixed; left: 0; top: 0; z-index: 2147483000" in html  # above the bottom nav on every width
+    assert 'for (const id of ["fl-reload"])' in html
+    assert "if (reloading) return;" in html
+    # cancelling the confirm returns before `reloading`/busy are set, so the button can be pressed again
+    i = html.index("const doReload")
+    body = html[i : html.index("};", i)]
+    assert body.index("confirm(") < body.index("reloading = true") < body.index('classList.add("busy")')
+    assert "return;" in body[body.index("confirm(") : body.index("reloading = true")]
+
+
+def test_floating_reload_avoids_qbar_memo_and_only_mode():
+    html = _html()
+    assert "body.only:not(.guest) .fbtn { display: none !important; }" in html
+    assert "body.only .fbtn" not in html  # guest ?only= view keeps the buttons
+    assert "bnav" in html and "z-index: 60" in html  # the floating z-index (2147483000) is above this
+
+
 def test_viewport_meta():
     assert '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' in _html()
 
@@ -136,6 +157,15 @@ def test_popovers_stay_inside_viewport_on_phone():
     assert "position: fixed" in block and "max-width: calc(100vw - 16px)" in block
     assert "overflow-y: auto" in block and "overflow-wrap: anywhere" in block
     assert "function popFit()" in html and 'addEventListener("resize", popFit)' in html
+
+
+def test_phone_chat_panel_above_bottom_nav():
+    html = _html()
+    assert "--bnav-h: 56px" in html
+    assert "height: calc(var(--vvh, 100dvh) - var(--bnav-h) - env(safe-area-inset-bottom, 0px))" in html
+    assert "#chatlog { flex: 1 1 auto; min-height: 0; overflow-y: auto; }" in html
+    assert "#chatpanel .chead, #chatpanel .cfoot { flex-shrink: 0; }" in html
+    assert "window.visualViewport" in html
 
 
 def test_home_tiles_square_three_columns_scoped():

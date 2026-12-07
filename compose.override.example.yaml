@@ -13,6 +13,13 @@ services:
     # volumes:
     #   - /path/on/nas/private-mcp:/app/private-mcp:ro
 
+    # NAS metrics card (fleet.yaml `sysmon`): show the host's values, not the container's. Read-only mounts only;
+    # then set sysmon.proc_root: /host/proc and sysmon.disks: ["/host/root"]. (docker.sock is NOT needed: services
+    # are listed by hand in config/services.json.)
+    # volumes:
+    #   - /proc:/host/proc:ro
+    #   - /:/host/root:ro
+
     # Open the dashboard to the LAN / the NAS's own Tailscale on another port (compose.yaml keeps 8765 local).
     # Set NAKAMA_UI_PASSWORD and NAKAMA_UI_ALLOW_HOSTS in .env when you do. A gateway that forwards to
     # this port (e.g. a Tailscale container sharing apps with family) reaches it as host.docker.internal.

@@ -34,8 +34,8 @@ from urllib.parse import parse_qs, urlparse
 from urllib.parse import quote as url_quote
 from zoneinfo import ZoneInfo
 
-from .config import AGENTS_DIR, KNOWLEDGE_DIR, LOGS_DIR, ROOT, SAMPLES_DIR, TEMPLATES_DIR, WORKSPACE_DIR, ConfigError, load_fleet
-from . import chat, cronja, spaces
+from .config import AGENTS_DIR, KNOWLEDGE_DIR, LOGS_DIR, ROOT, SAMPLES_DIR, TEMPLATES_DIR, WORKSPACE_DIR, ConfigError, load_fleet, load_team
+from . import chat, cronja, guestchat, spaces, userstore
 from .todo_note import NoteError
 from .vault import VaultError
 from .work.wbs import WbsError
@@ -294,6 +294,16 @@ def system_jobs() -> list[dict]:
                          + (f"・順番待ち {len(waiting)} 件" if waiting else "")})
     except Exception:  # noqa: BLE001
         log.exception("devbox job state")
+    try:
+        from .work import memoreview
+
+        if memoreview.config().get("enabled", True) and memoreview.skill_dir().joinpath("SKILL.md").exists():
+            m = memoreview.status()
+            jobs.append({"id": "memoreview", "label": "議事メモレビュー", "tab": "deckprep", "schedule_ja": "定例資料タブから実行",
+                         "running": m["running"], "last": m["last"], "error": m["error"],
+                         "detail": f"レビュー {m['count']} 件"})
+    except Exception:  # noqa: BLE001
+        log.exception("memo review job state")
     return jobs
 
 
@@ -321,11 +331,8 @@ def overview(samples: bool = True) -> dict:
         items = _list_kind(kind, samples)
         return sum(1 for i in items if status is None or i["meta"].get("status") == status)
 
-    try:  # the ticket folder is optional and may be a slow synced drive: never break the overview
-        my_open = sum(1 for r in my_tasks()["tasks"] if r["status"] == "open") if fleet.ticketing.get("base") else 0
-    except Exception:  # noqa: BLE001
-        log.exception("my_tasks failed")
-        my_open = 0
+    # the ticket folder may be a slow synced drive (10 s+): counted in a thread, never blocks the overview
+    my_open = _my_open_nonblocking() if fleet.ticketing.get("base") else 0
     return {
         "now": datetime.now(tz).isoformat(timespec="minutes"),
         "timezone": fleet.timezone,
@@ -348,11 +355,36 @@ def overview(samples: bool = True) -> dict:
         "version": build_info() | {"check": deploy_check()},
         "features": {"credit": spaces.feature_on("credit", fleet.credit),
                      "rongo": spaces.feature_on("rongo", fleet.rongo),
-                     "kaji": spaces.feature_on("kaji", fleet.kaji)},
+                     "kaji": spaces.feature_on("kaji", fleet.kaji),
+                     "sysmon": spaces.feature_on("sysmon", fleet.sysmon)},
         **spaces.info(),
+        "family_devreq": family_devreq(),
         "queues": _queues(fleet, samples),
         "checks": _checks_nonblocking(datetime.now(tz).date()),
     }
+
+
+_my_open_last: dict = {}
+_my_open_busy = threading.Event()
+
+
+def _my_open_nonblocking() -> int:
+    """Open ticket count from the last read; a stale value triggers a refresh in a thread (first call: 0)."""
+    if not _my_open_busy.is_set() and time.time() - _my_open_last.get("at", 0) > 60:
+        _my_open_busy.set()
+
+        def work():
+            try:
+                n = sum(1 for r in my_tasks()["tasks"] if r["status"] == "open")
+                _my_open_last.update(value=n, at=time.time())
+            except Exception:  # noqa: BLE001
+                log.exception("my_tasks failed")
+                _my_open_last["at"] = time.time()  # retry in a minute, not on every poll
+            finally:
+                _my_open_busy.clear()
+
+        threading.Thread(target=work, daemon=True).start()
+    return int(_my_open_last.get("value", 0))
 
 
 _checks_last: dict = {}
@@ -794,23 +826,32 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
     current = month == today.strftime("%Y-%m")
     rows: list[dict] = []
     errors = []
+    # q154: ✓ / 🗑 on Planner and WBS rows are this app's own overrides (the source files are not changed)
+    closed_here, hidden, stale_done = _load_json_map(PLANNER_DONE_FILE), _load_json_map(HIDDEN_TASKS_FILE), []
 
     if (load_fleet().ticketing or {}).get("base"):
         planner = my_tasks(include_done=True)
         if planner.get("error"):
             errors.append(planner["error"])
         for t in planner["tasks"]:
+            key = routines.planner_key(t.get("link") or t["title"])
+            if key in hidden:
+                continue
+            if key in closed_here and t["status"] == "done":  # Planner caught up: the app's override is not needed
+                stale_done.append(key)
+            elif key in closed_here:  # closed in this app; Planner not updated (yet)
+                t = {**t, "status": "done", "closed_here": closed_here[key]}
             due = t.get("due") or ""
             in_month = due.startswith(month) or (current and (not due or due < month) and t["status"] != "done")
             if t["status"] == "stale" or not in_month or (t["status"] == "done" and not include_done):
                 continue
-            key = routines.planner_key(t.get("link") or t["title"])
             planner_due = due
             due = _load_planner_due().get(key) or due
             in_month = due.startswith(month) or (current and (not due or due < month) and t["status"] != "done")
             if not in_month:
                 continue
             rows.append({"source": "planner", "title": t["title"], "due": due, "planner_due": planner_due, "status": t["status"], "link": t.get("link", ""),
+                         "closed_here": t.get("closed_here", ""),
                          "priority": t.get("priority", ""), "memo": t.get("memo", ""), "key": key,
                          "notes": routines.note_count(key)})
 
@@ -827,7 +868,15 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
             if not in_month or (w["done"] and not include_done):
                 continue
             key = routines.planner_key(f"wbs:{w['file']}:{w['sheet']}:{w['no']}")
-            rows.append({"source": "wbs", "title": f"{w['no']} {w['title']}", "due": due, "status": "done" if w["done"] else (w["status"] or "open"),
+            if key in hidden:
+                continue
+            here = "" if w["done"] else closed_here.get(key, "")
+            if w["done"] and key in closed_here:
+                stale_done.append(key)
+            if here and not include_done:
+                continue
+            rows.append({"source": "wbs", "title": f"{w['no']} {w['title']}", "due": due, "closed_here": here,
+                         "status": "done" if w["done"] or here else (w["status"] or "open"),
                          "wbs_file": w["file"], "wbs_sheet": w["sheet"], "wbs_row": w["row"], "wbs_no": w["no"],
                          "memo": f"{w['file_name']} / {w['owner']}",
                          "key": key, "notes": routines.note_count(key)})
@@ -843,9 +892,18 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
                      "star": i["star"], "section": i["section"], "line": i["line"], "raw": i["raw"],
                      "parent_line": i.get("parent_line", -1), "key": i["key"], "notes": routines.note_count(i["key"])})
 
+    if stale_done:
+        _save_json_map(PLANNER_DONE_FILE, {k: v for k, v in closed_here.items() if k not in stale_done})
+    # working status set in this app (作業中 / レビュー中 / 保留) for Planner / WBS / note rows, like a routine's progress
+    work_status = _load_json_map(TASK_STATUS_FILE)
+    for r in rows:
+        if r["source"] != "routine" and r.get("key") in work_status and r["status"] not in ("done", "skip"):
+            r["status"], r["status_here"] = work_status[r["key"]], True
     stars = _load_stars()
     related = _wbs_link_index()
+    assignees = _load_json_map(ASSIGNEES_FILE)
     for r in rows:  # business-day label of the due date (e.g. "18営")
+        r["assignee"] = assignees.get(r.get("key", ""), "")
         try:
             d = date.fromisoformat(r["due"]) if r.get("due") else None
         except ValueError:
@@ -855,14 +913,58 @@ def unified_tasks(include_done: bool = False, month: str = "") -> dict:
             r["star"] = bool(stars.get(r["key"]))
         if r["source"] != "wbs":
             r["related"] = _related_wbs(r["title"], related)
-    order = {"open": 0, "todo": 0, "doing": 0, "review": 0, "pending": 1, "unknown": 1, "done": 2, "skip": 2}
+    order = {"urgent": -1, "open": 0, "todo": 0, "doing": 0, "review": 0, "pending": 1, "unknown": 1, "done": 2, "skip": 2}
     rows.sort(key=lambda r: (not r.get("star"), order.get(r["status"], 1), r.get("due") or "9999", r["title"]))
     rows = _nest_note_rows(rows)
     idx = bizdays.business_day_index(today)
     return {"tasks": rows, "error": " / ".join(errors) or None, "today": today.isoformat(), "month": month,
             "current": current, "bd": idx, "bd_total": len(bizdays.business_days_of_month(today.year, today.month)),
             "holiday": bizdays.holidays().get(today.isoformat(), {}).get("name", ""),
-            "note_configured": note.get("configured", False) or bool(todo_note.note_path())}
+            "note_configured": note.get("configured", False) or bool(todo_note.note_path()),
+            "hidden": len(hidden),
+            "members": _member_names()}
+
+
+def _member_names() -> list[str]:
+    """People a task can be handed to (team.yaml, without me: "me" is the default)."""
+    return [str(m.get("name")) for m in load_team().get("members") or [] if isinstance(m, dict) and m.get("name") and not m.get("me")]
+
+
+ASSIGNEES_FILE = WORKSPACE_DIR / "tasks" / "assignees.json"   # {task key: name} set from the task list
+TASK_STATUS_FILE = WORKSPACE_DIR / "tasks" / "status.json"  # {task key: todo|doing|review|pending} set in this app
+WORK_STATUSES = ("todo", "urgent", "doing", "review", "pending")  # urgent = 優先対応 (red, listed first)
+HIDDEN_TASKS_FILE = WORKSPACE_DIR / "tasks" / "hidden.json"  # {task key: {title, source, at}} Planner / WBS rows hidden here
+PLANNER_DONE_FILE = WORKSPACE_DIR / "tasks" / "planner_done.json"  # {task key: date} Planner cards closed in this app
+
+
+def _load_json_map(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_json_map(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def assign_task(body: dict) -> dict:
+    """Who is in charge of a task (any source). Empty = me (the default). Kept in this app only."""
+    key = str(body.get("key", "")).strip()
+    if not key:
+        raise ValueError("key がありません")
+    name = str(body.get("name", "")).strip()[:40]
+    data = _load_json_map(ASSIGNEES_FILE)
+    if name:
+        data[key] = name
+    else:
+        data.pop(key, None)
+    _save_json_map(ASSIGNEES_FILE, data)
+    return {"key": key, "assignee": name}
 
 
 def _nest_note_rows(rows: list[dict]) -> list[dict]:
@@ -1038,7 +1140,19 @@ def complete_task(body: dict) -> dict:
             return todo_note.set_done(int(body.get("line", -1)), str(body.get("raw", "")), done)
         except todo_note.NoteError as exc:
             raise ValueError(str(exc)) from exc
-    raise ValueError("Planner のタスクは Planner 側で完了にしてください（次の planner_state で反映）")
+    if source in ("planner", "wbs"):
+        key = str(body.get("key", "")).strip()
+        if not key:
+            raise ValueError("key がありません")
+        data = _load_json_map(PLANNER_DONE_FILE)
+        if done:
+            data[key] = datetime.now(ZoneInfo(load_fleet().timezone)).date().isoformat()
+        else:
+            data.pop(key, None)
+        _save_json_map(PLANNER_DONE_FILE, data)
+        where = "Planner" if source == "planner" else "WBS（Excel）"
+        return {"ok": True, "note": f"このアプリ上で完了にしました。{where} 側も完了にしてください" if done else "未完了に戻しました"}
+    raise ValueError(f"この出典のタスクは完了にできません: {source}")
 
 
 def delete_task(body: dict) -> dict:
@@ -1060,7 +1174,49 @@ def delete_task(body: dict) -> dict:
         hit["active"] = False
         routines.save_routines(rows)
         return {"id": hit["id"], "active": False}
-    raise ValueError("Planner / WBS のタスクは元の場所（Planner・Excel）で削除してください")
+    if source in ("planner", "wbs"):  # q154: hidden in this app only; restored from the tasks tab
+        key = str(body.get("key", "")).strip()
+        if not key:
+            raise ValueError("key がありません")
+        data = _load_json_map(HIDDEN_TASKS_FILE)
+        data[key] = {"title": str(body.get("title", ""))[:200], "source": source,
+                     "at": datetime.now(ZoneInfo(load_fleet().timezone)).date().isoformat()}
+        _save_json_map(HIDDEN_TASKS_FILE, data)
+        return {"ok": True, "hidden": key}
+    raise ValueError(f"この出典のタスクは削除できません: {source}")
+
+
+def set_task_status(body: dict) -> dict:
+    """The status chip of a task row: a routine's monthly progress, or this app's own status for the other sources."""
+    from . import routines
+
+    status, source = str(body.get("status", "")), str(body.get("source", ""))
+    if source == "routine":
+        return routines.set_progress(str(body.get("id", "")), _month_or_current(str(body.get("month", ""))), status)
+    key = str(body.get("key", "")).strip()
+    if not key:
+        raise ValueError("key がありません")
+    if status and status not in WORK_STATUSES:
+        raise ValueError(f"status は {', '.join(WORK_STATUSES)} のどれか（空で元に戻す）")
+    data = _load_json_map(TASK_STATUS_FILE)
+    if status and status != "todo":
+        data[key] = status
+    else:
+        data.pop(key, None)
+    _save_json_map(TASK_STATUS_FILE, data)
+    return {"ok": True, "key": key, "status": status or "todo"}
+
+
+def hidden_tasks() -> dict:
+    return {"items": [{"key": k, **(v if isinstance(v, dict) else {"title": k})} for k, v in _load_json_map(HIDDEN_TASKS_FILE).items()]}
+
+
+def unhide_task(key: str) -> dict:
+    data = _load_json_map(HIDDEN_TASKS_FILE)
+    if data.pop(key, None) is None:
+        raise ValueError("非表示の一覧にありません")
+    _save_json_map(HIDDEN_TASKS_FILE, data)
+    return {"ok": True}
 
 
 def add_note_task(text: str, star: bool) -> dict:
@@ -1310,6 +1466,78 @@ def deck_job(kind: str, meeting: str, path: str = "") -> dict:
     with _spawn_lock:
         _spawned["tensaku"] = spawn_agent("tensaku", force=True, extra_args=["--extra", extra])
     return {"started": kind, "meeting": m["name"]}
+
+
+# ---------- slide requests (Zuhan): "make this slide" from the dashboard ----------
+SLIDEREQ_DIR = WORKSPACE_DIR / "slidereq"
+
+
+def slidereq_start(body: dict) -> dict:
+    """A slide request: the job folder + Zuhan started on it (a separate file; the deck is only read)."""
+    from .helpers import slides
+
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise ValueError("作ってほしいスライドの内容を書いてください")
+    if _is_running("zuhan"):
+        raise ValueError("Zuhan は別の依頼を作成中です。終わってからもう一度どうぞ")
+    deck = str(slides._deck(str(body.get("deck") or "")))  # only decks of the meeting folders
+    model = int(body.get("model_slide") or 0)
+    sources = [str(x).strip() for x in body.get("sources") or [] if str(x).strip()][:10]
+    pasted = str(body.get("pasted") or "")[:20000]
+    meeting = str(body.get("meeting") or "")
+    now = datetime.now(ZoneInfo(load_fleet().timezone))
+    job = now.strftime("%Y%m%d-%H%M%S")
+    d = SLIDEREQ_DIR / job
+    d.mkdir(parents=True)
+    req = {"job": job, "created": now.isoformat(timespec="seconds"), "text": text, "deck": deck, "model_slide": model,
+           "sources": sources, "meeting": meeting, "out_name": str(body.get("out_name") or "").strip()[:80]}
+    (d / "request.json").write_text(json.dumps(req, ensure_ascii=False, indent=1), encoding="utf-8")
+    if pasted:
+        (d / "pasted.md").write_text(pasted, encoding="utf-8")
+    rel = f"workspace/slidereq/{job}"
+    extra = (f"## スライド作成の依頼 {job}（この節が最優先）\n"
+             f"- ジョブのフォルダ: `{rel}`（`job` 引数には \"{job}\" を渡す）\n"
+             f"- 依頼: {text}\n"
+             f"- 手本の資料: `{deck}`" + (f"（手本スライド: {model} 枚目）" if model else "（手本スライドは資料の中から選ぶ）") + "\n"
+             + (f"- 元データ（ファイル）: " + ", ".join(f"`{x}`" for x in sources) + "\n" if sources else "")
+             + (f"- 元データ（貼り付け）: `{rel}/pasted.md`\n" if pasted else "")
+             + (f"- 添削に使う定例名: {meeting}\n" if meeting else "")
+             + (f"- 出力ファイル名: {req['out_name']}\n" if req["out_name"] else "")
+             + f"- 最後に `{rel}/report.md` を書く。")
+    with _spawn_lock:
+        _spawned["zuhan"] = spawn_agent("zuhan", force=True, extra_args=["--extra", extra])
+    return {"job": job}
+
+
+def slidereq_list() -> dict:
+    jobs = []
+    running = _is_running("zuhan")
+    dirs = sorted((p for p in SLIDEREQ_DIR.iterdir() if p.is_dir()), reverse=True)[:20] if SLIDEREQ_DIR.exists() else []
+    for i, d in enumerate(dirs):
+        req = _cached_json(d / "request.json") or {}
+        report = (d / "report.md").read_text(encoding="utf-8") if (d / "report.md").exists() else ""
+        result = _cached_json(d / "result.json") or {}
+        status = "done" if report else ("running" if running and i == 0 else "stopped")
+        jobs.append({"job": d.name, "request": req, "status": status, "report": report[:20000],
+                     "out": result.get("out", ""), "pngs": sorted(p.name for p in d.glob("*.png"))[-6:]})
+    from .helpers import slides
+    from .work import deckprep, wbs as wbs_tab
+
+    try:
+        decks = slides.find_decks(30).splitlines()
+    except Exception:  # noqa: BLE001 - an unreachable share: no list
+        decks = []
+    return {"running": running, "jobs": jobs, "decks": [x for x in decks if x.endswith(".pptx")],
+            "meetings": [str(s.get("name") or "") for s in deckprep.specs()],
+            "wbs": [str(p) for p in wbs_tab.discover()]}
+
+
+def slidereq_file(job: str, name: str) -> tuple[bytes, str]:
+    p = (SLIDEREQ_DIR / Path(job).name / Path(name).name)
+    if p.suffix.lower() != ".png" or not p.is_file():
+        raise FileNotFoundError(name)
+    return p.read_bytes(), "image/png"
 
 
 # ---------- morning brief (Asa) ----------
@@ -1689,9 +1917,10 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
             return [x if isinstance(x, dict) else {"title": str(x)} for x in v if isinstance(x, (dict, str))]
 
         if d.get("outcome") == "escalated":
-            add("escalated", str(d.get("message") or "ソース不足で起票を見送り"), key=f.name, when=when, group=group,
+            add("escalated", str(d.get("message") or "ソース不足で起票を見送り"), key=f.name, when=when, group=group, tab="kihyo",
                 detail="議事メモが届かず起票できませんでした。メモの書き出し（OneNote → HTML）と OneDrive の同期を確認し、"
-                       "届いたら起票タブで再実行。急ぐなら右のチャット（✏️ 起票操作）に議事メモを貼れば起票できます。")
+                       "届いたら起票タブで再実行。急ぐなら 起票タブの「貼り付けた内容から draft を作る」に議事メモ（Teams の AI 議事メモなど）を"
+                       "そのまま貼れば、draft を作って確認後に昇格できます（右のチャットの ✏️ 起票操作でも可）。")
         for x in lst("needs_attention"):
             add("attention", str(x.get("title", "")), key=f.name, when=when, group=group,
                 detail=str(x.get("reason") or x.get("note") or "Kihyo が判断を保留した案件です。レポートで背景を確認してください。"))
@@ -1768,6 +1997,33 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
         except Exception:  # noqa: BLE001 - an unreachable share must not break the feed
             log.exception("deck prep reminder failed")
             preps = []
+        from .work import workplan
+
+        try:
+            wp = _ttl(("workplan", now.strftime("%Y-%m-%d %H")), 600, lambda: workplan.reminders(now))                 if bizdays.is_business_day(today) and workplan.settings()["path"] else []
+        except Exception:  # noqa: BLE001 - an unreadable workbook must not break the feed
+            log.exception("workplan reminder failed")
+            wp = []
+        for w in wp:
+            add("workplan", w["title"], key=w["key"], when=today.isoformat(), tab="workplan", group="リマインド",
+                detail="勤怠 > 稼働予定/実績 で案を確認して、Excel に反映（または貼り付け）します。")
+        try:  # the shared workbook's columns changed: writes are stopped until the owner confirms
+            hs = workplan.header_status()
+        except Exception:  # noqa: BLE001
+            hs = {"changed": False}
+        if hs["changed"]:
+            add("workplan", "共有 Excel（稼働予定/実績）の列の構成が変わりました。確認するまで書き込みを止めています",
+                key=f"workplan-header-{hs['at']}", when=today.isoformat(), tab="workplan", group="要対応",
+                detail="／".join(hs["changes"]))
+        try:
+            seasonal = deckprep.seasonal_reminders(today)
+        except Exception:  # noqa: BLE001
+            log.exception("seasonal agenda reminder failed")
+            seasonal = []
+        for x in seasonal:
+            add("deckprep", f"{x['name']}: 今月は「{x['topic']}」をアジェンダに入れるか検討してください", key=f"seasonal-{x['id']}-{x['topic']}-{x['month']}",
+                when=today.isoformat(), tab="deckprep", group="リマインド",
+                detail=(x["note"] + "。" if x["note"] else "") + "普段はアドホックな行として転記から外しています（houpa_check.skip）。必要なら別定例のアジェンダ確認ページに手で足してください。")
         for d in preps:
             add("deckprep", f"{d['name']}の資料を用意してください（{int(d['target'][5:7])}/{int(d['target'][8:])} 開催）",
                 key=f"deckprep-{d['id']}-{d['target']}", when=d["target"], tab="deckprep", group="リマインド",
@@ -2057,7 +2313,8 @@ def _plan_cost(plan: dict, usage: float) -> tuple[float | None, str]:
     return round(gross - funding, 2), f"基本 ${base:.0f} + 追加 ${extra:.2f} − 会社負担 ${funding:.0f}"
 
 
-def costs_summary() -> dict:
+def costs_summary(month: str = "") -> dict:
+    """Usage of one month (default: this one). A past month shows its final total instead of a forecast."""
     import calendar
 
     from .state import COSTS_FILE
@@ -2065,7 +2322,11 @@ def costs_summary() -> dict:
     fleet = load_fleet()
     tz = ZoneInfo(fleet.timezone)
     today = datetime.now(tz).date()
-    month = today.strftime("%Y-%m")
+    current = today.strftime("%Y-%m")
+    month = month if re.fullmatch(r"\d{4}-\d{2}", month or "") and month <= current else current
+    year, mon = (int(x) for x in month.split("-"))
+    past = month != current
+    seen = {current}
     per_day: dict[str, float] = {}
     by_agent: dict[str, float] = {}
     runs_by_agent: dict[str, int] = {}
@@ -2079,6 +2340,7 @@ def costs_summary() -> dict:
             d = datetime.fromisoformat(row["ts"]).astimezone(tz).date()
         except (json.JSONDecodeError, KeyError, ValueError):
             continue
+        seen.add(d.strftime("%Y-%m"))
         if d.strftime("%Y-%m") != month:
             continue
         usd = float(row.get("cost_usd") or 0)
@@ -2087,20 +2349,22 @@ def costs_summary() -> dict:
         by_agent[agent] = by_agent.get(agent, 0.0) + usd
         runs_by_agent[agent] = runs_by_agent.get(agent, 0) + 1
     total = sum(per_day.values())
-    days_in_month = calendar.monthrange(today.year, today.month)[1]
+    days_in_month = calendar.monthrange(year, mon)[1]
     # Average over the days since the first recorded run this month (a fleet started mid-month
     # would otherwise look nearly free), then scale to the whole month.
     first = min((int(k[-2:]) for k in per_day), default=today.day)
     span = max(1, today.day - first + 1)
-    forecast = total / span * days_in_month
+    forecast = total if past else total / span * days_in_month
     plans = []
     for plan in fleet.cost_plans or []:
         if isinstance(plan, dict):
             monthly, formula = _plan_cost(plan, forecast)
             plans.append({"name": str(plan.get("name") or "plan"), "monthly": monthly, "formula": formula,
                           "note": str(plan.get("note") or "")})
-    days = [{"date": f"{month}-{d:02d}", "total": round(per_day.get(f"{month}-{d:02d}", 0.0), 4)} for d in range(1, today.day + 1)]
-    return {"month": month, "month_total": round(total, 4), "month_forecast": round(forecast, 2),
+    last_day = days_in_month if past else today.day
+    days = [{"date": f"{month}-{d:02d}", "total": round(per_day.get(f"{month}-{d:02d}", 0.0), 4)} for d in range(1, last_day + 1)]
+    return {"month": month, "past": past, "months": sorted(seen, reverse=True),
+            "month_total": round(total, 4), "month_forecast": round(forecast, 2),
             "today": round(per_day.get(today.isoformat(), 0.0), 4), "month_runs": sum(runs_by_agent.values()),
             "days": days, "by_agent": {k: round(v, 4) for k, v in by_agent.items()}, "runs_by_agent": runs_by_agent,
             "plans": plans, "plans_help": PLANS_HELP}
@@ -2201,27 +2465,32 @@ WEEKDAYS_JA = "月火水木金土日"
 MAX_CAL_PAST = 730  # days back the "all past" view may reach (keeps the grid a sane size)
 
 
-def _first_entry_offset(today) -> int:
-    """Days from today back to the earliest entry in calendar.json (0 if none / unreadable)."""
+def _entry_offset(today, pick=min) -> int:
+    """Days from today to the earliest (pick=min) / latest (pick=max) entry in calendar.json (0 if none / unreadable)."""
     try:
         data = json.loads(CALENDAR_JSON.read_text(encoding="utf-8"))
         dates = [str(e.get("date")) for e in data.get("entries") or [] if isinstance(e, dict)]
-        first = min(d for d in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d))
-        return date.fromisoformat(first).toordinal() - today.toordinal()
+        hit = pick(d for d in dates if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d))
+        return date.fromisoformat(hit).toordinal() - today.toordinal()
     except (OSError, ValueError, json.JSONDecodeError, AttributeError):
         return 0
+
+
+def _first_entry_offset(today) -> int:
+    return _entry_offset(today, min)
 
 
 def attendance_calendar(days: int = 14, offset: int = 0, past_all: bool = False, ahead: int = 61) -> dict:
     """`days` days starting `offset` days from today, from Kintai's calendar.json, ready to draw as a grid.
 
-    past_all=True: start at the earliest recorded entry (at least 30 days back) and run `ahead` days past today.
+    past_all=True: start at the earliest recorded entry (at least 30 days back) and run `ahead` days past today,
+    or up to the latest recorded entry when that is further (q171: a leave months ahead is still shown; max 1 year).
     """
     tz = ZoneInfo(load_fleet().timezone)
     today = datetime.now(tz).date()
     if past_all:
         offset = max(-MAX_CAL_PAST, min(-30, _first_entry_offset(today)))
-        days = -offset + 1 + max(0, min(ahead, 366))
+        days = -offset + 1 + max(0, min(max(ahead, _entry_offset(today, max) + 7), 366))
     else:
         days, offset = max(1, min(days, 120)), max(-120, min(offset, 120))
     span = [today.fromordinal(today.toordinal() + offset + i) for i in range(days)]
@@ -2315,6 +2584,8 @@ GUEST_TAB_APIS: dict[str, tuple[str, ...]] = {
     "rongo": ("/api/rongo",),
     "devreq": ("/api/devreq",),  # family requests only (devreq.for_family / update(guest=True))
     "kaji": ("/api/kaji",),  # chore whiteboard: the family uploads the photo and edits the board too
+    "askai": ("/api/askai",),  # 調べ物: shared Family threads, read-only (POST is refused for guests)
+    "fhome": ("/api/askai",),  # Family home: the same shared threads
 }
 
 # ---------- app icon (favicon / apple-touch-icon): the owner picks a preset or uploads one image ----------
@@ -2442,6 +2713,9 @@ UI_COLORS = ("blue", "pink", "green", "orange", "purple", "gray")
 
 # ---------- login sessions (cookie) ----------
 SESSION_COOKIE = "nakama_session"
+VISITOR_APIS = ("/api/me/", "/api/guest/")  # all a visitor (no login, device cookie) may call
+GUEST_COOKIE = "nakama_guest"  # per-device id of a visitor without a login (random, HttpOnly)
+_GUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 SESSION_DAYS = 90
 SESSION_FILE = LOGS_DIR / "ui-sessions.json"  # hashes only; logs/ is git-ignored
 _session_lock = threading.Lock()
@@ -2523,6 +2797,7 @@ button { margin-top:18px; width:100%; padding:11px; border:0; border-radius:999p
   <label for="p">パスワード</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus>
   <button type="submit">ログイン</button>
   <div class="note">この端末では 90 日間ログインしたままになります。右上の名前からログアウトできます。</div>
+  <div class="note"><a href="/guest">ログインせずゲストとして使う</a>（チャットとメモだけ。履歴はこの端末に紐づきます）</div>
 </form></body></html>"""
 
 
@@ -2540,6 +2815,12 @@ def ui_user(role: str, name: str = "") -> dict:
     color = str(cfg.get("color") or ("blue" if role == "owner" else "pink"))
     return {"role": role, "name": _clean_name(name) or _latest_session_name(role) or _clean_name(cfg.get("name")) or default_name,
             "color": color if color in UI_COLORS else "gray"}
+
+
+def family_devreq() -> bool:
+    """Show the 要望 tab in Family? fleet.yaml `ui_users.owner.family_devreq` (off when unset; the guest never gets it this way)."""
+    cfg = (getattr(load_fleet(), "ui_users", None) or {}).get("owner")
+    return isinstance(cfg, dict) and cfg.get("family_devreq") is True
 
 
 def guest_overview(tabs: list[str]) -> dict:
@@ -2650,6 +2931,95 @@ class _Handler(BaseHTTPRequestHandler):
         entry = self._session() if self.password else None
         return ui_user(self._role() or "owner", (entry or {}).get("name", ""))
 
+    def _visitor_id(self) -> str:
+        """The device id of a visitor (/guest, no login): from the cookie only, and only if it has the shape we issue."""
+        try:
+            morsel = SimpleCookie(self.headers.get("Cookie", "")).get(GUEST_COOKIE)
+        except CookieError:
+            return ""
+        return morsel.value if morsel and _GUEST_ID_RE.match(morsel.value) else ""
+
+    def _guest_cookie(self, gid: str) -> str:
+        return f"{GUEST_COOKIE}={gid}; Path=/; Max-Age={365 * 86400}; HttpOnly; SameSite=Lax"
+
+    def _uid(self) -> str:
+        """The user id that owns chat logs and notes, decided here from who is asking (never from the request):
+        "owner" (owner password), "family" (the family/guest-password login: the same on every device),
+        or "g-<device id>" (a visitor without a login: one user per device, from its own cookie)."""
+        role = self._role()
+        if role == "owner":
+            return "owner"
+        if role == "guest":
+            return "family"
+        vid = self._visitor_id()
+        if not vid:
+            raise PermissionError("no user")
+        return "g-" + vid
+
+    def _serve_visitor_page(self) -> None:
+        """/guest: no login. Issues this device its own id (cookie) and serves the page with only the three buttons."""
+        if not self._host_ok():
+            self._send(403, {"error": "host not allowed (set NAKAMA_UI_ALLOW_HOSTS)"})
+            return
+        if not self.password or self._role():
+            self._redirect("/")
+            return
+        gid = self._visitor_id()
+        new = not gid
+        gid = gid or secrets.token_urlsafe(32)
+        html = self.index_html.replace("__NAKAMA_TOKEN__", self.token).replace("__NAKAMA_GUEST_TABS__", "")
+        html = html.replace("__NAKAMA_VISITOR__", "1").replace("__NAKAMA_GUEST_ID__", gid)
+        raw = apply_icon_head(html).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if new:
+            self.send_header("Set-Cookie", self._guest_cookie(gid))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _visitor_restore(self, body: dict) -> None:
+        """The page's localStorage copy of the device id, offered when the cookie was lost: accepted only if it has
+        the issued shape and a store for it exists (so no one can make up an id)."""
+        gid = str(body.get("id", ""))
+        if not _GUEST_ID_RE.match(gid) or not userstore.exists("g-" + gid):
+            self._send(404, {"error": "unknown"})
+            return
+        raw = json.dumps({"ok": True}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Set-Cookie", self._guest_cookie(gid))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _me_get(self, path: str) -> bool:
+        uid = self._uid()
+        if path == "/api/me/chat":
+            self._dispatch(lambda: guestchat.history(uid))
+        elif path == "/api/me/memo":
+            self._dispatch(lambda: guestchat.notes(uid))
+        else:
+            return False
+        return True
+
+    def _me_post(self, path: str, body: dict) -> bool:
+        uid = self._uid()
+        if path == "/api/me/chat/send":
+            self._dispatch(lambda: guestchat.send(uid, body.get("text", ""), self.client_address[0]))
+        elif path == "/api/me/chat/delete":
+            self._dispatch(lambda: guestchat.delete_messages(uid, str(body.get("id", "")), body.get("all") is True))
+        elif path == "/api/me/memo/save":
+            self._dispatch(lambda: guestchat.save_note(uid, body.get("text", ""), str(body.get("id", ""))))
+        elif path == "/api/me/memo/delete":
+            self._dispatch(lambda: guestchat.delete_note(uid, str(body.get("id", ""))))
+        else:
+            return False
+        return True
+
     def _approvers(self) -> list[dict]:
         """Who must approve a credit month: the owner, plus the guest when a guest login exists."""
         return [ui_user("owner")] + ([ui_user("guest")] if self.password and self.guest_password else [])
@@ -2659,7 +3029,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self._approvers()
 
     def _guest_allowed(self, path: str) -> bool:
-        if path == "/api/overview":
+        if path == "/api/overview" or path.startswith("/api/me/"):  # /api/me/*: the caller's own chat and notes
             return True
         if path in ("/api/devreq/attach", "/api/devreq/image"):
             return False  # screenshots are the owner's only
@@ -2670,6 +3040,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(403, {"error": "host not allowed (set NAKAMA_UI_ALLOW_HOSTS)"})
             return False
         role = self._role()
+        if role is None and api and path.startswith(VISITOR_APIS) and self._visitor_id():
+            # a visitor (device cookie, no login) reaches only its own chat / notes
+            if not hmac.compare_digest(self.headers.get("X-Nakama-Token", ""), self.token):
+                self._send(403, {"error": "bad token (reload the page)"})
+                return False
+            return True
         if role is None:
             if api:
                 self._send(401, {"error": "login required"})
@@ -2689,7 +3065,7 @@ class _Handler(BaseHTTPRequestHandler):
         return True
 
     # --- responses ---
-    def _send(self, code: int, body, content_type: str = "application/json") -> None:
+    def _send(self, code: int, body, content_type: str = "application/json", headers: dict | None = None) -> None:
         raw = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
@@ -2697,6 +3073,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -2756,11 +3134,15 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._login_page(q.get("e") == "1")
             return
+        if url.path == "/guest":
+            self._serve_visitor_page()
+            return
         if url.path in ("/", "/index.html"):
             if not self._guard(api=False):
                 return
             guest = ",".join(self.guest_tabs) if self._role() == "guest" else ""
             html = self.index_html.replace("__NAKAMA_TOKEN__", self.token).replace("__NAKAMA_GUEST_TABS__", guest)
+            html = html.replace("__NAKAMA_VISITOR__", "").replace("__NAKAMA_GUEST_ID__", "")
             html = apply_icon_head(html)
             self._send(200, html.encode("utf-8"), "text/html")
             return
@@ -2784,6 +3166,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/api/icon":  # owner only: a guest is refused by _guard (not in GUEST_TAB_APIS)
             self._dispatch(icon_state)
+            return
+        if url.path.startswith("/api/me/") and self._me_get(url.path):
             return
         if url.path == "/api/overview" and self._role() == "guest":
             self._dispatch(lambda: guest_overview(list(self.guest_tabs)) | {"me": self._me(), "people": self._approvers()})
@@ -2834,7 +3218,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/kihyo/job":
             self._dispatch(lambda: manual_job(q.get("job", "")))
         elif url.path == "/api/costs":
-            self._dispatch(costs_summary)
+            self._dispatch(lambda: costs_summary(str(q.get("month", ""))[:7]))
         elif url.path == "/api/schedule":
             self._dispatch(schedule_today)
         elif url.path == "/api/notifications":
@@ -2848,6 +3232,69 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/notes":
             from . import routines
             self._dispatch(lambda: {"notes": routines.notes(q.get("key", ""))})
+        elif url.path.startswith("/api/workplan"):
+            from .work import workplan
+            sub = url.path[len("/api/workplan"):]
+            if sub == "":
+                self._dispatch(lambda: workplan.summary(str(q.get("month", ""))[:7]))
+            elif sub == "/plan":
+                self._dispatch(lambda: workplan.propose_plan(str(q.get("date", ""))[:10] or date.today().isoformat()))
+            elif sub == "/actuals":
+                self._dispatch(lambda: workplan.propose_actuals(str(q.get("date", ""))[:10] or date.today().isoformat()))
+            elif sub == "/suggest":
+                self._dispatch(lambda: {"items": workplan.suggest(str(q.get("q", ""))[:200])})
+            else:
+                self._send(404, {"error": "not found"})
+        elif url.path == "/api/routines/playbook":
+            from . import playbooks
+            self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
+        elif url.path == "/api/askai":  # q170: a space's threads (a guest sees shared Family ones only)
+            from . import askai
+            self._dispatch(lambda: askai.listing(q.get("space", ""), guest=self._role() == "guest"))
+        elif url.path == "/api/runs/trace":  # 思考の流れ: an agent's latest (or a chosen) run as events
+            from . import traces
+            agent = q.get("agent", "")
+
+            def run_flow():
+                runs = traces.recent(agent)
+                if not runs:
+                    return {"agent": agent, "runs": [], "events": [], "running": False}
+                f = q.get("file") or runs[0]["file"]
+                r = traces.flow(f)
+                r["running"] = r["running"] and f == runs[0]["file"] and _is_running(agent)  # a crashed run is not "running"
+                return r | {"agent": agent, "runs": runs}
+            self._dispatch(run_flow)
+        elif url.path == "/api/memoreview":  # q174: the skill and recent review sessions
+            from .work import memoreview
+            self._dispatch(memoreview.listing)
+        elif url.path == "/api/memoreview/session":
+            from .work import memoreview
+            self._dispatch(lambda: memoreview.get(q.get("id", "")))
+        elif url.path == "/api/agents":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
+            from . import agentdesk
+            self._dispatch(agentdesk.listing)
+        elif url.path == "/api/agents/detail":
+            from . import agentdesk
+            self._dispatch(lambda: agentdesk.detail(q.get("name", "")))
+        elif url.path == "/api/shops":  # owner only (personal data)
+            from . import shops
+            self._dispatch(shops.listing)
+        elif url.path == "/api/askai/thread":
+            from . import askai
+            self._dispatch(lambda: askai.get(q.get("id", ""), guest=self._role() == "guest"))
+        elif url.path == "/api/askai/file":  # a file the model made (fetched with the token, shown via a blob URL)
+            from . import askai, askai_out
+            try:
+                path = askai.file_path(q.get("id", ""), q.get("name", ""), guest=self._role() == "guest")
+            except (FileNotFoundError, ValueError):
+                self._send(404, {"error": "not found"})
+                return
+            except PermissionError:
+                self._send(403, {"error": "forbidden"})
+                return
+            self._send(200, path.read_bytes(), askai_out.MIME[path.suffix[1:]])
+        elif url.path == "/api/tasks/hidden":
+            self._dispatch(hidden_tasks)
         elif url.path == "/api/tasks/all":
             self._dispatch(lambda: unified_tasks(q.get("done") == "1", q.get("month", "")))
         elif url.path == "/api/note/raw":
@@ -2859,11 +3306,15 @@ class _Handler(BaseHTTPRequestHandler):
             from . import cronja, devimpl, devtriage
             devimpl.ingest()  # the devbox's finished work shows up on the next look
             devimpl.check_prs()  # merged PRs -> 完了 (GitHub public API, at most every 10 minutes)
+            if not guest:
+                from . import mcp_survey
+                mcp_survey.save()  # the MCP survey memo lands on its request (owner only; no-op once saved)
             self._dispatch(lambda: {"requests": devreq.with_turns(devreq.for_family() if guest else devreq.load()),
                                     "implement": {} if guest else devimpl.status()
                                     | {"schedule_ja": cronja.describe(devimpl.schedule())},
                                     "statuses": devreq.STATUSES, "guest": guest, "repo": build_info()["repo"],
-                                    "triage": devtriage.state() | {"schedule_ja": cronja.describe(devtriage.schedule())}})
+                                    "triage": devtriage.state() | {"schedule_ja": cronja.describe(devtriage.schedule()),
+                                                                                   "next": devtriage.next_run()}})
         elif url.path == "/api/devreq/image":  # owner only (_guard); fetched with the token, shown via a blob URL
             from . import devreq
             try:
@@ -2871,7 +3322,12 @@ class _Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 self._send(404, {"error": "not found"})
                 return
-            self._send(200, path.read_bytes(), devreq.ATTACH_MIME[path.suffix[1:]])
+            from urllib.parse import quote
+            info = devreq.file_info(path.name)
+            mime = devreq.ATTACH_MIME.get(path.suffix[1:])
+            disp = "inline" if mime else "attachment"  # only images / PDF are shown in the browser; the rest downloads
+            self._send(200, path.read_bytes(), mime or "application/octet-stream",
+                       {"Content-Disposition": f"{disp}; filename=\"{path.name}\"; filename*=UTF-8''{quote(info['orig'])}"})
         elif url.path == "/api/cron/help":
             self._dispatch(lambda: {"help": cronja.HELP})
         elif url.path == "/api/deckprep":
@@ -2889,6 +3345,9 @@ class _Handler(BaseHTTPRequestHandler):
             from .personal import rongo
             who = self._role() or "owner"
             self._dispatch(lambda: rongo.status(q.get("id", ""), user=who, people=self._readers()))
+        elif url.path == "/api/sysmon":  # owner only (not in GUEST_TAB_APIS); 404 while sysmon is off
+            from . import sysmon
+            self._dispatch(sysmon.view)
         elif url.path == "/api/private-mcp":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
             from .personal import private_mcp
             self._dispatch(private_mcp.status)
@@ -2904,6 +3363,19 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/kaji/week":
             from .family import kaji
             self._dispatch(lambda: kaji.week_view(q.get("week", "")))
+        elif url.path == "/api/slidereq":
+            self._dispatch(slidereq_list)
+        elif url.path == "/api/slidereq/file":
+            try:
+                raw, mime = slidereq_file(q.get("job", ""), q.get("name", ""))
+            except (ValueError, FileNotFoundError) as exc:
+                self._send(404, {"error": str(exc)})
+                return
+            self._send(200, raw, mime)
+        elif url.path == "/api/slidereq/slides":
+            from .helpers import slides
+            self._dispatch(lambda: {"slides": [dict(zip(("no", "layout", "title"), line.split("\t", 2)))
+                                               for line in slides.list_slides(q.get("deck", "")).splitlines()]})
         elif url.path == "/api/kaji/photo":
             from .family import kaji
             try:
@@ -2918,6 +3390,26 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/credit/export":
             from .family import credit
             self._dispatch(lambda: credit.export_csv(q.get("month", "")))
+        elif url.path == "/api/docs/suggest":
+            from . import procdocs
+            self._dispatch(lambda: {"docs": procdocs.suggest(q.get("name", "")), "roots": [str(r) for r in procdocs.roots()]})
+        elif url.path == "/api/routines/schedule_preview":
+            from . import routines
+            self._dispatch(lambda: routines.schedule_preview(q.get("text", ""), _month_or_current(q.get("month", ""))))
+        elif url.path == "/api/docs/browse":
+            from . import procdocs
+            self._dispatch(lambda: procdocs.browse(q.get("path", "")))
+        elif url.path == "/api/docs/preview":
+            from . import procdocs
+            self._dispatch(lambda: procdocs.preview(q.get("path", "")))
+        elif url.path == "/api/docs/file":
+            from . import procdocs
+            try:
+                raw, mime = procdocs.file_bytes(q.get("path", ""))
+            except (ValueError, FileNotFoundError) as exc:
+                self._send(404, {"error": str(exc)})
+                return
+            self._send(200, raw, mime)
         elif url.path == "/api/routines/history":
             from . import routines
             self._dispatch(lambda: {"history": routines.history(q.get("id", ""), 6, _month_or_current(q.get("month", "")))})
@@ -2996,7 +3488,15 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._guard(api=True, path=url.path):
             return
         # a chore-board photo (already shrunk by the browser) is the one larger upload; base64 adds a third
+        if url.path == "/api/devreq/attach" and int(self.headers.get("Content-Length") or 0) > 12 * 1024 * 1024:
+            self._send(413, {"error": "ファイルが大きすぎます（1 件 8 MB まで）"})
+            return
         body = self._json_body(12 * 1024 * 1024 if url.path in ("/api/kaji/photo", "/api/devreq/attach", "/api/timesheet/import") else 1024 * 1024)
+        if url.path == "/api/guest/restore" and not self._role():
+            self._visitor_restore(body)
+            return
+        if url.path.startswith("/api/me/") and self._me_post(url.path, body):
+            return
         if url.path == "/api/run":
             self._dispatch(lambda: {"message": start_run(str(body.get("agent", "")))})
         elif url.path == "/api/request":
@@ -3030,6 +3530,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: star_task(body))
         elif url.path == "/api/tasks/done":
             self._dispatch(lambda: complete_task(body))
+        elif url.path == "/api/tasks/assign":
+            self._dispatch(lambda: assign_task(body))
         elif url.path == "/api/tasks/delete":
             self._dispatch(lambda: delete_task(body))
         elif url.path == "/api/devreq/add":
@@ -3042,7 +3544,7 @@ class _Handler(BaseHTTPRequestHandler):
                                               attachments=files))
         elif url.path == "/api/devreq/attach":  # owner only (_guard): one base64 image -> its stored name
             from . import devreq
-            self._dispatch(lambda: {"name": devreq.save_attachment(str(body.get("data", "")))})
+            self._dispatch(lambda: {"name": devreq.save_attachment(str(body.get("data", "")), str(body.get("filename", "")))})
         elif url.path == "/api/devreq/implement":
             from . import devimpl
             if self._role() == "guest":
@@ -3088,6 +3590,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/deckprep/todo":  # blocking: Claude + PowerPoint on this week's deck
             from .work import deckprep
             self._dispatch(lambda: deckprep.update_todo(str(body.get("id", ""))))
+        elif url.path == "/api/deckprep/agenda":  # blocking: PowerPoint, this month's agenda layout
+            from .work import deckprep
+            self._dispatch(lambda: deckprep.update_agenda(str(body.get("id", ""))))
+        elif url.path == "/api/deckprep/houpa":  # blocking: PowerPoint, the "check the other meeting's deck" page
+            from .work import deckprep
+            self._dispatch(lambda: deckprep.add_houpa_check(str(body.get("id", ""))))
         elif url.path == "/api/deckprep/unbadge":  # blocking: PowerPoint removes the badges
             from .work import deckprep
             self._dispatch(lambda: deckprep.remove_badges(str(body.get("id", ""))))
@@ -3144,6 +3652,8 @@ class _Handler(BaseHTTPRequestHandler):
                     _ttl_cache.pop(k, None)
                 return r
             self._dispatch(wbs_flush)
+        elif url.path == "/api/slidereq/start":
+            self._dispatch(lambda: slidereq_start(body))
         elif url.path == "/api/decks/job":
             self._dispatch(lambda: deck_job(str(body.get("kind", "")), str(body.get("meeting", "")), str(body.get("path", ""))))
         elif url.path == "/api/decks/template":
@@ -3172,6 +3682,9 @@ class _Handler(BaseHTTPRequestHandler):
             from . import reminders
             self._dispatch(lambda: reminders.add(str(body.get("date", "")), str(body.get("title", "")), str(body.get("link", "")),
                                                  str(body.get("note", "")), int(body.get("lead_days", 1))))
+        elif url.path == "/api/reminders/snooze":
+            from . import reminders
+            self._dispatch(lambda: reminders.snooze(str(body.get("id", "")), datetime.now(ZoneInfo(load_fleet().timezone)).date()))
         elif url.path == "/api/reminders/done":
             from . import reminders
             self._dispatch(lambda: reminders.set_done(str(body.get("id", "")), body.get("done", True) is not False))
@@ -3209,6 +3722,94 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: add_note_task(str(body.get("text", "")), bool(body.get("star"))))
         elif url.path == "/api/assist":
             self._dispatch(lambda: assist_prompt(str(body.get("kind", "")), dict(body.get("ref") or {})))
+        elif url.path == "/api/routines/assignee":
+            from . import routines
+            self._dispatch(lambda: routines.set_assignee(str(body.get("id", "")), str(body.get("assignee", "")),
+                                                         str(body.get("month") or "")))
+        elif url.path == "/api/routines/schedule":
+            from . import routines
+            self._dispatch(lambda: routines.set_schedule(str(body.get("id", "")), str(body.get("text", ""))))
+        elif url.path == "/api/workplan/settings":
+            from .work import workplan
+            self._dispatch(lambda: workplan.save_settings(str(body.get("path", "")), str(body.get("member", ""))))
+        elif url.path == "/api/workplan/reload":
+            from .work import workplan
+            self._dispatch(lambda: {"ok": bool(workplan.load(force=True))})
+        elif url.path == "/api/workplan/apply_actuals":
+            from .work import workplan
+            self._dispatch(lambda: workplan.apply_actuals(str(body.get("date", ""))[:10], dict(body.get("values") or {})))
+        elif url.path in ("/api/memoreview/ask", "/api/memoreview/delete"):  # owner only (not in GUEST_TAB_APIS)
+            from .work import memoreview
+            if url.path.endswith("/ask"):
+                self._dispatch(lambda: memoreview.ask(str(body.get("text", "")), str(body.get("id", "")), str(body.get("file", ""))))
+            else:
+                self._dispatch(lambda: memoreview.delete(str(body.get("id", ""))))
+        elif url.path == "/api/tasks/status":
+            self._dispatch(lambda: set_task_status(body))
+        elif url.path == "/api/tasks/unhide":
+            self._dispatch(lambda: unhide_task(str(body.get("key", ""))))
+        elif url.path.startswith("/api/askai/"):  # q170: asking / saving / sharing is the owner's
+            from . import askai
+            sub, tid = url.path[len("/api/askai/"):], str(body.get("id", ""))
+            if self._role() == "guest":
+                self._send(403, {"error": "forbidden for this login"})
+            elif sub == "ask":
+                self._dispatch(lambda: askai.ask(str(body.get("space", "")), str(body.get("text", "")), tid,
+                                                 model=str(body.get("model", "")), style=str(body.get("style", ""))))
+            elif sub == "update":
+                self._dispatch(lambda: askai.update(tid, saved=body.get("saved"), shared=body.get("shared"),
+                                                    title=None if body.get("title") is None else str(body["title"])))
+            elif sub == "delete":
+                self._dispatch(lambda: askai.delete(tid))
+            else:
+                self._send(404, {"error": "not found"})
+        elif url.path.startswith(("/api/agents/", "/api/shops/")):  # owner only (the guest is refused here and by _guard)
+            from . import agentdesk, shops
+            if self._role() == "guest":
+                self._send(403, {"error": "forbidden for this login"})
+            elif url.path == "/api/agents/ask":
+                self._dispatch(lambda: agentdesk.ask(str(body.get("name", "")), str(body.get("text", "")),
+                                                     str(body.get("id", "")), str(body.get("model", ""))))
+            elif url.path == "/api/shops/add":
+                self._dispatch(lambda: shops.add(dict(body)))
+            elif url.path == "/api/shops/update":
+                self._dispatch(lambda: shops.update(str(body.get("id", "")), dict(body)))
+            elif url.path == "/api/shops/delete":
+                self._dispatch(lambda: shops.delete(str(body.get("id", ""))))
+            else:
+                self._send(404, {"error": "not found"})
+        elif url.path == "/api/workplan/header_ok":
+            from .work import workplan
+            self._dispatch(workplan.confirm_header)
+        elif url.path == "/api/workplan/apply_gaps":
+            from .work import workplan
+            self._dispatch(lambda: workplan.apply_gaps(str(body.get("month", ""))[:7]))
+        elif url.path == "/api/workplan/append_plan":
+            from .work import workplan
+            self._dispatch(lambda: workplan.append_plan(str(body.get("date", ""))[:10], list(body.get("rows") or []),
+                                                            extra=bool(body.get("extra"))))
+        elif url.path == "/api/routines/playbook/step":
+            from . import playbooks
+            self._dispatch(lambda: playbooks.set_step(str(body.get("id", "")), str(body.get("month", "")),
+                                                      str(body.get("step", "")),
+                                                      None if body.get("status") is None else str(body["status"]),
+                                                      body.get("note") if isinstance(body.get("note"), str) else None))
+        elif url.path == "/api/routines/playbook/handover":
+            from . import playbooks
+            if body.get("item"):
+                self._dispatch(lambda: playbooks.close_handover(str(body.get("id", "")), str(body.get("month", "")),
+                                                                str(body["item"]), body.get("reopen") is True,
+                                                                str(body.get("result") or "")))
+            else:
+                self._dispatch(lambda: playbooks.add_handover(str(body.get("id", "")), str(body.get("month", "")),
+                                                              str(body.get("text", ""))))
+        elif url.path == "/api/routines/docs":
+            from . import routines
+            self._dispatch(lambda: {"docs": routines.set_docs(str(body.get("id", "")), str(body.get("path", "")),
+                                                             body.get("add", True) is not False)})
+        elif url.path == "/api/docs/reveal":
+            from . import procdocs
+            self._dispatch(lambda: procdocs.reveal(str(body.get("path", ""))))
         elif url.path == "/api/routines/status":
             from . import routines
             self._dispatch(lambda: routines.set_progress(str(body.get("id", "")), str(body.get("month", "")), str(body.get("status", ""))))
@@ -3230,6 +3831,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/mobile/credit_done":
             from . import mobile
             self._dispatch(mobile.credit_done)
+        elif url.path == "/api/mobile/credit_snooze":
+            from . import mobile
+            self._dispatch(lambda: mobile.credit_snooze(datetime.now(ZoneInfo(load_fleet().timezone)).date()))
         elif url.path == "/api/rongo/read":
             from .personal import rongo
             who = self._role() or "owner"
@@ -3377,6 +3981,13 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765, background: bool = False
     url = f"http://localhost:{port}/"
     log.info("Nakama UI: %s", url)
     threading.Thread(target=_warm_wbs, daemon=True).start()
+    try:
+        from . import sysmon
+
+        sysmon.start()  # NAS metrics sampler (does nothing unless fleet.yaml sysmon.enabled)
+    except Exception:  # noqa: BLE001 - never stop the dashboard for this
+        log.exception("sysmon could not start")
+    userstore.start_daily_purge()  # family chat / notes older than 90 days: at start and then daily
     if open_browser and _tab_recently_open():
         log.info("a dashboard tab was active %ss ago; not opening another one", int(time.time() - UI_SEEN_FILE.stat().st_mtime))
     elif open_browser:
@@ -3392,6 +4003,15 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765, background: bool = False
             my_tasks()
         except Exception:  # noqa: BLE001 - warming is best effort
             log.debug("cache warm-up failed", exc_info=True)
+        try:  # procedure documents: index the folder and find each routine's candidates up front
+            from . import procdocs, routines
+
+            if procdocs.roots():
+                for r in routines.load_routines():
+                    if r.get("active") and not r.get("docs"):
+                        procdocs.suggest_cached(r["name"])
+        except Exception:  # noqa: BLE001
+            log.debug("procedure docs warm-up failed", exc_info=True)
 
     threading.Thread(target=warm, name="nakama-warm", daemon=True).start()
     if background:

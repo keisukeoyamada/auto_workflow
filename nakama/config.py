@@ -1,6 +1,7 @@
 """Load fleet / team / MCP configuration and resolve project paths."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -50,6 +51,8 @@ class AgentSpec:
     pin_version: int | None = None
     disallowed_tools: list[str] = field(default_factory=list)
     web: bool = False
+    # Agents this one may hand a job to (allow-list; e.g. gurume -> [websearch]). Empty = calls nobody.
+    can_call: list[str] = field(default_factory=list)
     # Do not run on holidays listed in config/holidays.json (weekday agents; cron cannot know holidays).
     skip_holidays: bool = False
     # Extra built-in helper tool bundles (e.g. ["ticketing"]; see nakama/helpers/).
@@ -78,14 +81,19 @@ class Fleet:
     todo_note: dict[str, Any] = field(default_factory=dict)  # hand-written ToDo note synced both ways
     overtime: dict[str, Any] = field(default_factory=dict)  # overtime log / 18:00 reminder settings
     timesheet: dict[str, Any] = field(default_factory=dict)  # 勤務表: salary basis for overtime pay (nakama/work/timesheet.py)
+    procedure_docs: dict[str, Any] = field(default_factory=dict)  # 手順書のフォルダ (nakama/procdocs.py)
     deck_prep: Any = None  # 定例資料の準備: meetings whose deck is made from last week's folder (nakama/work/deckprep.py)
     wbs: dict[str, Any] = field(default_factory=dict)  # WBS Excel discovery (roots, owner_aliases)
     decks: dict[str, Any] = field(default_factory=dict)  # recurring-meeting deck folders (Tensaku)
     scripts: list[Any] = field(default_factory=list)  # ops scripts runnable from the dashboard (nakama/scripts.py)
+    playbooks: dict[str, Any] = field(default_factory=dict)  # step list + handover per routine (nakama/playbooks.py)
+    workplan: dict[str, Any] = field(default_factory=dict)  # shared work-record workbook (nakama/work/workplan.py)
+    memo_review: dict[str, Any] = field(default_factory=dict)  # 議事メモレビュー: a local skill (nakama/work/memoreview.py)
     meeting_prompts: list[Any] = field(default_factory=list)  # "take AI minutes" nudges around recurring meetings
     credit: dict[str, Any] = field(default_factory=dict)  # credit card statement split tab (off by default)
     rongo: dict[str, Any] = field(default_factory=dict)  # the Analects, one chapter a day (off by default)
     kaji: dict[str, Any] = field(default_factory=dict)  # household chore whiteboard (off by default)
+    sysmon: dict[str, Any] = field(default_factory=dict)  # NAS metrics + service list card on the Personal home (off by default; nakama/sysmon.py)
     devreq: dict[str, Any] = field(default_factory=dict)  # 要望 tab: triage (requirements by Claude, off by default)
     private_mcp: dict[str, Any] = field(default_factory=dict)  # private Gmail/Calendar cards (off by default; nakama/personal/private_mcp.py)
     ui_users: dict[str, Any] = field(default_factory=dict)  # display name / colour per login (owner, guest)
@@ -97,13 +105,28 @@ def _first_existing(*paths: Path) -> Path | None:
     return next((p for p in paths if p.exists()), None)
 
 
+_yaml_cache: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+
+
 def _load_yaml(path: Path) -> dict[str, Any]:
+    """Parse a YAML mapping; re-parsed only when the file changes (a big fleet.yaml takes ~0.15 s per parse,
+    and some views load the fleet once per row). A deep copy is returned, so callers may mutate it."""
+    try:
+        st = path.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        stamp = None
+    hit = _yaml_cache.get(str(path))
+    if stamp is not None and hit and hit[0] == stamp:
+        return copy.deepcopy(hit[1])
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         raise ConfigError(f"Invalid YAML in {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"{path} must contain a mapping at the top level")
+    if stamp is not None:
+        _yaml_cache[str(path)] = (stamp, copy.deepcopy(data))
     return data
 
 
@@ -125,6 +148,11 @@ def load_fleet(path: Path | None = None) -> Fleet:
         if not (AGENTS_DIR / name / "AGENT.md").exists():
             raise ConfigError(f"agents/{name}/AGENT.md is missing")
 
+    for name, a in agents.items():
+        bad = [c for c in a.can_call if c not in agents or c == name]
+        if bad:
+            raise ConfigError(f"agents.{name}.can_call: unknown agents {bad} ({path})")
+
     auth = str(raw.get("auth", "auto"))
     if auth not in AUTH_MODES:
         raise ConfigError(f"auth must be one of {AUTH_MODES}, got '{auth}' ({path})")
@@ -137,13 +165,18 @@ def load_fleet(path: Path | None = None) -> Fleet:
         overtime=raw.get("overtime") or {},
         timesheet=raw.get("timesheet") or {},
         deck_prep=raw.get("deck_prep") or [],
+        procedure_docs=raw.get("procedure_docs") or {},
         wbs=raw.get("wbs") or {},
         decks=raw.get("decks") or {},
         scripts=raw.get("scripts") or [],
+        playbooks=raw.get("playbooks") or {},
+        workplan=raw.get("workplan") or {},
+        memo_review=raw.get("memo_review") or {},
         meeting_prompts=raw.get("meeting_prompts") or [],
         credit=raw.get("credit") or {},
         rongo=raw.get("rongo") or {},
         kaji=raw.get("kaji") or {},
+        sysmon=raw.get("sysmon") or {},
         devreq=raw.get("devreq") or {},
         private_mcp=raw.get("private_mcp") or {},
         ui_users=raw.get("ui_users") or {},

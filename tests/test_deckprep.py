@@ -113,3 +113,20 @@ def test_monthly_target_asks_and_copies_only_the_newest_deck(tmp_path, monkeypat
     assert dp.target_date(cfg, date(2026, 12, 18)) == date(2026, 12, 24)  # the made folder wins over the rule
     with pytest.raises(dp.DeckPrepError):
         dp.prepare("m", on="2027-12-01")
+
+
+def test_bump_month_text():
+    pat = r"(\d{2})年(\d{1,2})月実績"
+    assert dp.bump_month_text("26年9月実績集計結果のご共有", pat) == "26年10月実績集計結果のご共有"
+    assert dp.bump_month_text("26年12月実績", pat) == "27年1月実績"
+    assert dp.bump_month_text("9月分の報告", pat) == "9月分の報告"  # not the pattern: unchanged
+
+
+def test_seasonal_agenda_reminder(monkeypatch):
+    from datetime import date
+
+    from nakama.work import deckprep as dp
+    monkeypatch.setattr(dp, "specs", lambda: [{"id": "w", "name": "週次", "houpa_check": {
+        "seasonal": [{"contains": "移管", "months": [3, 9], "note": "4月・10月から"}]}}])
+    assert [x["topic"] for x in dp.seasonal_reminders(date(2027, 3, 1))] == ["移管"]
+    assert dp.seasonal_reminders(date(2027, 4, 1)) == []

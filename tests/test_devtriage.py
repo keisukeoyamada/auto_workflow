@@ -48,7 +48,7 @@ def test_triage_writes_spec_and_asks_back(env):
 
     devtriage.run(ask=ask2)
     row = devreq.load()[0]
-    assert row["status"] == "open" and row["triage"]["questions"] == []
+    assert row["status"] == "ready" and row["triage"]["questions"] == []  # answered -> auto 実装OK
     assert devtriage.state()["at"] and devtriage.state()["pending"] == 0
 
 
@@ -64,7 +64,7 @@ def test_no_ask_policy_only_for_marked_requests(env):
     devtriage.run(ask=ask)
     assert "仮置き" in prompts["a"] and "進め方の方針" not in prompts["b"]
     rows = {r["id"]: r for r in devreq.load()}
-    assert rows[a["id"]]["status"] == "open" and rows[a["id"]]["triage"]["questions"] == []  # not 要相談
+    assert rows[a["id"]]["status"] == "ready" and rows[a["id"]]["triage"]["questions"] == []  # not 要相談
     devreq.update(b["id"], instruction="仮置きで進めて")
     assert devtriage.no_ask(devreq.load()[1])
 
@@ -113,7 +113,7 @@ def test_turns_append_and_old_rows_read_as_turn_1(env):
         devreq.answer_turn(row["id"], 1, ["変更"])  # only the latest turn
     prompt = devtriage._prompt(devreq.load()[0], "")
     assert "ターン 1" in prompt and "ターン 2" in prompt and "4人" in prompt
-    assert devtriage.pending()  # the new answer triggers another triage
+    assert devreq.load()[0]["status"] == "ready"  # all answered -> auto 実装OK, so no further triage
 
 
 def test_no_questions_no_turns(env):
@@ -121,3 +121,19 @@ def test_no_questions_no_turns(env):
     devreq.set_triage(row["id"], {"summary": "s", "spec": "p", "questions": []})
     assert "turns" not in devreq.load()[0]
     assert "turns" not in devreq.with_turns(devreq.load())[0]
+
+
+def test_a_run_cut_by_a_restart_is_not_shown_as_running_forever(env):
+    import os
+    from datetime import datetime, timedelta
+    now = datetime.now()
+    # written by an earlier server process (no pid, as before this fix): stale
+    devtriage.STATE.write_text(json.dumps({"running": True, "started": "2026-12-02T15:35:45"}), encoding="utf-8")
+    s = devtriage.state()
+    assert s["running"] is False and "中断" in s["error"]
+    # this process wrote it but holds no lock (the thread died): stale
+    devtriage.STATE.write_text(json.dumps({"running": True, "started": now.isoformat(), "pid": os.getpid()}), encoding="utf-8")
+    assert devtriage.state()["running"] is False
+    # another live process (CLI) started it a minute ago: still running
+    devtriage.STATE.write_text(json.dumps({"running": True, "started": (now - timedelta(minutes=1)).isoformat(), "pid": -1}), encoding="utf-8")
+    assert devtriage.state()["running"] is True

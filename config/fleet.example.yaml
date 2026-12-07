@@ -200,6 +200,38 @@ agents:
     trigger_paths: [workspace/memos]
     writes: [workspace/kikitori, workspace/memos, workspace/reports]
 
+  gurume:
+    enabled: true
+    model: claude-sonnet-5-5     # picks from the owner's own shop list -> smaller model is enough
+    effort: low
+    schedule: []                 # asked from the dashboard (エージェント tab); it never runs by itself
+    max_turns: 10
+    max_budget_usd: 0.30
+    environment: private         # personal data (the shop list): never part of the work side
+    can_call: [websearch]        # no web tools of its own: searches are handed to websearch (allow-list)
+    writes: []                   # read-only: shop-list changes are proposed, the owner applies them on screen
+
+  websearch:
+    enabled: true
+    model: claude-sonnet-5-5     # looks things up and summarises with source URLs
+    effort: low
+    schedule: []                 # never runs by itself: gurume hands searches over (auto, capped per question) and reinterprets the result
+    max_turns: 6                 # caps the number of searches per request
+    max_budget_usd: 0.20
+    environment: private         # outside searches are never made for the work side
+    web: true                    # the only agent holding WebSearch / WebFetch; no file / mail / knowledge writes
+    writes: []
+
+  zuhan:
+    enabled: true
+    model: claude-opus-5-5       # reading a model slide + laying out a schedule -> highest care
+    effort: high
+    schedule: []                 # run from the dashboard (定例 > スライド作成)
+    max_turns: 80
+    max_budget_usd: 4.00
+    helpers: [slides]            # PowerPoint / Excel through fixed tools (no shell)
+    writes: [workspace/slidereq]
+
   tensaku:
     enabled: true
     model: claude-opus-5-5       # writing review / tone -> highest care
@@ -259,6 +291,16 @@ agents:
 #       color: pink
 #   model: claude-opus-5-5     # 写真の読み取りに使うモデル（手書きなので既定は Opus）
 
+# NAS の状態（Personal の概要）: CPU・メモリ・ディスク・LAN のグラフと、NAS で動かすサービス一覧。オーナーだけに表示
+# サービスは config/services.json に書く（Git 対象外。config/services.example.json を参照）
+# sysmon:
+#   enabled: true
+#   interval: 15               # 採取間隔（秒, 5〜300）
+#   history: 240               # 残す件数（10〜2000, メモリ上のみ）
+#   disks: ["/"]               # 見るマウント先。Docker では compose.override で "/:/host/root:ro" を足し ["/host/root"] を指定
+#   net_interface: ""          # 空 = lo 以外すべて
+#   proc_root: /proc           # Docker でホストの値を見るなら "/proc:/host/proc:ro" を足し /host/proc を指定
+
 # 勤務表（勤怠 > 勤務表）: スクショから実働・残業を集計し、残業代を予測（docs/GUIDE.md「勤務表」）
 # timesheet:
 #   member: "表示名"          # 勤怠カレンダーでの自分の名前
@@ -278,3 +320,16 @@ agents:
 #     fresh_from_template: {"議事メモ": "YYYYMMDD_議事メモ_テンプレート.docx"}
 #     checklist: ["WBS を貼り替える", "前回 ToDo を更新する"]
 #     teams_text: ["{date_slash} {name}", "", "{date_slash}の{name}の資料を格納しました。", "{deck}"]  # 1 行ずつ。{date_slash}=2026/12/04(金) {date_jp}=12/4（金） {deck}=資料のファイル名 {folder}
+
+# 手順書のフォルダ（タスク > ルーティンの詳細に手順書・プレビュー・場所を表示）
+# procedure_docs:
+#   roots: ["C:/path/to/notes"]
+#   (monthly meeting) agenda_layout: {contains: "アジェンダ", month_bump: '(\d{2})年(\d{1,2})月実績'}   # 毎月レイアウトを複製し実績月を進める
+#   (weekly meeting)  houpa_check: {from: <monthly id>, marker: "定例資料確認", after_title: "その他(ご確認・ご共有事項)"}  # 月初の回に確認ページ
+
+# 議事メモレビュー（定例資料タブの右側・エージェント欄にも表示）: この PC の Claude Code スキルをそのまま使う。
+# スキルの中身はリポジトリに入れず、実行のたびにスキルのフォルダから読む。読み書きできる範囲は nakama/work/memoreview.py の説明を参照。
+# memo_review:
+#   skill: ~/.claude/skills/meeting-memo-review   # SKILL.md のあるフォルダ（既定）
+#   model: claude-opus-5-5                       # 既定（校閲の精度優先）
+#   enabled: true                                 # false でエージェント欄から外す

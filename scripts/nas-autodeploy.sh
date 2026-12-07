@@ -65,11 +65,35 @@ g() {
 # The last lines of a failed command, on one log line (so the log says why).
 why() { printf '%s' "$1" | tail -n 3 | tr '\n' ' ' | cut -c1-300; }
 
+# Synology's Docker does not create a missing bind-mount source (other Dockers do): the container fails with
+# "Bind mount failed: '…' does not exist", and a commit that adds a mount (./userkey, ./devbox, …) is rolled back.
+# Create the missing folders first, owned by the checkout's owner (like a plain mkdir by them would be).
+# Only folders on the NAS volumes or in the repo; a missing file mount (name with a dot, e.g. foo.json) is only logged.
+ensure_mount_dirs() {
+  CFG=$(cd "$REPO" && docker compose config 2>&1) || { log "docker compose config failed: $(why "$CFG")"; return 0; }
+  GROUP=$(ls -ld "$REPO" | awk '{print $4}')
+  printf '%s\n' "$CFG" | awk '/type: bind/ {b=1; next} b && /source:/ {sub(/^[^:]*: */, ""); print; b=0}' |
+  while IFS= read -r src; do
+    [ -n "$src" ] && [ ! -e "$src" ] || continue
+    case "$src" in "$REPO"/*|/volume[0-9]*/*) ;; *) log "missing bind-mount source outside the NAS volumes: $src"; continue ;; esac
+    case "${src##*/}" in *.*) log "missing bind-mount file (not created): $src"; continue ;; esac
+    if mkdir -p "$src" 2>/dev/null; then
+      [ "$(id -u)" = 0 ] && [ "$OWNER" != root ] && chown "$OWNER:$GROUP" "$src"
+      log "created missing bind-mount folder $src"
+    else
+      log "could not create bind-mount folder $src"
+    fi
+  done
+}
+
 # Synology drops "@eaDir" metadata folders (…@SynoEAStream) even inside .git; git then reads them as broken
 # refs ("fatal: bad object refs/remotes/origin/@eaDir/…") and every fetch fails. They are never git's own: remove.
 if [ -n "$(find "$REPO/.git" -name '@eaDir' -type d -print -quit 2>/dev/null)" ]; then
   find "$REPO/.git" -name '@eaDir' -type d -prune -exec rm -rf {} + && log "removed Synology @eaDir folders from .git"
 fi
+
+# Every run, not only on deploy: a folder deleted later would stop the containers at the next NAS restart.
+ensure_mount_dirs || true
 
 RESULT="fetch failed"
 OUT=$(g fetch -q origin "$BRANCH" 2>&1) || { log "git fetch failed: $(why "$OUT")"; exit 1; }
@@ -131,11 +155,13 @@ rollback() {
   echo "$REMOTE" > "$SKIP"
   g reset -q --hard "$LOCAL"
   build_info
+  ensure_mount_dirs || true
   docker compose up -d --build >> "$LOG" 2>&1 || log "rebuild of $LOCAL also failed; check the log"
   state failed "$LAST"
   RESULT="rolled back"
 }
 build_info   # the dashboard footer shows which commit is running
+ensure_mount_dirs || true   # the new commit may add mounts
 if ! docker compose up -d --build >> "$LOG" 2>&1; then
   rollback "rebuild failed for $REMOTE"
 elif ! healthy; then

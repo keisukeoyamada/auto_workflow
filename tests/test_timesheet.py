@@ -104,3 +104,38 @@ def test_export_xlsx(sheet, monkeypatch):
     nov = {row[0].value: row for row in wb["2026-11"].iter_rows(min_row=2)}
     assert nov["2026-11-16"][2].value == "実績" and nov["2026-11-16"][5].value == 1.5
     assert any(c.value == "2026-11" for c in wb["集計"]["A"])
+
+
+def test_codes_actual_forecast_and_undo(sheet):
+    days = [{"date": "2026-11-16", "working": 8, "schedule": 8, "overtime": 0}, {"date": "2026-11-17", "working": 10, "schedule": 8, "overtime": 2}]
+    codes = [{"code": "P-1", "name": "Sample project", "kind": "work", "hours": {"2026-11-16": 6, "2026-11-17": 7.5}},
+             {"code": "P-2", "name": "", "kind": "work", "hours": {"2026-11-16": 2, "2026-11-17": 2.5, "1999-01-01": 3}},
+             {"code": "VAC", "kind": "leave", "hours": {}}, {"name": "no code", "hours": {"2026-11-16": 1}}]
+    async def ask(image, media, prompt):
+        return json.dumps({"days": days, "codes": codes}), 0.01
+    r = ts.import_image(IMG, ask=ask)
+    assert r["codes"] == 3
+    assert ts.load()["codes"]["2026-11-17"] == {"P-1": 7.5, "P-2": 2.5}  # days outside the screenshot dropped
+    nov = ts.month(2026, 11, today=date(2026, 11, 18), leave={})["codes"]
+    assert [(c["code"], c["actual"]) for c in nov["rows"]] == [("P-1", 13.5), ("P-2", 4.5)]
+    dec = ts.month(2026, 12, today=date(2026, 12, 1), leave={})["codes"]  # forecast split 13.5 : 4.5 = 75% : 25%
+    p1, p2 = dec["rows"]
+    assert p1["share"] == 0.75 and p1["forecast"] == pytest.approx(dec["forecast_hours"] * 0.75, abs=0.1)
+    assert p2["forecast"] == pytest.approx(dec["forecast_hours"] * 0.25, abs=0.1)
+    ts.undo_last()
+    assert ts.load()["codes"] == {}
+
+
+def test_halves_status_and_hourly_leave(sheet):
+    full = {"working": 8, "schedule": 8, "overtime": 0, "leave": 0, "holiday": 0}
+    ts._save({"days": {"2026-10-01": full, "2026-11-02": full}, "imports": []})
+    o = ts.overview("2026-11")
+    nov = {h["name"]: h["status"] for h in o["selected"]["halves"]}
+    assert nov == {"15P": "partial", "30P": "open" if ts._today() <= date(2026, 11, 30) else "missing"}
+    assert {(p["month"], p["name"]) for p in o["missing_periods"]} >= {("2026-10", "15P"), ("2026-10", "30P")}
+    assert o["months"][0]["month"] == "2026-10"  # all months from the first on the sheet
+    assert ts._leave_hours({"kind": "有休", "level": "partial", "hours": "16:00-19:00"}, 8) == 3
+    assert ts._leave_hours({"kind": "有休", "level": "partial", "hours": "10:00-15:00"}, 8) == 4  # lunch hour not counted
+    assert ts._leave_hours({"kind": "時間変更", "level": "partial", "hours": "10:00-15:00"}, 8) == 0
+    m = ts.month(2026, 12, today=date(2026, 11, 30), leave={})
+    assert m["report"].startswith("12月 実働見込み ") and m["basis"]["months"] == ["2026-10"]  # the running month is left out of a future month
