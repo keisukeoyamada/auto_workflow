@@ -509,6 +509,9 @@ __NAKAMA_ICON_HEAD__
             background: var(--c); color: #111; font: 700 11px system-ui, sans-serif; box-shadow: inset 0 -2px 0 rgba(0,0,0,.18), 0 1px 2px rgba(0,0,0,.3);
             margin: 1px; vertical-align: middle; cursor: pointer; }
   .kj-quick { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+  .kj-help { margin: 0 0 6px; }
+  .kj-help summary { cursor: pointer; padding: 4px 0; }
+  @media (max-width: 640px) { .kj-help summary { min-height: 44px; display: flex; align-items: center; } }
   .kj-quick #kj-qname { flex: 1 1 160px; min-width: 0; padding: 6px 8px; }
   .kj-qlist { margin-top: 8px; } .kj-qrow { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
   .kj-qname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -4272,7 +4275,7 @@ function kjQuick(d) {
       <span class="kj-qname">${esc(p.task)}（${esc(kjWho(p.person))}）</span><button class="btn primary" data-kjqdone="${i}">✅ 完了</button></div>`).join("");
   const done = d.entries.map((e, i) => e.plan ? `<div class="kj-qrow"><span class="kj-qname">✅ ${esc(e.task)}（${esc(kjWho(e.person))}）</span>
       <button class="btn" data-kjqundo="${i}">↩ 戻す</button></div>` : "").join("");
-  return `<div class="kj-quick"><div class="cal-legend" style="margin:0 0 6px"><b>かんたん操作</b>：①家事名を入れて「置く」（上の人の磁石が今日の分に入ります） ②やったら「完了」 ③まちがえたら「戻す」。表のドラッグでもできます。</div>
+  return `<div class="kj-quick"><details class="kj-help"><summary><b>かんたん操作</b></summary><div class="cal-legend" style="margin:0 0 6px">①家事名を入れて「置く」（上の人の磁石が今日の分に入ります） ②やったら「完了」 ③まちがえたら「戻す」。表のドラッグでもできます。</div></details>
     <div class="row" style="flex-wrap:wrap;gap:6px"><input id="kj-qname" maxlength="40" placeholder="家事の名前" aria-label="置く家事の名前"><button class="btn primary" id="kj-qadd">🧲 置く</button></div>
     ${chips ? `<div class="kj-tools" style="margin:6px 0 0">${chips}</div>` : ""}
     ${open ? `<div class="kj-qlist">${open}</div>` : ""}
