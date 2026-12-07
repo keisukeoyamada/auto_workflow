@@ -151,8 +151,9 @@ def parse(text: str) -> dict[str, Any]:
     return out
 
 
-async def _ask_claude(prompt: str) -> tuple[str, float]:
-    """One call, no tools (same credentials and isolation as the 論語 notes)."""
+async def _ask_claude(prompt: str, system_prompt: str = "", model: str = "") -> tuple[str, float]:
+    """One call, no tools (same credentials and isolation as the 論語 notes). improve.py reuses it with its own
+    system prompt and model."""
     from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
 
     from .runner import resolve_auth
@@ -160,7 +161,7 @@ async def _ask_claude(prompt: str) -> tuple[str, float]:
     fleet = load_fleet()
     resolve_auth(fleet)
     options = ClaudeAgentOptions(
-        system_prompt=SYSTEM_PROMPT, model=str(config().get("model") or DEFAULT_MODEL),
+        system_prompt=system_prompt or SYSTEM_PROMPT, model=model or str(config().get("model") or DEFAULT_MODEL),
         tools=[], allowed_tools=[], permission_mode="dontAsk", max_turns=1, cwd=str(ROOT),
         setting_sources=[], extra_args={"no-session-persistence": None},
     )

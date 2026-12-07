@@ -45,6 +45,7 @@ ticketing:
   # Planner link for a task: open any task in Planner, copy its link, replace the task id with {id}.
   # e.g. https://tasks.office.com/<tenant>/Home/Task/{id}
   task_url: ""
+  rewrite_notes: false   # 起票タブ「備考の整形」の送信を許可（PA 側を docs/planner-note-rewrite.md のとおり変えてから true）
 
 # Optional: license scenarios for the "コスト" tab (monthly = base_fee + extra - central_funding).
 # included: API-equivalent usage covered by base_fee (null = fully covered); overage_rate: charge per extra $1.
@@ -269,6 +270,20 @@ agents:
   #   disallowed_tools: ["mcp__gmail__send_email"]   # block risky MCP tools explicitly
   #   web: true                      # allow WebSearch / WebFetch (default: false)
 
+# 仕事を投げる（Work > ダッシュボード）: 依頼文を貼ると Claude が段取りし、<root>/<YYYYMMDD>_<作業名>/ に
+# README.md・CLAUDE.md を作り、ToDo ノートにタスク、長い仕事は <作業名>_WBS.xlsx（WBS タブに出る）も作る
+# intake:
+#   root: "C:/path/to/vault/work"   # 作業フォルダを作る場所（WBS タブが探す Vault の下にすると WBS も一覧に出る）
+#   model: claude-opus-5-5
+
+# 改善ループ（設定 > 改善ループ）: タブの利用履歴（workspace/usage/、日時とタブ id だけ）から数日ごとに改善案を作り、
+# エスカレ欄で評価を依頼。評価は次の案と間隔に反映、「採用」は要望に起票。既定で有効（止めるときは enabled: false）
+# improve:
+#   enabled: true
+#   interval_days: 3            # 初期値。評価画面で 1〜14 日に変えられる
+#   schedule: "0 9 * * *"       # 毎日この時刻に確認し、間隔が空いていれば作る
+#   model: claude-sonnet-5-5
+
 # 要望タブ: Claude が要望を朝・昼・夜に読んで要件を書く（コードには触らない。docs/GUIDE.md 参照）
 # devreq:
 #   triage:
@@ -319,6 +334,15 @@ agents:
 #     prep_weekday: 1
 #     fresh_from_template: {"議事メモ": "YYYYMMDD_議事メモ_テンプレート.docx"}
 #     checklist: ["WBS を貼り替える", "前回 ToDo を更新する"]
+#     # 開催ごとの準備と後処理（定例資料タブの表・エスカレ）。phase: prep / day / post、at = 開催日からの日数（期限切れの判定）
+#     # auto: folder = その日付のフォルダがあれば完了。steps があれば checklist の代わりに使う
+#     steps:
+#       - {phase: prep, at: -3, auto: folder, text: "資料を作成"}
+#       - {phase: prep, at: -2, text: "ToDo をリマインド"}
+#       - {phase: day, at: 0, text: "会議室を確認して共有"}
+#       - {phase: post, at: 0, text: "議事メモのレビュー依頼"}
+#       - {phase: post, at: 3, text: "議事メモを展開"}
+#       - {phase: post, at: 4, text: "議事メモを共有ノートに貼る"}
 #     teams_text: ["{date_slash} {name}", "", "{date_slash}の{name}の資料を格納しました。", "{deck}"]  # 1 行ずつ。{date_slash}=2026/12/04(金) {date_jp}=12/4（金） {deck}=資料のファイル名 {folder}
 
 # 手順書のフォルダ（タスク > ルーティンの詳細に手順書・プレビュー・場所を表示）

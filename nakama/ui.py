@@ -42,7 +42,7 @@ from .work.wbs import WbsError
 from .work.decks import DeckError
 from .scripts import ScriptError
 from .spawn import spawn_agent, spawn_nakama
-from .state import LOCK_DIR, STALE_LOCK_SECONDS, last_success, spend_on
+from .state import LOCK_DIR, STALE_LOCK_SECONDS, changed_files, last_success, spend_on
 
 log = logging.getLogger(__name__)
 
@@ -728,6 +728,39 @@ def _ttl(key: tuple, seconds: int, fn):
     value = fn()
     _ttl_cache[key] = (time.time(), value)
     return value
+
+
+RELOAD_KINTAI_TABS = {"attendance", "timesheet", "overtime", "home"}  # tabs that show Kintai's calendar.json
+
+
+def reload_tab(tab: str = "") -> dict:
+    """「🔄 最新を読み込む」: forget every in-memory read of Excel / Markdown / JSON so the next request reads the
+    files again. The parse caches on disk are keyed by the file's mtime, so they stay (an unchanged file needs no
+    re-parse). On a tab that shows the Kintai calendar, Kintai is started when its inputs changed since its last run
+    (calendar.json is Kintai's output: reading it again alone would not pick up a new paste or mine.md entry)."""
+    from . import bizdays, procdocs
+    from .work import wbs, workplan
+
+    _ttl_cache.clear()
+    _json_cache.clear()
+    _derived_cache.clear()
+    workplan._cache.clear()
+    wbs._cache.clear()
+    procdocs._cache = (0.0, (), [])
+    procdocs._sug_cache.clear()
+    bizdays._cache = None
+    message = ""
+    if tab in RELOAD_KINTAI_TABS:
+        spec = load_fleet().agents.get("kintai")
+        pending = len(changed_files(spec.trigger_paths, last_success("kintai"))) if spec and spec.trigger_paths else 0
+        if pending and _is_running("kintai"):
+            message = "Kintai が実行中です（終わると表に反映）"
+        elif pending:
+            try:
+                message = f"勤怠の元データに未反映の変更が {pending} 件 → " + start_run("kintai")
+            except ValueError as exc:
+                message = f"Kintai を起動できません: {exc}"
+    return {"at": datetime.now().isoformat(timespec="seconds"), "message": message}
 
 
 def _norm_title(s: str) -> str:
@@ -1867,9 +1900,15 @@ def _nid(*parts: str) -> str:
     return hashlib.sha1("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
+_task_url_memo: dict = {}
+
+
 def _task_link(task_id: str) -> str:
-    """Planner URL from `ticketing.task_url` (a copied task link with the id replaced by {id})."""
-    template = str((load_fleet().ticketing or {}).get("task_url") or "")
+    """Planner URL from `ticketing.task_url` (a copied task link with the id replaced by {id}).
+    The template is re-read at most every 5 s: this runs once per task row (150+ load_fleet calls was ~2 s)."""
+    if time.time() - _task_url_memo.get("at", 0) > 5:
+        _task_url_memo.update(at=time.time(), url=str((load_fleet().ticketing or {}).get("task_url") or ""))
+    template = _task_url_memo["url"]
     return template.replace("{id}", task_id) if task_id and "{id}" in template else ""
 
 
@@ -1974,6 +2013,15 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
     from . import bizdays, devreq, reminders
 
     today = now.date()
+    try:  # 改善ループ: the latest proposals wait for the owner's rating
+        from . import improve
+        cyc = improve.awaiting()
+    except Exception:  # noqa: BLE001
+        cyc = None
+    if cyc:
+        add("improve", f"機能改善案 {len(cyc.get('proposals') or [])} 件と、改善ループへの評価をお願いします",
+            key=f"improve-{cyc['id']}", when=cyc["at"][:10], tab="improve", group="要対応",
+            detail="設定 > 改善ループ で各案を 1〜5 で評価し、採用なら要望に起票します。評価は次の改善案に反映されます。")
     if at_work:  # Kintai says a day off, the timesheet has no leave on it yet
         from .work import timesheet
 
@@ -2015,6 +2063,16 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
             add("workplan", "共有 Excel（稼働予定/実績）の列の構成が変わりました。確認するまで書き込みを止めています",
                 key=f"workplan-header-{hs['at']}", when=today.isoformat(), tab="workplan", group="要対応",
                 detail="／".join(hs["changes"]))
+        try:  # a past meeting's follow-up (minutes review, sharing, OneNote ...) still open
+            from .work import meetsteps
+            follow = meetsteps.open_followups(today)
+        except Exception:  # noqa: BLE001
+            log.exception("meeting follow-ups failed")
+            follow = []
+        for f in follow:
+            add("deckprep", f"{f['name']} {f['label']} 開催分: 残り {f['remaining']} 件" + (f"（期限切れ {f['late']}）" if f["late"] else ""),
+                key=f"meetsteps-{f['id']}-{f['date']}-{f['remaining']}", when=f["date"], tab="deckprep", group="要対応",
+                detail=f"次: {f['next']}。定例 > 定例資料 の「開催ごとの準備と後処理」でチェック（担当外ならグレーに）。")
         try:
             seasonal = deckprep.seasonal_reminders(today)
         except Exception:  # noqa: BLE001
@@ -3206,6 +3264,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: attendance_calendar(int(q.get("days", 14)), int(q.get("offset", 0)), q.get("past") == "all", int(q.get("ahead", 61))))
         elif url.path == "/api/kihyo":
             self._dispatch(kihyo_overview)
+        elif url.path == "/api/kihyo/notefmt":  # 備考の整形: proposals for the open cards' descriptions
+            from .work import notefmt
+            self._dispatch(notefmt.summary)
         elif url.path == "/api/kihyo/log":
             self._dispatch(lambda: kihyo_log(q.get("name", "")))
         elif url.path == "/api/chats":
@@ -3248,6 +3309,22 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/playbook":
             from . import playbooks
             self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
+        elif url.path == "/api/intake":  # 仕事を投げる: recent throws (newest first) and whether the folder root is set
+            from .work import intake
+            def _intake_view():
+                try:
+                    base, err = str(intake.root()), ""
+                except intake.IntakeError as exc:
+                    base, err = "", str(exc)
+                return {"items": intake.load()[-15:][::-1], "root": base, "error": err}
+            self._dispatch(_intake_view)
+        elif url.path == "/api/improve":  # 改善ループ: the cycles, the loop's settings and the usage of the period
+            from . import improve, usage
+            def _improve_view():
+                d = improve.load()
+                return {"cycles": d["cycles"][-10:][::-1], "interval_days": d["interval_days"], "enabled": improve.enabled(),
+                        "running": improve.running(), "due": improve.due(), "usage": usage.stats(int(d["interval_days"]))}
+            self._dispatch(_improve_view)
         elif url.path == "/api/askai":  # q170: a space's threads (a guest sees shared Family ones only)
             from . import askai
             self._dispatch(lambda: askai.listing(q.get("space", ""), guest=self._role() == "guest"))
@@ -3333,6 +3410,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/deckprep":
             from .work import deckprep
             self._dispatch(deckprep.status)
+        elif url.path == "/api/deckprep/board":  # one row per meeting date: prep / day / follow-up steps left
+            from .work import meetsteps
+            self._dispatch(meetsteps.board)
         elif url.path == "/api/timesheet":
             from .work import timesheet
             self._dispatch(lambda: timesheet.overview(str(q.get("month", ""))[:7]))
@@ -3507,6 +3587,15 @@ class _Handler(BaseHTTPRequestHandler):
                 str(body.get("hours", "")), str(body.get("memo", "")))})
         elif url.path == "/api/attendance/paste":
             self._dispatch(lambda: {"path": save_paste(str(body.get("source", "")), str(body.get("text", "")))})
+        elif url.path == "/api/kihyo/notefmt/propose":
+            from .work import notefmt
+            self._dispatch(notefmt.start)
+        elif url.path == "/api/kihyo/notefmt/edit":
+            from .work import notefmt
+            self._dispatch(lambda: notefmt.edit(str(body.get("id", "")), list(body.get("lines") or []), bool(body.get("pick"))))
+        elif url.path == "/api/kihyo/notefmt/send":  # writes into the ticket folder: Power Automate acts on it
+            from .work import notefmt
+            self._dispatch(notefmt.send)
         elif url.path == "/api/kihyo/manual":
             self._dispatch(lambda: start_manual_job(str(body.get("mode", "")), str(body.get("text", "")), str(body.get("cycle", ""))))
         elif url.path == "/api/kihyo/approve":
@@ -3599,6 +3688,13 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/deckprep/unbadge":  # blocking: PowerPoint removes the badges
             from .work import deckprep
             self._dispatch(lambda: deckprep.remove_badges(str(body.get("id", ""))))
+        elif url.path == "/api/deckprep/step":
+            from .work import meetsteps
+            self._dispatch(lambda: meetsteps.check(str(body.get("id", "")), str(body.get("date", "")),
+                                                   int(body.get("index", -1)), bool(body.get("done"))))
+        elif url.path == "/api/deckprep/off":
+            from .work import meetsteps
+            self._dispatch(lambda: meetsteps.set_off(str(body.get("id", "")), str(body.get("date", "")), bool(body.get("off"))))
         elif url.path == "/api/deckprep/check":
             from .work import deckprep
             self._dispatch(lambda: deckprep.check(str(body.get("id", "")), int(body.get("index", -1)), bool(body.get("done"))))
@@ -3644,6 +3740,16 @@ class _Handler(BaseHTTPRequestHandler):
                 os.startfile(str(target))  # noqa: S606 - local desktop app, path comes from discovery
                 return {"ok": True, "opened": str(target)}
             self._dispatch(wbs_open)
+        elif url.path == "/api/reload":  # 「🔄 最新を読み込む」 on any tab that reads Excel / Markdown
+            self._dispatch(lambda: reload_tab(str(body.get("tab", ""))[:40]))
+        elif url.path == "/api/wbs/reload":  # 「最新の Excel を読み込む」
+            from .work import wbs
+            def wbs_reload():
+                r = wbs.reload(str(body.get("id", "")))
+                for k in (("wbs-index",), ("wbs-mine",)):
+                    _ttl_cache.pop(k, None)
+                return r
+            self._dispatch(wbs_reload)
         elif url.path in ("/api/wbs/flush", "/api/wbs/discard"):
             from .work import wbs
             def wbs_flush():
@@ -3778,6 +3884,25 @@ class _Handler(BaseHTTPRequestHandler):
                 self._dispatch(lambda: shops.delete(str(body.get("id", ""))))
             else:
                 self._send(404, {"error": "not found"})
+        elif url.path == "/api/intake/throw":
+            from .work import intake
+            self._dispatch(lambda: intake.throw(str(body.get("text", ""))))
+        elif url.path == "/api/intake/append":
+            from .work import intake
+            self._dispatch(lambda: intake.append(str(body.get("id", "")), str(body.get("text", ""))))
+        elif url.path == "/api/intake/open":
+            from .work import intake
+            self._dispatch(lambda: intake.open_folder(str(body.get("id", "")), str(body.get("app", "vscode"))))
+        elif url.path == "/api/usage":  # one tab visit (owner only: guests are refused before this)
+            from . import usage
+            self._dispatch(lambda: {"ok": usage.record(str(body.get("tab", "")), str(body.get("space", "")))})
+        elif url.path == "/api/improve/run":
+            from . import improve
+            self._dispatch(improve.start)
+        elif url.path == "/api/improve/feedback":
+            from . import improve
+            self._dispatch(lambda: improve.feedback(str(body.get("id", "")), dict(body.get("items") or {}),
+                                                    dict(body.get("loop") or {})))
         elif url.path == "/api/workplan/header_ok":
             from .work import workplan
             self._dispatch(workplan.confirm_header)

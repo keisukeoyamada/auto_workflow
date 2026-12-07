@@ -75,20 +75,66 @@ def file_id(path: Path) -> str:
 
 
 _discover_cache: dict[str, Any] = {}
+_discover_busy = __import__("threading").Event()
 DISCOVER_TTL = 600  # q118: walking the vault + project folders takes seconds; WBS files rarely appear or move
 
 
+def _discover_file() -> Path:
+    return STAGE_DIR / "discover.json"  # STAGE_DIR (below) = workspace/wbs; tests point it elsewhere
+
+
+def _discover_store(key: str, found: list[Path]) -> None:
+    import json
+    import time
+
+    _discover_cache.clear()
+    _discover_cache[key] = (time.time(), found)
+    try:  # the next server start shows the WBS list at once instead of walking ~10k folders first
+        f = _discover_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"key": key, "at": time.time(), "files": [str(x) for x in found]}, ensure_ascii=False),
+                     encoding="utf-8")
+    except OSError:
+        pass
+
+
 def discover(limit: int = 200, refresh: bool = False) -> list[Path]:
-    """WBS-like Excel files under the roots (cached for DISCOVER_TTL seconds, keyed by the root list)."""
+    """WBS-like Excel files under the roots (cached for DISCOVER_TTL seconds, keyed by the root list).
+
+    The last result is also kept on disk: after a restart it is used at once and the walk runs in a thread.
+    """
+    import json
+    import threading
     import time
 
     key = repr([str(r) for r in roots()]) + str(limit)
     hit = _discover_cache.get(key)
     if not refresh and hit and time.time() - hit[0] < DISCOVER_TTL and all(p.exists() for p in hit[1]):
         return list(hit[1])
+    if not refresh:
+        try:
+            disk = json.loads(_discover_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            disk = {}
+        if disk.get("key") == key:
+            files = [Path(x) for x in disk.get("files") or [] if Path(x).exists()]
+            _discover_cache.clear()
+            _discover_cache[key] = (time.time(), files)  # served until the background walk replaces it
+            if time.time() - float(disk.get("at") or 0) > DISCOVER_TTL and not _discover_busy.is_set():
+                _discover_busy.set()
+
+                def walk():
+                    try:
+                        _discover_store(key, _discover(limit))
+                    except Exception:  # noqa: BLE001 - keep the old list
+                        pass
+                    finally:
+                        _discover_busy.clear()
+
+                threading.Thread(target=walk, name="wbs-discover", daemon=True).start()
+            return list(files)
     found = _discover(limit)
-    _discover_cache.clear()
-    _discover_cache[key] = (time.time(), found)
+    _discover_store(key, found)
     return list(found)
 
 
@@ -258,6 +304,30 @@ def _events(ws) -> list[dict[str, str]]:
     return out
 
 
+def _parse_disk_path(path: Path) -> Path:
+    return STAGE_DIR / "parsed" / f"{file_id(path)}.json"
+
+
+def _parse_disk_get(path: Path, mtime: float) -> dict[str, Any] | None:
+    """The saved parse of an unchanged workbook (openpyxl takes ~1 s per file after a restart)."""
+    import json
+    try:
+        d = json.loads(_parse_disk_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d.get("data") if d.get("mtime") == mtime and d.get("path") == str(path) else None
+
+
+def _parse_disk_put(path: Path, mtime: float, data: dict[str, Any]) -> None:
+    import json
+    try:
+        f = _parse_disk_path(path)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"path": str(path), "mtime": mtime, "data": data}, ensure_ascii=False), encoding="utf-8")
+    except (OSError, TypeError, ValueError):
+        pass
+
+
 def parse(path: Path) -> dict[str, Any]:
     path = Path(path)
     key = str(path.resolve())
@@ -265,6 +335,10 @@ def parse(path: Path) -> dict[str, Any]:
     hit = _cache.get(key)
     if hit and hit[0] == mtime:
         return hit[1]
+    disk = _parse_disk_get(path, mtime)
+    if disk is not None:
+        _cache[key] = (mtime, disk)
+        return disk
     try:
         wb, _ = _load(path)
     except ImportError as exc:
@@ -310,9 +384,11 @@ def parse(path: Path) -> dict[str, Any]:
         sheets.append({"name": ws.title, "header_row": hrow, "columns": cols, "rows": rows, "deadline": deadline,
                        "schedule": _schedule(rows, deadline), "notes": notes})
     wb.close()
-    data = {"path": str(path), "id": file_id(path), "name": path.name, "mtime": mtime, "sheets": sheets,
+    data = {"path": str(path), "id": file_id(path), "name": path.name, "mtime": mtime,
+            "read_at": datetime.now().isoformat(timespec="minutes"), "sheets": sheets,
             "changelog": changelog[-200:], "is_wbs": bool(sheets), "events": events}
     _cache[key] = (mtime, data)
+    _parse_disk_put(path, mtime, data)
     return data
 
 
@@ -653,6 +729,37 @@ def flush(fid: str = "") -> dict[str, Any]:
             _md_log([_now(), "転記", p["file_name"], p["no"], LABELS[p["field"]], r["before"], p["value"], f"{r['cell']} に書き込み"])
         _save_pending(keep)
     return {"written": written, "skipped_open": sorted(skipped), "errors": errors, "pending": len(keep)}
+
+
+def reload(fid: str = "") -> dict[str, Any]:
+    """「最新の Excel を読み込む」: drop the cached parse of one file (or of every known file) and read it again now.
+    Without a file id the folders are also walked again in the background, so a new WBS file shows up too."""
+    import threading
+
+    paths = [by_id(fid)] if fid else discover()
+    for p in paths:
+        _cache.pop(str(Path(p).resolve()), None)
+        try:
+            _parse_disk_path(p).unlink()
+        except OSError:
+            pass
+    errors = []
+    for p in paths:
+        try:
+            parse(p)
+        except WbsError as exc:
+            errors.append(f"{p.name}: {exc}")
+    if not fid and not _discover_busy.is_set():
+        _discover_busy.set()
+
+        def walk():
+            try:
+                discover(refresh=True)
+            finally:
+                _discover_busy.clear()
+
+        threading.Thread(target=walk, name="wbs-rediscover", daemon=True).start()
+    return {"files": len(paths), "errors": errors, "read_at": datetime.now().isoformat(timespec="minutes")}
 
 
 def view(path: Path) -> dict[str, Any]:

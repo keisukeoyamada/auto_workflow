@@ -24,7 +24,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-from claude_agent_sdk import create_sdk_mcp_server, tool
 
 SERVER_NAME = "ticketing"
 DRAFT_ONLY_KEYS = ("status", "review_required", "fallback_note", "planner_state")
@@ -260,6 +259,7 @@ def build_server(paths: Paths, allow_writes: bool = True):
 
     allow_writes=False (review mode) leaves out archive_ticket / promote_ticket entirely.
     """
+    from claude_agent_sdk import create_sdk_mcp_server, tool  # lazy: 9 s to import cold; the dashboard only needs Paths
 
     def wrap(fn):
         async def handler(args: dict[str, Any]) -> dict[str, Any]:
