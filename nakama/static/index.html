@@ -2602,7 +2602,7 @@ async function renderTimesheet() {
   const gaps = d.gaps.length ? `<div class="attn" style="margin:8px 0">🌴 Kintai で休みの日に、勤務表の休暇がまだ入っていません: ${d.gaps.map(g => `<b>${tsMd(g.date)}</b>（${esc(g.kind)}・${tsH(g.hours)} 時間${g.on_sheet ? "" : "・未取込"}）`).join("、")}。勤務表に入れたらスクショを取り込み直してください。</div>` : "";
   const miss = (d.missing_periods || []).length ? `<div class="attn" style="margin:8px 0">⚠ まだ取り込んでいないピリオド: ${d.missing_periods.map(p => `<a href="#" data-tsmonth="${p.month}"><b>${esc(p.month)} ${p.name}</b></a>（${tsMd(p.from)}〜${tsMd(p.to)}・${TS_MISS[p.status]}${p.status === "partial" ? ` ${p.on_sheet}/${p.business_days} 日` : ""}）`).join("、")}。その期間は予測で埋めています。</div>` : "";
   const notes = [!s.names && "Kintai の休みを拾うには fleet.yaml の <code>timesheet.member</code> に勤怠カレンダーでの自分の名前を書いてください"].filter(Boolean);
-  const imp = d.imports.length ? `<div class="cal-legend" style="margin-top:6px">最近の取り込み: ${d.imports.slice(0, 3).map(i => `${esc(i.at.slice(5, 16).replace("T", " "))}（${esc(i.from.slice(5))}〜${esc(i.to.slice(5))}・${i.days} 日）`).join(" / ")}
+  const imp = d.imports.length ? `<div class="cal-legend" style="margin-top:6px">最近の取り込み: ${d.imports.slice(0, 3).map(i => `${i.source === "reader" ? "🔄" : "📷"} ${esc(i.at.slice(5, 16).replace("T", " "))}（${esc(i.from.slice(5))}〜${esc(i.to.slice(5))}・${i.days} 日）`).join(" / ")}
       <button class="btn" id="ts-undo" style="margin-left:6px">↩ 最後の取り込みを取り消す</button></div>${d.imports[0].notes ? `<div class="cal-legend">読み取りメモ: ${esc(d.imports[0].notes)}</div>` : ""}` : "";
   const t = m.total, a = m.actual, basis = tsBasis(m);
   const half = h => `${h.name} ${tsH(h.total.working)}h${h.status in TS_MISS && m.month >= d.first_month ? " ⚠" : ""}`;
@@ -2626,7 +2626,7 @@ async function renderTimesheet() {
   main.innerHTML = `<div class="card"><h2>勤務表の取り込み<span class="right"><button class="btn" id="ts-export">📊 Excel に出力</button></span></h2>
       <div class="ts-drop" id="ts-drop">勤務表のスクショを <b>Ctrl+V で貼り付け</b>、または <label style="color:var(--accent);cursor:pointer;text-decoration:underline">ファイルを選ぶ<input type="file" id="ts-file" accept="image/*" hidden></label>
         <div class="cal-legend" style="margin-top:4px">半月分ずつで OK。Claude が集計行（Working Hours・Work Schedule・Daily Overtime・休暇・祝日）の数字だけを読みます（20〜60 秒。チャージコード名は保存しません）。同じ日をもう一度取り込むと新しい方で上書き（二重には数えません）。</div></div>
-      ${imp}${miss}${gaps}${notes.map(n => `<div class="cal-legend">ℹ ${n}</div>`).join("")}</div>
+      ${tsReaderHtml(d.reader, d.missing_periods)}${imp}${miss}${gaps}${notes.map(n => `<div class="cal-legend">ℹ ${n}</div>`).join("")}</div>
     <div class="card"><h2>月別の実績と予測<span class="right"><button class="btn" id="ts-halves">${halves ? "月ごとに表示" : "15P / 30P に分けて表示"}</button></span></h2>${report}${tiles}${legend}
       ${tsChart(d, m.month, halves)}
       <details class="ts-basis"><summary>${esc(m.month)} の予測の計算根拠</summary><pre>${esc(basis)}</pre></details>
@@ -2677,6 +2677,29 @@ async function renderPay() {
     <div class="tablewrap"><table><tr><th>月</th><th>残業 実績</th><th>残業 予測込み</th><th>残業代 実績分</th><th>残業代 見込み</th></tr>${rows}</table></div>
     <div class="cal-legend">残業代 = 時給 × ${s.overtime_rate}（月 60 時間を超えた分は × ${s.over60_rate}、労働基準法 37 条）。残業の予測は「勤務表」タブと同じ数字。手当・控除は含みません。</div></div>`;
   main.querySelectorAll("[data-paymonth]").forEach(el => el.addEventListener("click", () => { state.tsMonth = el.dataset.paymonth; renderPay(); }));
+}
+// 勤務表: read a period straight from the timesheet site (fleet.yaml timesheet.reader; hidden when not set)
+function tsReaderHtml(r, missing) {
+  if (!r) return "";
+  // this period and the one before, then the periods still missing on the sheet (oldest gaps can be filled too)
+  const seen = new Set(r.periods.map(p => p.end));
+  const gaps = (missing || []).filter(p => !seen.has(p.to) && seen.add(p.to)).map(p => ({ end: p.to, from: p.from, name: `${p.month} ${p.name}`, gap: true }));
+  const opts = [...r.periods, ...gaps].map(p => `<option value="${p.end}">${esc(p.name)}（${tsMd(p.from)}〜${tsMd(p.end)}）${p.gap ? "・未取り込み" : ""}</option>`).join("");
+  return `<div class="ts-reader" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px">
+    <select id="ts-read-period" aria-label="読むピリオド">${opts}</select>
+    <button class="btn primary" id="ts-read"${r.busy ? " disabled" : ""}>🔄 ${esc(r.label)}</button>
+    <span class="cal-legend">${r.busy ? "⏳ 読み取り中…" : "スクショ不要。専用のブラウザが開いてサインインし、勤務表を読むだけで閉じます（1〜2 分。書き込みはしません）。今日より先の日は予測のまま。"}</span></div>`;
+}
+async function tsRead(period) {
+  const btn = document.getElementById("ts-read"), drop = document.getElementById("ts-drop");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ 読んでいます（1〜2 分）…"; }
+  if (drop) drop.classList.add("busy");
+  try {
+    const r = await api("/api/timesheet/read", { period });
+    toast(`${r.from.slice(5)}〜${r.to.slice(5)} の ${Object.keys(r.days).length} 日分を読みました（チャージコード ${r.codes || 0} 件）`);
+    state.tsMonth = r.to.slice(0, 7);
+  } catch (e) { toast(e.message); }
+  if (state.tab === "timesheet") renderTimesheet();
 }
 async function tsImport(file) {
   const drop = document.getElementById("ts-drop");

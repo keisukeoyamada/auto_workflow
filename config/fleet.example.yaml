@@ -348,6 +348,10 @@ agents:
 #   overtime_rate: 1.25
 #   over60_rate: 1.5         # 月 60 時間を超えた分
 #   daily_hours: 8
+#   reader:                  # 勤務表 > 読み取りボタン: 勤務表サイトを読むローカルのコマンド（無ければボタンは出ない）
+#     label: "勤務表サイトから読む"
+#     command: ["uv", "run", "--directory", "C:/path/to/tool", "python", "C:/path/to/reader.py"]
+#     timeout_sec: 300       # Nakama が末尾に --period YYYY-MM-DD（15 日か月末）を足す。出力はスクショ読み取りと同じ JSON
 
 # 定例資料の準備（定例 > 定例資料）: 前回のフォルダから今週分を作る（docs/GUIDE.md「定例資料の準備」）
 # deck_prep:

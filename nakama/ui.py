@@ -3742,6 +3742,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/deckprep/check":
             from .work import deckprep
             self._dispatch(lambda: deckprep.check(str(body.get("id", "")), int(body.get("index", -1)), bool(body.get("done"))))
+        elif url.path == "/api/timesheet/read":  # blocking (1-2 min): the configured reader signs in and reads one period
+            from .work import timesheet
+            self._dispatch(lambda: timesheet.import_from_reader(str(body.get("period") or "")[:10]))
         elif url.path == "/api/timesheet/undo":
             from .work import timesheet
             self._dispatch(timesheet.undo_last)

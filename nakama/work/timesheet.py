@@ -167,7 +167,11 @@ def import_image(data_b64: str, media_type: str = "image/jpeg", ask: Ask | None 
         raise RuntimeError(f"日次予算 ${budget:.2f} に到達しているので読み取りませんでした")
     raw, cost = asyncio.run(_read(image, media_type, ask))
     record_cost("timesheet", now, cost, 1, False)
-    days = clean_read(raw)
+    return {**_merge(raw, clean_read(raw), now, "screenshot"), "cost_usd": round(cost, 4)}
+
+
+def _merge(raw: dict[str, Any], days: dict[str, dict[str, float]], now: datetime, source: str) -> dict[str, Any]:
+    """Store the days read (later reads win) and remember the previous values for undo_last."""
     codes, info = clean_codes(raw, days)
     with _lock:
         data = load()
@@ -178,10 +182,102 @@ def import_image(data_b64: str, media_type: str = "image/jpeg", ask: Ask | None 
         data["code_names"].update(info)
         data["imports"] = (data["imports"] + [{"at": now.isoformat(timespec="minutes"), "from": min(days), "to": max(days),
                                                "days": len(days), "previous": previous, "previous_codes": previous_codes,
-                                               "notes": str(raw.get("notes") or "")[:300]}])[-30:]
+                                               "notes": str(raw.get("notes") or "")[:300], "source": source}])[-30:]
         _save(data)
-    return {"from": min(days), "to": max(days), "days": days, "codes": len(info), "notes": str(raw.get("notes") or "")[:300],
-            "cost_usd": round(cost, 4)}
+    return {"from": min(days), "to": max(days), "days": days, "codes": len(info), "notes": str(raw.get("notes") or "")[:300]}
+
+
+# ---------- reading the timesheet site directly (fleet.yaml timesheet.reader) ----------
+# A local command that signs in to the timesheet site, reads one half-month period and prints the same
+# JSON as the screenshot reader ({"from", "to", "days": [...], "codes": [...], "notes"}), or
+# {"error", "message"}. Nakama appends `--period YYYY-MM-DD` (the period's last day: the 15th or month end).
+#   timesheet:
+#     reader:
+#       label: "勤務表サイトから読む"
+#       command: ["uv", "run", "--directory", "C:/path/to/tool", "python", "C:/path/to/reader.py"]
+#       timeout_sec: 300
+
+_reader_lock = threading.Lock()
+
+
+def _period_end(d: date) -> date:
+    if d.day <= 15:
+        return d.replace(day=15)
+    return (d.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+
+def reader_periods(today: date) -> list[dict[str, str]]:
+    """This half-month period and the one before (newest first), as the reader button offers them."""
+    cur = _period_end(today)
+    prev = _period_end(cur.replace(day=1) - timedelta(days=1)) if cur.day == 15 else cur.replace(day=15)
+    return [{"end": e.isoformat(), "from": (e.replace(day=1) if e.day == 15 else e.replace(day=16)).isoformat(),
+             "name": f"{e:%Y-%m} {'15P' if e.day == 15 else '30P'}"} for e in (cur, prev)]
+
+
+def reader_info() -> dict[str, Any] | None:
+    """What the 勤務表 tab needs to show the reader button; None when no reader is configured."""
+    r = config().get("reader")
+    if not isinstance(r, dict) or not isinstance(r.get("command"), list) or not r["command"]:
+        return None
+    return {"label": str(r.get("label") or "勤務表サイトから読む"), "periods": reader_periods(_today()),
+            "busy": _reader_lock.locked()}
+
+
+def _reader_reply(stdout: bytes) -> dict[str, Any]:
+    """The last JSON object line of the reader's output (tools may print progress before it)."""
+    for line in reversed(stdout.decode("utf-8", errors="replace").splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                break
+    raise ValueError("読み取りコマンドの出力を JSON として読めませんでした")
+
+
+def import_from_reader(period: str = "", run: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """Blocking (about 1-2 min): run the configured reader for one period and merge its days.
+
+    The site shows the whole period, so only days that are filled in are kept: days after today and workdays
+    with nothing booked yet stay forecast."""
+    import subprocess
+
+    r = config().get("reader")
+    if not isinstance(r, dict) or not isinstance(r.get("command"), list) or not r["command"]:
+        raise ValueError("fleet.yaml の timesheet.reader.command が未設定です")
+    today = _today()
+    try:
+        end = date.fromisoformat(period) if period else _period_end(today)
+    except ValueError as exc:
+        raise ValueError(f"ピリオドの日付が不正です: {period}") from exc
+    if _period_end(end) != end or end > _period_end(today):
+        raise ValueError(f"ピリオドの最終日（15 日か月末・今のピリオドまで）を指定してください: {end}")
+    if not _reader_lock.acquire(blocking=False):
+        raise ValueError("いま読み取り中です。終わるまでお待ちください")
+    try:
+        cmd = [str(c) for c in r["command"]] + ["--period", end.isoformat()]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console window on Windows (the browser still shows)
+        try:
+            proc = (run or subprocess.run)(cmd, capture_output=True, timeout=int(_num(r.get("timeout_sec"), 300)),
+                                           creationflags=flags)
+        except FileNotFoundError as exc:
+            raise ValueError(f"読み取りコマンドが見つかりません: {cmd[0]}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("読み取りが時間切れになりました（サインイン待ちのままなら、開いたブラウザでサインインしてから再実行）") from exc
+        raw = _reader_reply(proc.stdout or b"")
+        if raw.get("error") or proc.returncode:
+            raise ValueError(f"読み取りに失敗しました: {raw.get('message') or raw.get('error') or f'終了コード {proc.returncode}'}")
+    finally:
+        _reader_lock.release()
+    # A workday with nothing booked has not been entered on the site yet: leave it to the forecast, like a day
+    # with no screenshot. Days off (no schedule) are kept, but only once the period has something booked.
+    booked = lambda row: row["working"] + row["leave"] + row["holiday"] > 0  # noqa: E731
+    rows = {d: row for d, row in clean_read(raw).items() if d <= today.isoformat()}
+    if not any(booked(row) for row in rows.values()):
+        raise ValueError(f"このピリオドは勤務表サイトにまだ時間が入っていません（{str(raw.get('notes') or '').strip() or '未入力'}）。"
+                         "入力してから読んでください")
+    keep = {d: row for d, row in rows.items() if booked(row) or (row["schedule"] == 0 and d < today.isoformat())}
+    return _merge(raw, keep, datetime.now(ZoneInfo(load_fleet().timezone)), "reader")
 
 
 def undo_last() -> dict[str, Any]:
@@ -405,7 +501,7 @@ def overview(selected: str = "", ahead: int = 3) -> dict[str, Any]:
     return {"today": today.isoformat(), "months": [{k: v for k, v in m.items() if k != "days"} for m in months],
             "first_month": first, "missing_periods": missing,
             "selected": sel, "imports": [{k: v for k, v in i.items() if k != "previous"} for i in data["imports"][-5:]][::-1],
-            "gaps": leave_gaps(today, data, leave), "xlsx": str(XLSX),
+            "gaps": leave_gaps(today, data, leave), "xlsx": str(XLSX), "reader": reader_info(),
             "settings": {"salary": _num(cfg.get("monthly_salary")) > 0, "standard_hours": _num(cfg.get("standard_hours"), 160),
                          "overtime_rate": _num(cfg.get("overtime_rate"), 1.25), "over60_rate": _num(cfg.get("over60_rate"), 1.5),
                          "daily_hours": _num(cfg.get("daily_hours"), 8), "names": bool(my_names())}}
