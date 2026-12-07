@@ -111,3 +111,16 @@ def test_alert_kind_groups_the_same_alert():
     assert k("[External] Developer script exception : 'Batch_A' for job id '707fR00001DQgIL'") ==         k("[External] Fwd: Developer script exception : 'Batch_A' for job id '707fR00001DWxrl'")
     assert k("[External] Re: [ERROR][win01]Data Purge Error") == "[ERROR][win#]Data Purge Error"  # severity / host stay
     assert k("[SFDC-IF][RECOVERY][batch01]Disk I/O") != k("[SFDC-IF:ALERT][WARN][batch01]Disk I/O")
+
+
+def test_alert_variant_reads_the_error_from_the_body():
+    v = om.alert_variant
+    assert v("CAUTION: External email.\nFailed for job id '707fR00001C4sNh'\n"
+             "caused by: System.LimitException: Too many query rows: 50001\nClass.A.b: line 570") == \
+        "System.LimitException: Too many query rows: #"
+    assert v('{"version":"0","id":"f7fe-01","detail-type":"AWS API Call via CloudTrail","source":"aws.events",'
+             '"detail":{"eventName":"PutTargets"}}') == "AWS API Call via CloudTrail / aws.events / PutTargets"
+    # a forwarded tool message beats the operator's one-line summary above it
+    assert v("【障害内容】連携にエラーが発生しています。\n---- Forwarded ----\n[検知内容]\nconsole:\n"
+             "2026-11-24 09:15:35 [ERROR] Logic - E001 send error.") == "[ERROR] Logic - E# send error."
+    assert v("[検知内容]\nCPU time:\n16.93 %\n# 過去検知内容") == ""  # only numbers: nothing more than the subject

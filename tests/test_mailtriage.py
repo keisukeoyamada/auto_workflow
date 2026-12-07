@@ -26,9 +26,10 @@ def ws(tmp_path, monkeypatch):
     return tmp_path
 
 
-def put(mail_id, subject, sender="a@example.com", status="triage", folder="受信トレイ", kind="", date="2026-12-07T09:00:00+09:00"):
+def put(mail_id, subject, sender="a@example.com", status="triage", folder="受信トレイ", kind="", date="2026-12-07T09:00:00+09:00",
+        body="本文です"):
     m = {"entry_id": mail_id, "thread": "", "from": sender, "from_name": "相手", "to": "me", "cc": "",
-         "subject": subject, "date": date, "body": "本文です", "folder": folder}
+         "subject": subject, "date": date, "body": body, "folder": folder}
     return om.write_mail(m, status, kind=kind)
 
 
@@ -99,3 +100,27 @@ def test_every_agent_prompt_gets_shared_memos(ws):
     fleet = SimpleNamespace(owner={}, connectors={}, timezone="Asia/Tokyo", ticketing={})
     text = build_user_prompt(spec, fleet, datetime(2026, 12, 7, 9, tzinfo=ZoneInfo("Asia/Tokyo")), [])
     assert "オーナーからの共有メモ" in text and "夜間ジョブは対応不要" in text
+
+
+def test_alert_body_splits_a_kind_into_patterns(ws):
+    kind = om.alert_kind("[ALERT][ERROR][ap01] app log on ap01")
+    order = "[検知内容]\napp console:\n2026-12-07 10:0{i},1 [ERROR] (task-{i}) OrderLogic - order {i} timeout.\n# 過去検知内容"
+    login = "[検知内容]\napp console:\n2026-12-07 10:0{i},1 [ERROR] (task-{i}) LoginLogic - auth failed.\n# 過去検知内容"
+    ids = [put(str(i), "[ALERT][ERROR][ap01] app log on ap01", folder="監視", status="monitor", kind=kind,
+               date=f"2026-12-07T10:{i:02d}:00+09:00", body=b.format(i=i)) for i, b in enumerate([order] * 3 + [login] * 2)]
+    mt.triage(ask=lambda p, s: json.dumps({"summary": "アプリのエラー"}))
+    k = mt.monitor_board(datetime(2026, 12, 7, 11, 0, tzinfo=ZoneInfo("Asia/Tokyo")))["kinds"][0]
+    assert [(v["text"], v["recent"]) for v in k["variants"]] == [
+        ("[ERROR] (task-#) OrderLogic - order # timeout.", 3), ("[ERROR] (task-#) LoginLogic - auth failed.", 2)]
+    d = mt.detail(ids[4])
+    assert (d["same_kind"]["variant_total"], d["same_kind"]["total"]) == (2, 5)
+
+
+def test_old_occurrences_get_their_pattern_once(ws):
+    kind = om.alert_kind("Job failed")
+    mid = put("x", "Job failed", folder="監視", status="alert", kind=kind,
+              body="caused by: System.LimitException: too many rows: 50001")
+    (ws / "kinds.json").write_text(json.dumps({kind: {"summary": "s", "folder": "監視", "memos": [],
+                                                      "seen": [["2026-12-07T10:00:00+09:00", mid]]}}), encoding="utf-8")
+    mt.index_monitor(ask=lambda p, s: "{}")
+    assert mt._kinds()[kind]["seen"][0][2] == "System.LimitException: too many rows: #"

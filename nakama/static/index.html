@@ -82,6 +82,10 @@ __NAKAMA_ICON_HEAD__
   .mon-t a { color: var(--text); font-weight: 600; text-decoration: none; } .mon-t a:hover { color: var(--accent); text-decoration: underline; }
   .mon-sum { color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.5; }
   details.mon > summary { cursor: pointer; font-weight: 600; }
+  .mon-var td { border-top: 0; padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
+  .mon-var td:first-child { padding-left: 22px; } .mon-var a { font-weight: 400; font-family: ui-monospace, Consolas, monospace; }
+  .mon-var .mon-c { height: 12px; }
+  .mon-body { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--text); margin-top: 2px; }
   .dq-mob { display: none; }
   .dq-filter { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
   /* q167: chevrons (each shape points into the next) with the waiting count on each joint */
@@ -1986,8 +1990,9 @@ async function mailPanel(mid) {
   const judged = m.needs_reply ? `AI の判定: <b>${m.needs_reply === "yes" ? "返信が必要" : "返信不要"}</b>${m.priority === "high" ? "（急ぎ）" : ""}${m.reason ? ` — ${esc(m.reason)}` : ""}` : st === "alert" || st === "monitor" ? "監視メール（返信の判定はしません）" : "AI の判定待ち（数分で出ます）";
   const btn = (s, t, primary) => `<button class="btn${primary ? " primary" : ""}" data-mailjudge="${s}" data-mid="${esc(mid)}">${t}</button>`;
   const same = d.same_kind ? `<div class="card" style="margin:8px 0;padding:10px 12px"><div class="cal-legend" style="margin:0;font-weight:600">同じ種類の監視メール（これまで ${d.same_kind.total} 件）</div>
+      ${d.same_kind.variant ? `<div class="mon-body" style="margin:4px 0">本文のパターン: ${esc(d.same_kind.variant)}<span class="muted">（このパターンは ${d.same_kind.variant_total} 件）</span></div>` : ""}
       ${d.same_kind.summary ? `<div style="margin:4px 0">${esc(d.same_kind.summary)}</div>` : ""}
-      ${d.same_kind.memos.length ? `<div class="cal-legend" style="margin:6px 0 2px">過去のメモ（何だったか）</div>${d.same_kind.memos.map(x => `<div>・${esc(x.at.slice(5).replace("T", " "))} <a href="#" data-mailopen="${esc(x.mid)}">${esc(x.mid)}</a> ${esc(x.text)}</div>`).join("")}` : '<div class="cal-legend" style="margin:4px 0 0">過去のメモはまだありません。原因が分かったら下のメモ欄に書くと、次から同じ種類のメールに出ます。</div>'}</div>` : "";
+      ${d.same_kind.memos.length ? `<div class="cal-legend" style="margin:6px 0 2px">過去のメモ（何だったか）</div>${d.same_kind.memos.map(x => `<div>・${esc(x.at.slice(5).replace("T", " "))} <a href="#" data-mailopen="${esc(x.mid)}">${esc(x.mid)}</a>${x.variant && x.variant === d.same_kind.variant ? ' <span class="pill">同じパターン</span>' : ""} ${esc(x.text)}</div>`).join("")}` : '<div class="cal-legend" style="margin:4px 0 0">過去のメモはまだありません。原因が分かったら下のメモ欄に書くと、次から同じ種類のメールに出ます。</div>'}</div>` : "";
   box.innerHTML = `<div class="card" style="margin:8px 0;padding:10px 12px">
       <div>${pill(label, cls)} <b>${esc(m.from_name || "")}</b> <span class="muted">&lt;${esc(m.from || "")}&gt;</span> <span class="muted">${esc((m.date || "").slice(0, 16).replace("T", " "))}</span>${m.folder ? ` <span class="muted">📁 ${esc(m.folder)}</span>` : ""}</div>
       ${m.summary ? `<div style="margin:6px 0;font-weight:600">${esc(m.summary)}</div>` : ""}
@@ -2025,9 +2030,18 @@ async function monitorBoard() {
     <summary>🚨 監視メール 24 時間で ${recent} 件・${kinds.length} 種類${bursts ? `・🔥 急増 ${bursts}` : ""}</summary>
     <div class="cal-legend" style="margin:6px 0 4px">1 マス = 1 時間（左が古い）。色が濃いほど件数が多い。🔥 = 24 時間で 5 件以上</div>
     <div class="tablewrap"><table class="mon-t"><tr><th>種類（件名から数字・ID を除いたもの）</th><th>24h</th><th>時間ごと</th><th>過去のメモ</th></tr>
-    ${shown.map(k => `<tr${k.burst ? ' class="mon-burst"' : ""}><td><a href="#" data-mailopen="${esc(k.last_id)}">${k.burst ? "🔥 " : ""}${esc(k.kind)}</a>${k.summary ? `<div class="mon-sum">${esc(k.summary)}</div>` : ""}</td>
+    ${shown.map(k => {
+      const vs = k.variants || [], split = vs.length > 1;
+      const head = `<tr${k.burst ? ' class="mon-burst"' : ""}><td><a href="#" data-mailopen="${esc(k.last_id)}">${k.burst ? "🔥 " : ""}${esc(k.kind)}</a>
+        ${vs.length === 1 ? `<div class="mon-body">本文: ${esc(vs[0].text)}</div>` : ""}
+        ${split ? `<div class="cal-legend" style="margin:2px 0 0">本文で ${vs.length} パターンに分かれます ↓</div>` : ""}
+        ${k.summary ? `<div class="mon-sum">${esc(k.summary)}</div>` : ""}</td>
       <td style="text-align:right">${k.recent}<div class="muted" style="font-size:11px">累計 ${k.total}</div></td><td style="white-space:nowrap">${cells(k)}</td>
-      <td style="font-size:12px">${k.memos.map(x => `・${esc(x.text)}`).join("<br>") || '<span class="muted">なし</span>'}</td></tr>`).join("")}</table></div>
+      <td style="font-size:12px">${k.memos.map(x => `・${esc(x.text)}`).join("<br>") || '<span class="muted">なし</span>'}</td></tr>`;
+      const sub = split ? vs.map(v => `<tr class="mon-var"><td>└ <a href="#" data-mailopen="${esc(v.last_id)}">${esc(v.text || "（本文から読み取れない）")}</a></td>
+        <td style="text-align:right">${v.recent}<span class="muted">／${v.total}</span></td><td style="white-space:nowrap">${cells(v)}</td><td></td></tr>`).join("") : "";
+      return head + sub;
+    }).join("")}</table></div>
     ${kinds.length > 10 ? `<button class="btn" id="mon-all" style="margin-top:6px">${state.monAll ? "上位 10 種類だけにする" : `全部見る（${kinds.length} 種類）`}</button>` : ""}
   </details>`;
   document.getElementById("mon-details").addEventListener("toggle", e => { state.monOpen = e.target.open; });

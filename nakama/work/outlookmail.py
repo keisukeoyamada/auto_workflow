@@ -306,6 +306,60 @@ def alert_kind(subject: str) -> str:
     return re.sub(r"\s+", " ", s).strip()[:120] or "(件名なし)"
 
 
+def _mask(s: str) -> str:
+    """Hide what changes between two mails of the same alert: ids, numbers, times."""
+    s = re.sub(r"(?<![A-Za-z0-9])(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{8,}(?![A-Za-z0-9])", "<id>", s)
+    s = re.sub(r"\d+([:/.,\-]\d+)*", "#", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+# Labels monitoring tools put before the actual message ([検知内容] / 【障害内容】 / Message: ...)
+VARIANT_LABELS = ("検知内容", "障害内容", "エラー内容", "エラーメッセージ", "メッセージ", "message", "details", "error")
+_ERROR_LINE = (r"caused by\s*[:：]\s*(.+)", r"([\w.$]*(?:Exception|Error)\b.*)")
+_JSON_KEYS = ("detail-type", "source", "eventTypeCode", "eventName", "errorCode", "state", "status")
+
+
+def alert_variant(body: str) -> str:
+    """What the body says went wrong, with ids and numbers taken out: splits one subject kind into
+    the different errors behind it. "" when the body has nothing more than the subject."""
+    lines = [l.strip() for l in (body or "").splitlines()]
+    lines = [l for l in lines if l and not re.match(r"^(caution|注意)\b", l, re.I)][:200]
+    # 1) JSON events (AWS SNS etc.): the type fields, not the ids
+    for l in lines:
+        if l.startswith("{"):
+            try:
+                data = json.loads(l)
+            except ValueError:
+                break
+            detail = data.get("detail") if isinstance(data.get("detail"), dict) else {}
+            parts = [str(src[k]) for k in _JSON_KEYS for src in (data, detail) if isinstance(src.get(k), (str, int))]
+            if parts:
+                return _mask(" / ".join(dict.fromkeys(parts)))[:100]
+            break
+    # 2) the first real line after a "message" label (inline value or the lines below);
+    #    labels in VARIANT_LABELS order, so a forwarded 検知内容 beats the operator's 障害内容
+    labelled = []
+    for i, l in enumerate(lines):
+        m = re.match(r"^[\[【]\s*([^\]】]+?)\s*[\]】]\s*(.*)$", l) or re.match(r"^([^:：]{2,20})\s*[:：]\s*(.*)$", l)
+        if m and m.group(1).strip().lower() in VARIANT_LABELS:
+            labelled.append((VARIANT_LABELS.index(m.group(1).strip().lower()), i, m))
+    for _, i, m in sorted(labelled, key=lambda x: x[:2]):
+        for cand in [m.group(2)] + lines[i + 1:i + 6]:
+            cand = cand.strip()
+            if re.match(r"^([\[【#]|-{2,})", cand) and cand != m.group(2):
+                break  # next section
+            text = re.sub(r"^(#\s*)+", "", _mask(cand))  # drop a leading date / time
+            if cand and not cand.endswith((":", "：")) and re.search(r"[A-Za-z\u3040-\u9fff]{3}", text):
+                return text[:100]
+    # 3) an exception line
+    for pat in _ERROR_LINE:
+        for l in lines:
+            m = re.search(pat, l)
+            if m:
+                return _mask(m.group(1))[:100]
+    return ""
+
+
 def status() -> dict[str, Any]:
     s = settings()
     return {"settings": s, "last": _read_json(STATUS, {}), "imported": len(_read_json(SEEN, {}))}

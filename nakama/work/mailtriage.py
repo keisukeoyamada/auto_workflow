@@ -263,15 +263,20 @@ def _save_kinds(k: dict[str, Any]) -> None:
 
 
 def index_monitor(ask=None) -> int:
-    """New alert mails -> their kind's occurrence list (status monitor -> alert); one Claude summary per new kind."""
+    """New alert mails -> their kind's occurrence list (status monitor -> alert); one Claude summary per new kind.
+    Each occurrence also keeps the body variant (outlookmail.alert_variant), which splits a kind by the actual error."""
+    from .outlookmail import alert_variant
+
     kinds, n, asked = _kinds(), 0, 0
+    n += _backfill_variants(kinds, alert_variant)
     for p in sorted(INBOX.glob("M-*.md")):
         meta, body = read(p)
         if meta.get("status") != "monitor":
             continue
         k = meta.get("kind") or "(件名なし)"
         row = kinds.setdefault(k, {"summary": "", "folder": meta.get("folder", ""), "seen": [], "memos": []})
-        row["seen"].append([meta.get("date", ""), p.stem])
+        variant = alert_variant(body)
+        row["seen"].append([meta.get("date", ""), p.stem, variant])
         row["seen"] = row["seen"][-2000:]
         if not row["summary"] and asked < KIND_SUMMARIES:
             asked += 1
@@ -282,10 +287,27 @@ def index_monitor(ask=None) -> int:
                 row["summary"] = parse_answer(ans)["summary"]
             except Exception:  # noqa: BLE001 - leave it for the next run
                 pass
-        update(p, status="alert", summary=row["summary"])
+        update(p, status="alert", summary=row["summary"], variant=variant)
         n += 1
     if n:
         _save_kinds(kinds)
+    return n
+
+
+def _backfill_variants(kinds: dict[str, Any], alert_variant) -> int:
+    """Occurrences indexed before variants existed ([date, mid]) get theirs from the mail body."""
+    n = 0
+    for row in kinds.values():
+        for occ in row.get("seen", []):
+            if len(occ) >= 3:
+                continue
+            try:
+                meta, body = read(mail_path(occ[1]))
+            except (OSError, ValueError):
+                occ.append("")
+                continue
+            occ.append(meta.get("variant") or alert_variant(body))
+            n += 1
     return n
 
 
@@ -297,21 +319,35 @@ def monitor_board(now: datetime | None = None, hours: int = 24) -> dict[str, Any
     for k, row in _kinds().items():
         per = [0] * hours
         total, last, last_id = 0, "", ""
-        for at, mid in row.get("seen", []):
+        variants: dict[str, dict[str, Any]] = {}
+        for occ in row.get("seen", []):
+            at, mid, var = occ[0], occ[1], (occ[2] if len(occ) > 2 else "")
             try:
                 t = datetime.fromisoformat(at)
             except ValueError:
                 continue
+            v = variants.setdefault(var, {"text": var, "hours": [0] * hours, "total": 0, "last": "", "last_id": ""})
             total += 1
+            v["total"] += 1
             if at > last:
                 last, last_id = at, mid
+            if at > v["last"]:
+                v["last"], v["last_id"] = at, mid
             if t >= start:
-                per[min(hours - 1, int((t - start).total_seconds() // 3600))] += 1
+                slot = min(hours - 1, int((t - start).total_seconds() // 3600))
+                per[slot] += 1
+                v["hours"][slot] += 1
         if not sum(per):
             continue
+        for v in variants.values():
+            v["recent"] = sum(v["hours"])
+        # only worth showing when the body says more than the subject
+        vlist = sorted(variants.values(), key=lambda v: (-v["recent"], -v["total"]))
+        if len(vlist) == 1 and not vlist[0]["text"]:
+            vlist = []
         rows.append({"kind": k, "summary": row.get("summary", ""), "folder": row.get("folder", ""), "hours": per,
                      "recent": sum(per), "total": total, "last": last, "last_id": last_id,
-                     "burst": max(per) >= BURST, "memos": row.get("memos", [])[-3:][::-1]})
+                     "burst": max(per) >= BURST, "memos": row.get("memos", [])[-3:][::-1], "variants": vlist})
     rows.sort(key=lambda r: (not r["burst"], -r["recent"]))
     return {"start": start.isoformat(timespec="minutes"), "hours": hours, "kinds": rows}
 
@@ -359,8 +395,11 @@ def detail(mid: str) -> dict[str, Any]:
     same = None
     if kind:
         seen = kind.get("seen", [])
-        same = {"kind": meta["kind"], "summary": kind.get("summary", ""), "total": len(seen),
-                "memos": kind.get("memos", [])[-10:][::-1], "recent": [m for _, m in seen[-6:]][::-1]}
+        # mails indexed before variants existed have theirs only on the kind's occurrence list
+        var = meta.get("variant") or next((o[2] for o in seen if len(o) > 2 and o[1] == mid), "")
+        same = {"kind": meta["kind"], "summary": kind.get("summary", ""), "total": len(seen), "variant": var,
+                "variant_total": sum(1 for o in seen if len(o) > 2 and o[2] == var),
+                "memos": kind.get("memos", [])[-10:][::-1], "recent": [o[1] for o in seen[-6:]][::-1]}
     return {"id": mid, "meta": meta, "body": body, "draft": draft_text(mid), "rules": learned_rules(),
             "feedback": len(_events()), "same_kind": same}
 
@@ -378,7 +417,8 @@ def save_memo(mid: str, text: str) -> dict[str, Any]:
     if meta.get("kind"):
         kinds = _kinds()
         row = kinds.setdefault(meta["kind"], {"summary": "", "folder": meta.get("folder", ""), "seen": [], "memos": []})
-        row["memos"].append({"at": datetime.now().isoformat(timespec="minutes"), "mid": mid, "text": text})
+        row["memos"].append({"at": datetime.now().isoformat(timespec="minutes"), "mid": mid, "text": text,
+                             "variant": meta.get("variant", "")})
         _save_kinds(kinds)
     ctx = f"件名: {meta.get('subject', '')}\n差出人: {meta.get('from', '')}\nフォルダ: {meta.get('folder', '')}\n要約: {meta.get('summary', '')}"
     goyoukiki.hear(text, f"メール {mid}「{meta.get('subject', '')[:40]}」", ctx,
