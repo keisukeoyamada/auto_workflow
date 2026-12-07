@@ -40,6 +40,8 @@ def _short(value: Any, n: int) -> str:
 
 def _tool_brief(name: str, args: dict[str, Any]) -> str:
     """The one thing worth seeing about a tool call (a path, a pattern, a command…)."""
+    if name in ("Agent", "Task") and args.get("subagent_type"):  # a hand-off: who is asked, and what for
+        return _short(f"{args['subagent_type']} に依頼: {args.get('description') or args.get('prompt') or ''}", 200)
     for k in ("file_path", "path", "pattern", "command", "query", "url", "prompt", "description"):
         if args.get(k):
             return _short(str(args[k]), 200)

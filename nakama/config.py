@@ -95,6 +95,7 @@ class Fleet:
     kaji: dict[str, Any] = field(default_factory=dict)  # household chore whiteboard (off by default)
     improve: dict[str, Any] = field(default_factory=dict)  # self-improvement loop (improve.py): on unless enabled: false
     intake: dict[str, Any] = field(default_factory=dict)  # 仕事を投げる (work/intake.py): root = where work folders are made
+    sysmon: dict[str, Any] = field(default_factory=dict)  # NAS metrics + service list card on the Personal home (off by default; nakama/sysmon.py)
     devreq: dict[str, Any] = field(default_factory=dict)  # 要望 tab: triage (requirements by Claude, off by default)
     private_mcp: dict[str, Any] = field(default_factory=dict)  # private Gmail/Calendar cards (off by default; nakama/personal/private_mcp.py)
     ui_users: dict[str, Any] = field(default_factory=dict)  # display name / colour per login (owner, guest)
@@ -177,6 +178,7 @@ def load_fleet(path: Path | None = None) -> Fleet:
         credit=raw.get("credit") or {},
         rongo=raw.get("rongo") or {},
         kaji=raw.get("kaji") or {},
+        sysmon=raw.get("sysmon") or {},
         devreq=raw.get("devreq") or {},
         improve=raw.get("improve") or {},
         intake=raw.get("intake") or {},

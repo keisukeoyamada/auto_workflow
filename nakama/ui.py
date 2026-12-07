@@ -355,7 +355,8 @@ def overview(samples: bool = True) -> dict:
         "version": build_info() | {"check": deploy_check()},
         "features": {"credit": spaces.feature_on("credit", fleet.credit),
                      "rongo": spaces.feature_on("rongo", fleet.rongo),
-                     "kaji": spaces.feature_on("kaji", fleet.kaji)},
+                     "kaji": spaces.feature_on("kaji", fleet.kaji),
+                     "sysmon": spaces.feature_on("sysmon", fleet.sysmon)},
         **spaces.info(),
         "family_devreq": family_devreq(),
         "queues": _queues(fleet, samples),
@@ -3122,7 +3123,7 @@ class _Handler(BaseHTTPRequestHandler):
         return True
 
     # --- responses ---
-    def _send(self, code: int, body, content_type: str = "application/json") -> None:
+    def _send(self, code: int, body, content_type: str = "application/json", headers: dict | None = None) -> None:
         raw = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
@@ -3130,6 +3131,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -3380,6 +3383,9 @@ class _Handler(BaseHTTPRequestHandler):
             from . import cronja, devimpl, devtriage
             devimpl.ingest()  # the devbox's finished work shows up on the next look
             devimpl.check_prs()  # merged PRs -> 完了 (GitHub public API, at most every 10 minutes)
+            if not guest:
+                from . import mcp_survey
+                mcp_survey.save()  # the MCP survey memo lands on its request (owner only; no-op once saved)
             self._dispatch(lambda: {"requests": devreq.with_turns(devreq.for_family() if guest else devreq.load()),
                                     "implement": {} if guest else devimpl.status()
                                     | {"schedule_ja": cronja.describe(devimpl.schedule())},
@@ -3393,7 +3399,12 @@ class _Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 self._send(404, {"error": "not found"})
                 return
-            self._send(200, path.read_bytes(), devreq.ATTACH_MIME[path.suffix[1:]])
+            from urllib.parse import quote
+            info = devreq.file_info(path.name)
+            mime = devreq.ATTACH_MIME.get(path.suffix[1:])
+            disp = "inline" if mime else "attachment"  # only images / PDF are shown in the browser; the rest downloads
+            self._send(200, path.read_bytes(), mime or "application/octet-stream",
+                       {"Content-Disposition": f"{disp}; filename=\"{path.name}\"; filename*=UTF-8''{quote(info['orig'])}"})
         elif url.path == "/api/cron/help":
             self._dispatch(lambda: {"help": cronja.HELP})
         elif url.path == "/api/deckprep":
@@ -3414,6 +3425,9 @@ class _Handler(BaseHTTPRequestHandler):
             from .personal import rongo
             who = self._role() or "owner"
             self._dispatch(lambda: rongo.status(q.get("id", ""), user=who, people=self._readers()))
+        elif url.path == "/api/sysmon":  # owner only (not in GUEST_TAB_APIS); 404 while sysmon is off
+            from . import sysmon
+            self._dispatch(sysmon.view)
         elif url.path == "/api/private-mcp":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
             from .personal import private_mcp
             self._dispatch(private_mcp.status)
@@ -3554,6 +3568,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._guard(api=True, path=url.path):
             return
         # a chore-board photo (already shrunk by the browser) is the one larger upload; base64 adds a third
+        if url.path == "/api/devreq/attach" and int(self.headers.get("Content-Length") or 0) > 12 * 1024 * 1024:
+            self._send(413, {"error": "ファイルが大きすぎます（1 件 8 MB まで）"})
+            return
         body = self._json_body(12 * 1024 * 1024 if url.path in ("/api/kaji/photo", "/api/devreq/attach", "/api/timesheet/import") else 1024 * 1024)
         if url.path == "/api/guest/restore" and not self._role():
             self._visitor_restore(body)
@@ -3616,7 +3633,7 @@ class _Handler(BaseHTTPRequestHandler):
                                               attachments=files))
         elif url.path == "/api/devreq/attach":  # owner only (_guard): one base64 image -> its stored name
             from . import devreq
-            self._dispatch(lambda: {"name": devreq.save_attachment(str(body.get("data", "")))})
+            self._dispatch(lambda: {"name": devreq.save_attachment(str(body.get("data", "")), str(body.get("filename", "")))})
         elif url.path == "/api/devreq/implement":
             from . import devimpl
             if self._role() == "guest":
@@ -3771,6 +3788,9 @@ class _Handler(BaseHTTPRequestHandler):
             from . import reminders
             self._dispatch(lambda: reminders.add(str(body.get("date", "")), str(body.get("title", "")), str(body.get("link", "")),
                                                  str(body.get("note", "")), int(body.get("lead_days", 1))))
+        elif url.path == "/api/reminders/snooze":
+            from . import reminders
+            self._dispatch(lambda: reminders.snooze(str(body.get("id", "")), datetime.now(ZoneInfo(load_fleet().timezone)).date()))
         elif url.path == "/api/reminders/done":
             from . import reminders
             self._dispatch(lambda: reminders.set_done(str(body.get("id", "")), body.get("done", True) is not False))
@@ -3936,6 +3956,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/mobile/credit_done":
             from . import mobile
             self._dispatch(mobile.credit_done)
+        elif url.path == "/api/mobile/credit_snooze":
+            from . import mobile
+            self._dispatch(lambda: mobile.credit_snooze(datetime.now(ZoneInfo(load_fleet().timezone)).date()))
         elif url.path == "/api/rongo/read":
             from .personal import rongo
             who = self._role() or "owner"
@@ -4083,6 +4106,12 @@ def serve_ui(host: str = "127.0.0.1", port: int = 8765, background: bool = False
     url = f"http://localhost:{port}/"
     log.info("Nakama UI: %s", url)
     threading.Thread(target=_warm_wbs, daemon=True).start()
+    try:
+        from . import sysmon
+
+        sysmon.start()  # NAS metrics sampler (does nothing unless fleet.yaml sysmon.enabled)
+    except Exception:  # noqa: BLE001 - never stop the dashboard for this
+        log.exception("sysmon could not start")
     userstore.start_daily_purge()  # family chat / notes older than 90 days: at start and then daily
     if open_browser and _tab_recently_open():
         log.info("a dashboard tab was active %ss ago; not opening another one", int(time.time() - UI_SEEN_FILE.stat().st_mtime))

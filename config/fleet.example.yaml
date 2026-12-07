@@ -216,7 +216,7 @@ agents:
     enabled: true
     model: claude-sonnet-5-5     # looks things up and summarises with source URLs
     effort: low
-    schedule: []                 # never runs by itself: called by gurume, or asked from the エージェント tab
+    schedule: []                 # never runs by itself: gurume hands searches over (auto, capped per question) and reinterprets the result
     max_turns: 6                 # caps the number of searches per request
     max_budget_usd: 0.20
     environment: private         # outside searches are never made for the work side
@@ -305,6 +305,16 @@ agents:
 #     - label: "yuka"
 #       color: pink
 #   model: claude-opus-5-5     # 写真の読み取りに使うモデル（手書きなので既定は Opus）
+
+# NAS の状態（Personal の概要）: CPU・メモリ・ディスク・LAN のグラフと、NAS で動かすサービス一覧。オーナーだけに表示
+# サービスは config/services.json に書く（Git 対象外。config/services.example.json を参照）
+# sysmon:
+#   enabled: true
+#   interval: 15               # 採取間隔（秒, 5〜300）
+#   history: 240               # 残す件数（10〜2000, メモリ上のみ）
+#   disks: ["/"]               # 見るマウント先。Docker では compose.override で "/:/host/root:ro" を足し ["/host/root"] を指定
+#   net_interface: ""          # 空 = lo 以外すべて
+#   proc_root: /proc           # Docker でホストの値を見るなら "/proc:/host/proc:ro" を足し /host/proc を指定
 
 # 勤務表（勤怠 > 勤務表）: スクショから実働・残業を集計し、残業代を予測（docs/GUIDE.md「勤務表」）
 # timesheet:

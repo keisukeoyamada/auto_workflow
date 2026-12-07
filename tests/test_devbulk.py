@@ -91,6 +91,15 @@ def test_guest_refused_and_running_conflict_is_400(env, monkeypatch):
         srv.shutdown()
 
 
+def test_page_button_is_wired_and_confirms():
+    from pathlib import Path
+    html = (Path(devimpl.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+    delegated = next(l for l in html.splitlines() if 'ev.target.closest("[data-answer]' in l)
+    assert "#dq-bulk" in delegated  # the click must reach the handler
+    seg = html[html.index('t.id === "dq-bulk"'):][:700]
+    assert "confirm(" in seg and "を実装に回します" in seg
+
+
 def test_page_button_always_enabled_and_reports():
     from pathlib import Path
     html = (Path(devimpl.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")

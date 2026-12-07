@@ -159,6 +159,15 @@ def test_popovers_stay_inside_viewport_on_phone():
     assert "function popFit()" in html and 'addEventListener("resize", popFit)' in html
 
 
+def test_phone_chat_panel_above_bottom_nav():
+    html = _html()
+    assert "--bnav-h: 56px" in html
+    assert "height: calc(var(--vvh, 100dvh) - var(--bnav-h) - env(safe-area-inset-bottom, 0px))" in html
+    assert "#chatlog { flex: 1 1 auto; min-height: 0; overflow-y: auto; }" in html
+    assert "#chatpanel .chead, #chatpanel .cfoot { flex-shrink: 0; }" in html
+    assert "window.visualViewport" in html
+
+
 def test_home_tiles_square_three_columns_scoped():
     html = _html()
     assert html.count('class="tiles home-tiles"') == 1  # other tabs keep plain .tiles

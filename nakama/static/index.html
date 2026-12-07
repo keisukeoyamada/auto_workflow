@@ -367,6 +367,21 @@ __NAKAMA_ICON_HEAD__
   td.pend, select.pend { box-shadow: inset 0 0 0 2px var(--warn); }
   svg.gantt text { font-family: system-ui, 'Segoe UI', 'Yu Gothic UI', sans-serif; }  /* colours/sizes come from the SVG (white sheet) */
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  /* NAS status card (owner only): gauge + sparkline per metric, then the service list */
+  .sm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .sm-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+  .sm-item .sm-h { display: flex; justify-content: space-between; gap: 6px; font-size: 13px; }
+  .sm-item .sm-v { font-size: 1.3em; font-weight: 600; }
+  .sm-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 4px 0; }
+  .sm-bar i { display: block; height: 100%; background: var(--accent); }
+  .sm-spark { width: 100%; height: 34px; display: block; }
+  .sm-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .sm-svc { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
+  .sm-svc a { font-weight: 600; overflow-wrap: anywhere; }
+  .sm-svc .muted { overflow-wrap: anywhere; }
+  .sm-st { font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); }
+  .sm-st.up { color: #2e7d32; } .sm-st.down { color: #c62828; }
+  @media (max-width: 640px) { .sm-grid { grid-template-columns: 1fr 1fr; } .sm-svc { flex-direction: column; gap: 2px; } }
   input, select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; }
   pre.log { background: var(--code); padding: 12px; border-radius: 8px; overflow: auto; max-height: 75vh; font-size: 12px; margin: 0; }
   .empty { color: var(--muted); padding: 20px; text-align: center; }
@@ -493,6 +508,11 @@ __NAKAMA_ICON_HEAD__
   .kj-mag { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%;
             background: var(--c); color: #111; font: 700 11px system-ui, sans-serif; box-shadow: inset 0 -2px 0 rgba(0,0,0,.18), 0 1px 2px rgba(0,0,0,.3);
             margin: 1px; vertical-align: middle; cursor: pointer; }
+  .kj-quick { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+  .kj-quick #kj-qname { flex: 1 1 160px; min-width: 0; padding: 6px 8px; }
+  .kj-qlist { margin-top: 8px; } .kj-qrow { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+  .kj-qname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  @media (max-width: 640px) { .kj-quick .btn { min-height: 44px; } }
   .kj-mag.big { width: auto; min-width: 40px; padding: 0 6px; border-radius: 14px; }
   .kj-mag.left { --c: #c9ced6; width: auto; padding: 0 6px; border-radius: 12px; margin-left: 6px; font-size: 10px; }
   .kj-donecols { display: flex; gap: 2px; justify-content: center; }
@@ -726,6 +746,18 @@ __NAKAMA_ICON_HEAD__
     #chatpanel { height: 100vh; height: 100dvh; overscroll-behavior: contain; }
     #chatlog { overscroll-behavior: contain; }
     body.chat-open { overflow: hidden; }
+  }
+  /* phone: the chat panel sits above the bottom nav (shared --bnav-h); only the log scrolls, input + send stay visible */
+  :root { --bnav-h: 56px; }
+  @media (max-width: 640px) {
+    body.mob #chatpanel { top: 0; bottom: auto; width: 100vw; min-width: 0; box-sizing: border-box;
+      height: calc(100vh - var(--bnav-h) - env(safe-area-inset-bottom, 0px));
+      height: calc(var(--vvh, 100dvh) - var(--bnav-h) - env(safe-area-inset-bottom, 0px)); }
+    body.mob.kbd #chatpanel { height: var(--vvh, 100dvh); }  /* soft keyboard up: bottom nav is covered anyway */
+    #chatpanel .chead, #chatpanel .cfoot { flex-shrink: 0; }
+    #chatlog { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+    #chatpanel .cfoot textarea { min-height: 56px; max-height: 30vh; }
+    #chatpanel .cfoot .btn { flex-shrink: 0; min-height: 44px; min-width: 44px; }
   }
   /* narrow portrait phones: header buttons get their own row above the tabs (no overlap); tabs scroll sideways */
   @media (max-width: 480px) {
@@ -1048,7 +1080,7 @@ const TABS = [
   { id: "fhome", label: "ホーム", desc: "家族のホーム。AI に聞く欄と、家事・クレジット精算への入口。" },
   { id: "personal", label: "概要", desc: "個人用の機能の置き場所。fleet.yaml で有効にした機能がここに並ぶ。" },
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
-  { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。磁石を置いて計画し、やったら Done 列へずらして K / Y を記入。誰がいつ更新したかは更新履歴に残る（fleet.yaml の kaji で有効化）。" },
+  { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。家事名を入れて「置く」→ やったら「完了」ボタン（ドラッグでも可）。まちがえたら「戻す」。誰がいつ更新したかは更新履歴に残る（fleet.yaml の kaji で有効化）。" },
   { id: "rongo", label: "論語", feature: "rongo", desc: "論語を 1 日 1 章。原文・書き下し文・現代語訳・教訓・今日の問いを読んで「読んだ」を押す。全体の進み具合と連続日数も記録（fleet.yaml の rongo で有効化）。" },
   { id: "routine", label: "ルーティン", desc: "定常作業を営業日ベースで管理。" },
   { id: "memos", label: "メモ", desc: "走り書きメモと Kikitori の振り分け案。" },
@@ -1665,7 +1697,8 @@ function notifHtml(r) {
         ${it.link ? `<a class="btn" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">${/planner|tasks\.office/.test(it.link) ? "Planner で開く" : /^obsidian:/.test(it.link) ? "元ノートを開く" : "リンクを開く"} ↗</a>` : ""}
         ${it.path ? `<a class="btn" href="#${esc(it.tab)}" data-openitem="${esc(it.path)}">詳細を開く</a>` : ""}
         ${it.kind === "overtime" ? '<a class="btn" href="#overtime" data-tab="overtime">残業を記録する</a>' : ""}
-        ${it.kind === "reminder" ? `<button class="btn primary" data-remdone="${esc((it.extra[0] || {}).detail || "")}">✓ 済んだ</button>` : ""}
+        ${it.kind === "reminder" ? `<button class="btn primary" data-remdone="${esc((it.extra[0] || {}).detail || "")}">✓ 済んだ</button>
+          <button class="btn" data-remsnooze="${esc((it.extra[0] || {}).detail || "")}" title="今日から10日後（土日祝も数える）にもう一度出す">10日後に再通知</button>` : ""}
         ${it.kind === "devreq" ? '<a class="btn" href="#devreq" data-tab="devreq">要望を開く</a>' : ""}
         ${N_TABBTN[it.kind] && it.tab && !it.path ? `<a class="btn" href="#${esc(it.tab)}" data-tab="${esc(it.tab)}">${N_TABBTN[it.kind]}</a>` : ""}
         <button class="btn" data-assist="notice" data-nid2="${it.id}">🤖 相談</button>
@@ -2423,6 +2456,54 @@ function renderPersonal() {
   if (on.length) loadMobile().then(changed => { if (changed && state.tab === "personal") renderPersonal(); });
   if (!GUEST_TABS.length) homeCoreLoad();
   loadPrivateMcp();
+  if (f.sysmon && !GUEST_TABS.length) loadSysmon(); else smStop();
+}
+// NAS status card: owner only, drawn with inline SVG. Polls only while the Personal home is showing; a failure
+// leaves the rest of the page alone.
+let smTimer = null;
+const smStop = () => { clearTimeout(smTimer); smTimer = null; };
+const smBytes = n => n == null ? "—" : n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.round(n / 1024) + " KB";
+const smRate = n => n == null ? "—" : smBytes(n) + "/s";
+function smSpark(vals, max) {
+  const v = vals.map(x => x == null ? null : Number(x)), top = max || Math.max(1, ...v.filter(x => x != null));
+  if (v.filter(x => x != null).length < 2) return '<svg class="sm-spark" viewBox="0 0 100 30"></svg>';
+  const pts = v.map((x, i) => x == null ? null : `${(i / (v.length - 1) * 100).toFixed(1)},${(29 - Math.min(1, x / top) * 28).toFixed(1)}`).filter(Boolean);
+  return `<svg class="sm-spark" viewBox="0 0 100 30" preserveAspectRatio="none" role="img"><polyline points="${pts.join(" ")}"/></svg>`;
+}
+function smItem(label, text, pct, series, max) {
+  return `<div class="sm-item"><div class="sm-h"><span>${esc(label)}</span><span class="sm-v">${esc(text)}</span></div>` +
+    (pct == null ? "" : `<div class="sm-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div>`) + smSpark(series, max) + "</div>";
+}
+function smHtml(d) {
+  const L = d.latest || {}, H = d.history || [], pc = x => x == null ? "—" : x.toFixed(1) + " %";
+  const load = L.load ? `ロード ${L.load.map(x => x.toFixed(2)).join(" / ")}` : "";
+  const items = [
+    smItem("CPU", pc(L.cpu), L.cpu, H.map(h => h.cpu), 100),
+    smItem("メモリ", pc(L.mem), L.mem, H.map(h => h.mem), 100),
+    ...(L.disks || []).map(k => smItem("ディスク " + k.label, k.pct == null ? "不明" : `${k.pct.toFixed(0)} % （${smBytes(k.used)} / ${smBytes(k.total)}）`, k.pct, [], 100)),
+    smItem("LAN 下り", smRate(L.rx), null, H.map(h => h.rx)),
+    smItem("LAN 上り", smRate(L.tx), null, H.map(h => h.tx)),
+  ].join("");
+  const svcs = d.services || [], st = { up: "稼働中", down: "停止", unknown: "不明" };
+  const rows = svcs.map(s => `<div class="sm-svc">${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.name)}</a>` : `<span>${esc(s.name)}</span>`}
+    ${s.status ? `<span class="sm-st ${esc(s.status)}">${st[s.status] || "不明"}</span>` : ""}<span class="muted">${esc(s.description || "")}</span></div>`).join("");
+  return `<div class="card"><h2>🖥 NAS の状態</h2>${d.error ? `<div class="muted">一部の値を取得できません（${esc(d.error)}）</div>` : ""}
+    <div class="sm-grid">${items}</div>${load ? `<div class="muted" style="margin-top:6px">${esc(load)}</div>` : ""}</div>
+    <div class="card"><h2>🔗 サービス一覧</h2>${rows || '<div class="empty" style="text-align:left">config/services.json に登録すると表示されます（使い方タブ参照）。</div>'}</div>`;
+}
+async function loadSysmon() {
+  smStop();
+  if (state.tab !== "personal") return;
+  let d = null;
+  try { d = await api("/api/sysmon"); } catch (e) { /* card just stays absent */ }
+  if (state.tab !== "personal") return;
+  if (d) {
+    let el = document.getElementById("sysmon-box");
+    if (!el) { el = document.createElement("div"); el.id = "sysmon-box"; document.getElementById("main").appendChild(el); }
+    el.innerHTML = smHtml(d);
+  }
+  smStop();  // a re-render may have started another poll meanwhile: keep only one timer
+  smTimer = setTimeout(loadSysmon, Math.max(5, (d && d.interval) || 15) * 1000);
 }
 // Private Gmail / Calendar card: owner only; while any gate is closed only a one-line 「無効：理由」 is drawn.
 // Recent subjects / event titles are shown here only (owner only, never logged). A failure here never touches the rest of the page.
@@ -2790,9 +2871,23 @@ function dqFlow(r) {
 }
 // Screenshots (owner only): thumbnails are fetched with the token and shown through blob URLs; click = full size.
 const DQ_IMG_MAX = 5, DQ_IMG_BYTES = 5 * 1024 * 1024;
+const DQ_EXTS = ["png", "jpg", "jpeg", "webp", "gif", "pdf", "txt", "csv", "tsv", "md", "log", "json", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp"];
+const DQ_FILE_BYTES = 8 * 1024 * 1024;
+function dqSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
 function dqThumbs(x) {
-  const a = x.attachments || [];
-  return a.length ? `<div class="row" style="margin-top:4px">${a.map(n => `<img data-dqimg="${esc(n)}" alt="スクリーンショット" style="height:56px;max-width:120px;object-fit:cover;border:1px solid var(--line);border-radius:6px;cursor:zoom-in">`).join("")}</div>` : "";
+  // x.files (new) = {name, kind, orig, size}; older rows only have x.attachments (image names)
+  const a = x.files && x.files.length ? x.files : (x.attachments || []).map(n => ({ name: n, kind: "image", orig: n }));
+  return a.length ? `<div class="row" style="margin-top:4px">${a.map(f => f.kind === "image"
+    ? `<img data-dqimg="${esc(f.name)}" alt="${esc(f.orig)}" style="height:56px;max-width:120px;object-fit:cover;border:1px solid var(--line);border-radius:6px;cursor:zoom-in">`
+    : `<a href="#" class="btn" data-dqfile="${esc(f.name)}" data-dqkind="${esc(f.kind)}" data-dqorig="${esc(f.orig)}" title="${f.kind === "pdf" ? "新しいタブで開く" : "ダウンロード"}">${f.kind === "pdf" ? "📄" : "📎"} ${esc(f.orig)}${f.size ? `（${dqSize(f.size)}）` : ""}</a>`).join("")}</div>` : "";
+}
+async function dqOpenFile(name, kind, orig) {
+  const res = await fetch("/api/devreq/image?name=" + encodeURIComponent(name), { headers: { "X-Nakama-Token": TOKEN } });
+  if (!res.ok) throw new Error("ファイルを読み込めませんでした");
+  const blob = await res.blob();
+  if (kind === "pdf") { window.open(URL.createObjectURL(new Blob([blob], { type: "application/pdf" })), "_blank", "noopener"); return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = orig || name; document.body.appendChild(a); a.click(); a.remove();
 }
 async function dqImgUrl(name) {
   const res = await fetch("/api/devreq/image?name=" + encodeURIComponent(name), { headers: { "X-Nakama-Token": TOKEN } });
@@ -2807,7 +2902,7 @@ function dqHydrateImages() {
 function dqShowPreviews() {
   const box = document.getElementById("dq-previews");
   if (!box) return;
-  box.innerHTML = (state.dqFiles || []).map((f, i) => `<span style="position:relative"><img src="${f.data}" alt="" style="height:56px;border:1px solid var(--line);border-radius:6px"><button class="btn" data-dqdel="${i}" title="外す" style="position:absolute;top:-6px;right:-6px;padding:0 6px">×</button></span>`).join("");
+  box.innerHTML = (state.dqFiles || []).map((f, i) => `<span class="row" style="gap:4px;border:1px solid var(--line);border-radius:6px;padding:2px 6px">${f.image ? `<img src="${f.data}" alt="" style="height:40px;border-radius:4px">` : "📎"}<span>${esc(f.name)}（${dqSize(f.size)}）</span><button class="btn" data-dqdel="${i}" title="取り消し" style="padding:0 6px">×</button></span>`).join("");
 }
 // shrink big images in the browser before sending (long side <= 1600px); gif is kept as is
 function dqShrink(f) {
@@ -2833,24 +2928,26 @@ function dqShrink(f) {
 async function dqAddFiles(files) {
   state.dqFiles = state.dqFiles || [];
   for (const f of files) {
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast("画像は PNG / JPEG / WebP / GIF だけです"); continue; }
-    if (f.size > 20 * 1024 * 1024) { toast("画像が大きすぎます"); continue; }
-    if (state.dqFiles.length >= DQ_IMG_MAX) { toast(`画像は ${DQ_IMG_MAX} 枚までです`); break; }
-    const data = await dqShrink(f);
-    if (data.length > DQ_IMG_BYTES * 4 / 3) { toast("画像が大きすぎます（縮小しても 5 MB を超えます）"); continue; }
-    state.dqFiles.push({ data });
+    const ext = (f.name.includes(".") ? f.name.split(".").pop() : "").toLowerCase();
+    const image = /^image\/(png|jpeg|webp|gif)$/.test(f.type);
+    if (!image && !DQ_EXTS.includes(ext)) { toast(`「${f.name}」は添付できない種類です（PDF・Word・Excel・PowerPoint・CSV・テキスト・画像など）`); continue; }
+    if (state.dqFiles.length >= DQ_IMG_MAX) { toast(`添付は ${DQ_IMG_MAX} 個までです`); break; }
+    if (f.size > 20 * 1024 * 1024 || (!image && f.size > DQ_FILE_BYTES)) { toast(`「${f.name}」が大きすぎます（${DQ_FILE_BYTES / 1048576} MB まで）`); continue; }
+    const data = image ? await dqShrink(f) : await new Promise(ok => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.readAsDataURL(f); });
+    if (data.length > DQ_FILE_BYTES * 4 / 3) { toast(`「${f.name}」が大きすぎます（${DQ_FILE_BYTES / 1048576} MB まで）`); continue; }
+    state.dqFiles.push({ data, name: f.name || "貼り付け画像", size: Math.round(data.length * 3 / 4), image });
   }
   dqShowPreviews();
 }
 document.addEventListener("paste", ev => {
   if (state.tab !== "devreq" || !document.getElementById("dq-file")) return;
-  const fs = [...((ev.clipboardData || {}).files || [])].filter(f => f.type.startsWith("image/"));
+  const fs = [...((ev.clipboardData || {}).files || [])];
   if (fs.length) { ev.preventDefault(); dqAddFiles(fs); }
 });
 document.addEventListener("dragover", ev => { if (state.tab === "devreq" && document.getElementById("dq-file")) ev.preventDefault(); });
 document.addEventListener("drop", ev => {
   if (state.tab !== "devreq" || !document.getElementById("dq-file")) return;
-  const fs = [...ev.dataTransfer.files].filter(f => f.type.startsWith("image/"));
+  const fs = [...ev.dataTransfer.files];
   if (fs.length) { ev.preventDefault(); dqAddFiles(fs); }
 });
 function dqOpenImage(src) {
@@ -2951,7 +3048,7 @@ async function renderDevreqInner() {
     main.innerHTML = (r.guest ? "" : `<div class="dq-mflow">${dqFlow(r)}${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}</div>`)
       + `<div class="dq-sq">${Object.entries(DQ).map(([k, [l]]) => { const n = count(k);
       return `<button class="dq-sqt" data-dqst="${k}" aria-label="${l} ${n}件" title="${l}" ${n ? "" : "disabled"}><span class="ic" aria-hidden="true">${DQ_ICON[k] || "📋"}</span><span class="n">${n}</span></button>`; }).join("")}</div>
-      <div class="row" style="margin:12px 0 8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:0"><button class="btn primary" id="dq-add">追加</button></div>${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><label class="btn" for="dq-file">📷 画像を添付</label><input type="file" id="dq-file" accept="image/*" multiple style="display:none"><span id="dq-previews" class="row"></span></div>'}${viewBtn}`;
+      <div class="row" style="margin:12px 0 8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:0"><button class="btn primary" id="dq-add">追加</button></div>${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><label class="btn" for="dq-file">📎 ファイルを添付</label><input type="file" id="dq-file" accept="image/*,.pdf,.txt,.csv,.tsv,.md,.log,.json,.rtf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp" multiple style="display:none"><span id="dq-previews" class="row"></span></div>'}${viewBtn}`;
     dqShowPreviews();
     return;
   }
@@ -2964,7 +3061,7 @@ async function renderDevreqInner() {
       ${r.guest ? "" : dqFlow(r)}${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}
       ${r.guest ? '<div class="cal-legend" style="margin:0 0 8px">家族の要望だけが表示されます。行を押すと、メモへの返信や対応内容が見られます。やめたいときは状態を「取り下げ」に。</div>' : ""}
       <div class="row" style="margin-bottom:8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:200px"><button class="btn primary" id="dq-add">追加（オープン）</button></div>
-      ${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><label class="btn" for="dq-file">📷 画像を添付</label><input type="file" id="dq-file" accept="image/*" multiple style="display:none"><span id="dq-previews" class="row"></span></div>'}
+      ${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><label class="btn" for="dq-file">📎 ファイルを添付</label><input type="file" id="dq-file" accept="image/*,.pdf,.txt,.csv,.tsv,.md,.log,.json,.rtf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp" multiple style="display:none"><span id="dq-previews" class="row"></span></div>'}
       ${filterBar}${orderBar}<div class="dq-mob">${cards}${moreBtn}</div>
       <div class="dq-desk"><div class="tablewrap dqwrap"><table><tr><th>#</th><th>状態</th><th>だれ</th><th>要望（押すと変更内容・使い方）</th>${fam ? '<th title="チェックすると家族のログインにも表示">家族</th>' : ""}<th>${r.guest ? "指示・返信" : "あなたの指示"}</th><th>メモ（Claude）</th></tr>${rows.map(x => `<tr data-dqrow="${esc(x.id)}" style="cursor:pointer;background:${DQ_BG[x.status] || ""}">
         <td class="muted">${esc(x.id)}</td>
@@ -2979,6 +3076,7 @@ async function renderDevreqInner() {
 function dqEditor(x, r) {  // the open-row detail form (instruction / change / PR / usage / note); one is on screen at a time
   return `${(x.impl || {}).state === "failed" && x.impl.detail ? `<div style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--bad);border-radius:10px"><div class="cal-legend" style="margin:0 0 4px;font-weight:600;color:var(--bad)">devbox の最後の指摘（${esc(x.impl.error || "")}）</div><pre style="white-space:pre-wrap;margin:0;font-size:12px">${esc(x.impl.detail)}</pre></div>` : ""}
           ${dqTurns(x, r)}${dqSpec(x)}
+          ${x.research && !r.guest ? `<details open style="margin:0 0 10px"><summary class="cal-legend" style="font-weight:600">調査メモ</summary><pre style="white-space:pre-wrap;margin:4px 0 0;font-size:12px">${esc(x.research)}</pre></details>` : ""}
           <div class="cal-legend" style="margin:0 0 2px;font-weight:600">${r.guest ? "指示・メモへの返信" : "あなたの指示"}（Claude はここを最優先で読む）</div><textarea id="dq-instr" style="min-height:50px">${esc(x.instruction || "")}</textarea>
           <div class="cal-legend" style="margin:6px 0 2px">変更内容（どう修正したか）</div><textarea id="dq-change" style="min-height:70px">${esc(x.change || "")}</textarea>
           <div class="cal-legend" style="margin:6px 0 2px">対応した PR（#17 のように。複数はカンマ区切り。URL でも可）</div><input id="dq-pr" value="${esc(x.pr || "")}" placeholder="#17" style="width:100%">
@@ -3933,7 +4031,7 @@ async function agentDetail(name) {
     <details style="margin-top:6px"><summary>指示を見る（読み取りのみ）</summary><div class="ag-pre">${esc(d.instructions)}${d.local ? "\n\n--- 個別チューニング ---\n" + esc(d.local) : ""}</div>
       <div class="cal-legend">編集は <button class="linkish" data-tab="settings">設定</button> から。</div></details></div>
     <div class="card"><h2>💬 ${esc(d.name)} に質問</h2>
-      <div class="cal-legend">指示とナレッジを前提に 1 回だけ答えます（ファイルは変わりません）。${d.can_call.length ? "検索はウェブ検索エージェント（" + d.can_call.map(esc).join("、") + "）に任せます。" : d.web ? "検索はこのウェブ検索エージェントが担当します（出典 URL 付き）。" : "ほかのエージェントは実行されません。"}</div>
+      <div class="cal-legend">指示とナレッジを前提に 1 回だけ答えます（ファイルは変わりません）。${d.can_call.length ? "ウェブ検索は必要なときだけ " + d.can_call.map(esc).join("、") + " に自動で依頼し、結果はこのエージェントが解釈して返します（依頼は 1 回の質問で最大 2 回）。" : d.web ? "検索はこのウェブ検索エージェントが担当します（出典 URL 付き）。" : "ほかのエージェントは実行されません。"}</div>
       <div class="ask-in" style="margin-top:6px"><textarea id="ag-text" placeholder="${d.shops ? "例: 4 人で歓送迎会、渋谷周辺（人数・場面・エリア・予算・好み）" : "質問を書く"}（Ctrl+Enter で送信）"></textarea>
         <div style="display:flex;flex-direction:column;gap:4px">${askModelSelect("ag-model")}<button class="btn primary" id="ag-go">聞く</button></div></div>
       <div id="ag-thread" style="margin-top:6px"></div></div>
@@ -4148,6 +4246,7 @@ function kjPaint() {
       plan: "🧲 マスを押すと、選んだ人の磁石（分）を置きます。<b>やったら磁石を右の Done 列へドラッグ</b>（タップでも完了できます）。別の日のマスへドラッグすると予定の変更。",
       pen: "✏️ 予定していなかった家事をやったときは、マスを押して K / Y を直接書きます。家事名を押すと名前を変えられます。",
       erase: "🧽 消したい印・磁石を押します。Done 列の磁石を押すと完了を取り消して計画に戻します。家事名を押すと行ごと削除。" }[k.tool]}</div>
+    ${kjQuick(d)}
     ${kjAssist(d)}
     <div class="kj-board">${kjTable(d)}</div>
     ${d.unfinished.length ? `<div class="md" style="margin-top:8px"><b>未実施（残った磁石・移設データ）</b><ul style="margin:4px 0">${
@@ -4163,6 +4262,33 @@ function kjPaint() {
   if (nb && sx) nb.scrollLeft = sx;
   if (oldBoard && Math.abs(window.scrollY - sy) > 1) window.scrollTo(0, sy);
   kjBind();
+}
+
+// The short way (taps only): name -> 置く, 完了 on the magnet's line, 戻す on a done one. Same data as dragging.
+function kjQuick(d) {
+  const k = state.kj, planned = new Set(d.plans.map(p => p.task));
+  const chips = d.tasks.filter(t => !planned.has(t)).slice(0, 12).map(t => `<button class="btn" data-kjq="${esc(t)}">${esc(t)}</button>`).join("");
+  const open = d.plans.map((p, i) => `<div class="kj-qrow"><span class="kj-mag" style="--c:${kjFill(p.person)}">${p.minutes || "・"}</span>
+      <span class="kj-qname">${esc(p.task)}（${esc(kjWho(p.person))}）</span><button class="btn primary" data-kjqdone="${i}">✅ 完了</button></div>`).join("");
+  const done = d.entries.map((e, i) => e.plan ? `<div class="kj-qrow"><span class="kj-qname">✅ ${esc(e.task)}（${esc(kjWho(e.person))}）</span>
+      <button class="btn" data-kjqundo="${i}">↩ 戻す</button></div>` : "").join("");
+  return `<div class="kj-quick"><div class="cal-legend" style="margin:0 0 6px"><b>かんたん操作</b>：①家事名を入れて「置く」（上の人の磁石が今日の分に入ります） ②やったら「完了」 ③まちがえたら「戻す」。表のドラッグでもできます。</div>
+    <div class="row" style="flex-wrap:wrap;gap:6px"><input id="kj-qname" maxlength="40" placeholder="家事の名前" aria-label="置く家事の名前"><button class="btn primary" id="kj-qadd">🧲 置く</button></div>
+    ${chips ? `<div class="kj-tools" style="margin:6px 0 0">${chips}</div>` : ""}
+    ${open ? `<div class="kj-qlist"><b>これから</b>${open}</div>` : ""}
+    ${done ? `<details class="kj-qlist"${k.qdone ? " open" : ""}><summary><b>完了ずみ</b></summary>${done}</details>` : ""}</div>`;
+}
+
+// Put a magnet on today's column (this week) with the person picked above; minutes are optional.
+function kjQuickAdd(name) {
+  const k = state.kj, d = k.data;
+  name = (name || "").trim().slice(0, 40);
+  if (!name) { toast("家事の名前を入れてください"); return; }
+  const person = k.who.includes(",") ? k.ov.config.members[0].key : k.who;
+  if (!d.tasks.includes(name)) d.tasks.push(name);
+  d.plans.push({ id: kjId(), day: kjToday(d, k.ov.config.days[0]), task: name, person });
+  toast(`🧲 ${name} を置きました`);
+  kjChanged();
 }
 
 function kjStatusLine(d) {
@@ -4381,6 +4507,8 @@ function kjBind() {
     for (let i = k.data.suggest.length - 1; i >= 0; i--) kjDismissSug(i);
     kjChanged();
   });
+  on("kj-qadd", "click", () => kjQuickAdd(document.getElementById("kj-qname").value));
+  on("kj-qname", "keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); kjQuickAdd(e.target.value); } });
   on("kj-dlg-day", "change", e => { k.dlgForm.day = e.target.value; });
   on("kj-dlg-min", "input", e => { k.dlgForm.minutes = e.target.value; });
   on("kj-dlg-done", "click", () => { const f = k.dlgForm; kjComplete(k.dlg, f.person, f.day, f.minutes); });
@@ -4427,6 +4555,10 @@ function kjClick(ev) {
     if (w) { k.dlgForm.person = w.dataset.kjdlgwho; kjPaint(); }
     return;
   }
+  const q = t.closest("[data-kjq]"), qd = t.closest("[data-kjqdone]"), qu = t.closest("[data-kjqundo]");
+  if (q) { kjQuickAdd(q.dataset.kjq); return; }
+  if (qd) { const p = d.plans[+qd.dataset.kjqdone]; if (p) kjComplete(+qd.dataset.kjqdone, p.person, kjToday(d, p.day), p.minutes); return; }
+  if (qu) { k.qdone = true; kjUncomplete(+qu.dataset.kjqundo); return; }
   const tool = t.closest("[data-kjtool]"), who = t.closest("[data-kjwho]");
   if (tool) { k.tool = tool.dataset.kjtool; kjPaint(); return; }
   if (who) { k.who = who.dataset.kjwho; kjPaint(); return; }
@@ -6378,7 +6510,7 @@ function mobilizeHome(o) {
       <span class="mt-sum" id="msum-${s.key}">${esc(s.sum)}</span><span class="mt-chev">▾</span></div><div class="mt-body"></div></section>`; };
   const pri = (m.priority || []).map(id => TABS.find(t => t.id === id)).filter(Boolean);
   const credit = m.credit && m.credit.show ? `<div class="mt-credit"><button class="mt-credit-go" data-tab="credit">💳 クレジット精算
-      <span class="mt-sum">${m.credit.imported ? "未完了" : "未完了（取込待ち）"}</span></button><button class="btn" id="mcredit-done">完了</button></div>` : "";
+      <span class="mt-sum">${m.credit.imported ? "未完了" : "未完了（取込待ち）"}</span></button><button class="btn" id="mcredit-snooze" title="今日から10日後にもう一度出す">10日後に再通知</button><button class="btn" id="mcredit-done">完了</button></div>` : "";
   const part = grp => sections.filter(s => s.grp === grp).sort((a, b) => pos(a.key, a.i) - pos(b.key, b.i)).map(sec).join("");
   const priHtml = pri.map((t, i) => ({ t, i })).sort((a, b) => pos("pri-" + a.t.id, a.i) - pos("pri-" + b.t.id, b.i)).map(({ t }) =>
     `<section class="mt pri" data-key="pri-${esc(t.id)}" data-grp="pri"><div class="mt-head" data-tab="${esc(t.id)}"><span class="mt-grip" data-mgrip="1">☰</span>
@@ -6396,6 +6528,12 @@ function mobilizeHome(o) {
     if (state.moreOpen && !el.closest("#moresheet")) closeMore();
     if (el.closest("#mt-edit")) { state.mEdit = !state.mEdit; const h = document.getElementById("mhome"); if (h) h.classList.toggle("editing", state.mEdit);
       el.closest("#mt-edit").textContent = state.mEdit ? "✓ 並び替えを終わる" : "↕ 並び替え"; return; }
+    if (el.closest("#mcredit-snooze")) {
+      try { state.mobile = { ...(state.mobile || {}), credit: (await api("/api/mobile/credit_snooze", {})) }; state.mobileKey = JSON.stringify(state.mobile);
+            toast("10日後に再通知します"); renderHome(); }
+      catch (e) { toast(e.message); }
+      return;
+    }
     if (el.closest("#mcredit-done")) {
       try { state.mobile = { ...(state.mobile || {}), credit: (await api("/api/mobile/credit_done", {})) }; state.mobileKey = JSON.stringify(state.mobile);
             toast("クレジット精算を完了にしました"); renderHome(); }
@@ -6614,7 +6752,7 @@ function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,[data-dqst],#dq-back,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-req,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend]");
+  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],[data-remsnooze],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,[data-dqst],#dq-back,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-req,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend],#dq-bulk");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -6653,6 +6791,11 @@ document.addEventListener("click", async ev => {
   if (t.dataset.remdone) {
     ev.stopPropagation();
     try { await api("/api/reminders/done", { id: t.dataset.remdone, done: true }); toast("済みにしました"); loadNotifications(); } catch (e) { toast(e.message); }
+    return;
+  }
+  if (t.dataset.remsnooze) {
+    ev.stopPropagation();
+    try { await api("/api/reminders/snooze", { id: t.dataset.remsnooze }); toast("10日後に再通知します"); loadNotifications(); } catch (e) { toast(e.message); }
     return;
   }
   if (t.id === "brief-run") {
@@ -6830,6 +6973,9 @@ document.addEventListener("click", async ev => {
   }
   if (t.id === "dq-bulk") {
     if (state.dqBulkBusy) return;
+    const cnt = ((state.dqImpl || {}).bulk || {}).count;
+    if (cnt === 0) { toast("対象なし（着手OKの要望がありません）"); return; }
+    if (!confirm(`${cnt === undefined ? "着手OKの要望" : cnt + " 件"}を実装に回します。よろしいですか？`)) return;
     state.dqBulkBusy = true; t.disabled = true; t.textContent = "受付中…";
     let msg;
     try {
@@ -6870,6 +7016,12 @@ document.addEventListener("click", async ev => {
   if (t.dataset.dqfilter) { state.dqFilter = t.dataset.dqfilter; state.dqLimit = 20; localStorage.setItem("nakama.dqfilter", state.dqFilter); renderDevreq(); return; }
   if (t.id === "dq-more") { state.dqLimit = (state.dqLimit || 20) + 20; renderDevreq(); return; }
   if (t.dataset.dqdel !== undefined) { state.dqFiles.splice(Number(t.dataset.dqdel), 1); dqShowPreviews(); return; }
+  if (t.closest && t.closest("[data-dqfile]")) {
+    ev.preventDefault();
+    const el = t.closest("[data-dqfile]");
+    try { await dqOpenFile(el.dataset.dqfile, el.dataset.dqkind, el.dataset.dqorig); } catch (e) { toast(e.message); }
+    return;
+  }
   if (t.dataset.dqimg && t.src) {
     try { dqOpenImage(await dqImgUrl(t.dataset.dqimg)); } catch (e) { toast(e.message); }
     return;
@@ -6877,7 +7029,7 @@ document.addEventListener("click", async ev => {
   if (t.id === "dq-add") {
     try {
       const names = [];
-      for (const f of state.dqFiles || []) names.push((await api("/api/devreq/attach", { data: f.data })).name);
+      for (const f of state.dqFiles || []) names.push((await api("/api/devreq/attach", { data: f.data, filename: f.image ? "" : f.name })).name);
       await api("/api/devreq/add", { text: document.getElementById("dq-text").value, attachments: names });
       state.dqFiles = []; dqDraftSave(""); document.getElementById("dq-text").value = ""; toast("追加しました"); renderDevreq();
     }
@@ -7324,6 +7476,15 @@ function fabAnchor(panel, btn) {
       $("gmemo-text").value = row.firstChild.textContent; $("gmemo-cancel").style.display = ""; $("gmemo-text").focus();
     }
   });
+})();
+// phone: keep the chat panel inside the visible area (soft keyboard / address bar) via visualViewport
+(function () {
+  const vv = window.visualViewport; if (!vv) return;
+  const fit = () => {
+    document.documentElement.style.setProperty("--vvh", vv.height + "px");
+    document.body.classList.toggle("kbd", window.innerHeight - vv.height > 120);
+  };
+  vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
 })();
 </script>
 </body>

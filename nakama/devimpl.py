@@ -70,7 +70,7 @@ def enqueue(ids: list[str] | None = None) -> dict[str, Any]:
         (QUEUE / "jobs").mkdir(parents=True, exist_ok=True)
         for r in rows:
             job = {"id": r["id"], "text": r.get("text", ""), "instruction": r.get("instruction", ""),
-                   "triage": r.get("triage") or {}, "repo_slug": slug,
+                   "triage": r.get("triage") or {}, "attachments": devreq.describe_files(r), "repo_slug": slug,
                    "model": str(cfg.get("model") or "claude-sonnet-5-5"),
                    "budget_usd": float(cfg.get("budget_usd") or 3.0), "rounds": int(cfg.get("rounds") or 3),
                    "queued": datetime.now().isoformat(timespec="seconds")}
