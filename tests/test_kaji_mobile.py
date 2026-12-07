@@ -82,6 +82,13 @@ def test_quick_controls_are_tap_only_and_phone_sized():
     assert "kjComplete(" in click and "kjUncomplete(" in click and "kjQuickAdd(" in click
 
 
+def test_quick_area_has_no_korekara_label():
+    i = HTML.index("function kjQuick(d)")
+    body = HTML[i : HTML.index("function kjStatusLine", i)]
+    assert "これから" not in body
+    assert 'class="kj-qlist">${open}' in body  # the list of planned magnets stays
+
+
 def test_family_requests_tab_lives_in_family_group_and_is_opt_in():
     i = HTML.index("function spaceGroups(")
     body = HTML[i : HTML.index("\n}\n", i)]

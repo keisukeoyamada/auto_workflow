@@ -4275,7 +4275,7 @@ function kjQuick(d) {
   return `<div class="kj-quick"><div class="cal-legend" style="margin:0 0 6px"><b>かんたん操作</b>：①家事名を入れて「置く」（上の人の磁石が今日の分に入ります） ②やったら「完了」 ③まちがえたら「戻す」。表のドラッグでもできます。</div>
     <div class="row" style="flex-wrap:wrap;gap:6px"><input id="kj-qname" maxlength="40" placeholder="家事の名前" aria-label="置く家事の名前"><button class="btn primary" id="kj-qadd">🧲 置く</button></div>
     ${chips ? `<div class="kj-tools" style="margin:6px 0 0">${chips}</div>` : ""}
-    ${open ? `<div class="kj-qlist"><b>これから</b>${open}</div>` : ""}
+    ${open ? `<div class="kj-qlist">${open}</div>` : ""}
     ${done ? `<details class="kj-qlist"${k.qdone ? " open" : ""}><summary><b>完了ずみ</b></summary>${done}</details>` : ""}</div>`;
 }
 
