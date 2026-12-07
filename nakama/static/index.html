@@ -12,6 +12,7 @@ __NAKAMA_ICON_HEAD__
     --accent: #2f6fde; --accent-soft: #e8f0fd; --ok: #1f8a4c; --warn: #b26b00; --bad: #c4352b;
     --code: #f1f3f6; --radius: 10px;
     --off: rgba(196, 53, 43, .22); --partial: rgba(178, 107, 0, .20);
+    --mon0: #e9ecf1; --mon1: #fbd9a5; --mon2: #f3a64a; --mon3: #d9731a; --mon4: #9a4a0c;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -19,6 +20,7 @@ __NAKAMA_ICON_HEAD__
       --accent: #6b9cff; --accent-soft: #1e2a42; --ok: #4cc583; --warn: #f0a63a; --bad: #ff6b60;
       --code: #222733;
       --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26);
+      --mon0: #2c323e; --mon1: #6b4a1f; --mon2: #b06f22; --mon3: #ec962f; --mon4: #ffd08a;
     }
   }
   * { box-sizing: border-box; }
@@ -74,8 +76,12 @@ __NAKAMA_ICON_HEAD__
   .doc-preview a, .doc-row a { color: var(--accent); }
   .split { display: grid; grid-template-columns: minmax(240px, 360px) 1fr; gap: 16px; }
   .item.mail-hot { border-left: 3px solid var(--bad); } .mail-sum { white-space: normal; line-height: 1.4; margin: 2px 0; }
-  .mon-c { display: inline-block; width: 9px; height: 16px; margin-right: 1px; border-radius: 2px; background: var(--bad); vertical-align: middle; }
-  .mon-t td { vertical-align: top; } .mon-burst td { background: rgba(220, 60, 60, .08); }
+  .mon-c { display: inline-block; width: 10px; height: 18px; margin-right: 2px; border-radius: 2px; background: var(--mon0); vertical-align: middle; }
+  .mon-c.l1 { background: var(--mon1); } .mon-c.l2 { background: var(--mon2); } .mon-c.l3 { background: var(--mon3); } .mon-c.l4 { background: var(--mon4); }
+  .mon-t td { vertical-align: top; } .mon-burst td { background: var(--accent-soft); }
+  .mon-t a { color: var(--text); font-weight: 600; text-decoration: none; } .mon-t a:hover { color: var(--accent); text-decoration: underline; }
+  .mon-sum { color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.5; }
+  details.mon > summary { cursor: pointer; font-weight: 600; }
   .dq-mob { display: none; }
   .dq-filter { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
   /* q167: chevrons (each shape points into the next) with the waiting count on each joint */
@@ -1805,7 +1811,8 @@ function renderHome() {
     <div class="home-top"><div class="tiles home-tiles">
       ${tile("レビュー待ちの下書き", o.counts.drafts, "drafts")}
       ${tile("要対応（open）", o.counts.action_items_open, "action_items")}
-      ${tile("新着メール", o.counts.inbox_new, "inbox")}
+      ${tile("新着メール（24 時間）", o.counts.inbox_new, "inbox",
+        `<div class="muted" style="font-size:12px">${o.counts.inbox_reply ? `<span style="color:var(--bad);font-weight:600">要返信 ${o.counts.inbox_reply}</span>` : "要返信 0"}・監視 ${o.counts.inbox_alerts || 0}</div>`)}
       ${tile("未処理の変更依頼", o.counts.requests_open, "requests")}
       ${o.checks ? `${tile("期限切れのタスク", o.checks.overdue ? `<span style="color:var(--bad)">${o.checks.overdue}</span>` : 0, "tasks")}
       ${tile("今日が期日", o.checks.duetoday, "tasks")}
@@ -1941,8 +1948,9 @@ async function renderKind(tab) {
     items = items.filter(i => state.showAlerts || !["monitor", "alert"].includes(i.meta.status))
       .sort((a, b) => rank(a.meta) - rank(b.meta) || (b.meta.date || "").localeCompare(a.meta.date || ""));
   }
+  document.getElementById("show-done-wrap")?.remove();
   if (hasStatus) document.querySelector("#main .split").insertAdjacentHTML("beforebegin",
-    `<label class="cal-legend" style="display:block;margin:0 0 6px;cursor:pointer"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}>
+    `<label id="show-done-wrap" class="cal-legend" style="display:block;margin:0 0 6px;cursor:pointer"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}>
       完了も表示${hidden ? `（${hidden} 件を非表示）` : ""}</label>`);
   try { if (false) throw 0; }
   catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
@@ -2006,12 +2014,24 @@ async function monitorBoard() {
   if (!r.kinds.length) { box.innerHTML = '<div class="cal-legend" style="margin:0">監視メール: 過去 24 時間はありません</div>'; return; }
   const maxv = Math.max(1, ...r.kinds.flatMap(k => k.hours));
   const h0 = new Date(r.start).getHours();
-  const cells = k => k.hours.map((v, i) => `<span class="mon-c" title="${(h0 + i) % 24}時台 ${v} 件" style="opacity:${v ? 0.25 + 0.75 * v / maxv : 0.08}"></span>`).join("");
-  box.innerHTML = `<div class="cal-legend" style="margin:0 0 4px;font-weight:600">🚨 監視メール（過去 24 時間・種類ごと・1 マス = 1 時間）</div>
+  // 0 = empty, 1..4 = share of the busiest hour (discrete steps read better than opacity)
+  const level = v => v ? Math.min(4, Math.ceil(4 * v / maxv)) : 0;
+  const cells = k => k.hours.map((v, i) => `<span class="mon-c${level(v) ? " l" + level(v) : ""}" title="${(h0 + i) % 24}時台 ${v} 件"></span>`).join("");
+  // Bursts first, then the busiest in the last 24h; only the top 10 unless 全部見る
+  const kinds = [...r.kinds].sort((a, b) => (b.burst - a.burst) || (b.recent - a.recent) || (b.total - a.total));
+  const shown = state.monAll ? kinds : kinds.slice(0, 10);
+  const recent = kinds.reduce((n, k) => n + k.recent, 0), bursts = kinds.filter(k => k.burst).length;
+  box.innerHTML = `<details class="mon" id="mon-details" ${state.monOpen ? "open" : ""}>
+    <summary>🚨 監視メール 24 時間で ${recent} 件・${kinds.length} 種類${bursts ? `・🔥 急増 ${bursts}` : ""}</summary>
+    <div class="cal-legend" style="margin:6px 0 4px">1 マス = 1 時間（左が古い）。色が濃いほど件数が多い。🔥 = 24 時間で 5 件以上</div>
     <div class="tablewrap"><table class="mon-t"><tr><th>種類（件名から数字・ID を除いたもの）</th><th>24h</th><th>時間ごと</th><th>過去のメモ</th></tr>
-    ${r.kinds.map(k => `<tr${k.burst ? ' class="mon-burst"' : ""}><td><a href="#" data-mailopen="${esc(k.last_id)}">${k.burst ? "🔥 " : ""}${esc(k.kind)}</a>${k.summary ? `<div class="muted" style="font-size:12px">${esc(k.summary)}</div>` : ""}</td>
+    ${shown.map(k => `<tr${k.burst ? ' class="mon-burst"' : ""}><td><a href="#" data-mailopen="${esc(k.last_id)}">${k.burst ? "🔥 " : ""}${esc(k.kind)}</a>${k.summary ? `<div class="mon-sum">${esc(k.summary)}</div>` : ""}</td>
       <td style="text-align:right">${k.recent}<div class="muted" style="font-size:11px">累計 ${k.total}</div></td><td style="white-space:nowrap">${cells(k)}</td>
-      <td style="font-size:12px">${k.memos.map(x => `・${esc(x.text)}`).join("<br>") || '<span class="muted">なし</span>'}</td></tr>`).join("")}</table></div>`;
+      <td style="font-size:12px">${k.memos.map(x => `・${esc(x.text)}`).join("<br>") || '<span class="muted">なし</span>'}</td></tr>`).join("")}</table></div>
+    ${kinds.length > 10 ? `<button class="btn" id="mon-all" style="margin-top:6px">${state.monAll ? "上位 10 種類だけにする" : `全部見る（${kinds.length} 種類）`}</button>` : ""}
+  </details>`;
+  document.getElementById("mon-details").addEventListener("toggle", e => { state.monOpen = e.target.open; });
+  document.getElementById("mon-all")?.addEventListener("click", () => { state.monAll = !state.monAll; monitorBoard(); });
 }
 document.addEventListener("change", e => { if (e.target.id === "olk-alerts") { state.showAlerts = e.target.checked; render(); } });
 document.addEventListener("click", async e => {

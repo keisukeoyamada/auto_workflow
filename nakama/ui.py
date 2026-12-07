@@ -307,6 +307,36 @@ def system_jobs() -> list[dict]:
     return jobs
 
 
+# Inbox mails still waiting for the owner: hand-made "new", Outlook mails not yet judged
+# (triage / hold) and those Claude says need a reply. Monitor alerts and handled mail are left out.
+INBOX_WAITING = {"new", "triage", "hold", "reply"}
+
+def _inbox_counts(items: list[dict], now: datetime) -> dict:
+    """Dashboard numbers: mail that arrived in the last 24 h (monitor alerts counted apart),
+    and what still waits for the owner whatever its age."""
+    since = now - timedelta(hours=24)
+    new = alerts = 0
+    for it in items:
+        meta = it["meta"]
+        try:
+            when = datetime.fromisoformat(str(meta.get("date", "")))
+            recent = (when if when.tzinfo else when.replace(tzinfo=now.tzinfo)) >= since
+        except ValueError:
+            recent = False
+        if not recent:
+            continue
+        if meta.get("status") in ("monitor", "alert"):
+            alerts += 1
+        else:
+            new += 1
+    return {
+        "inbox_new": new,
+        "inbox_alerts": alerts,
+        "inbox_reply": sum(1 for i in items if i["meta"].get("status") == "reply"),
+        "inbox_waiting": sum(1 for i in items if i["meta"].get("status") in INBOX_WAITING),
+    }
+
+
 def overview(samples: bool = True) -> dict:
     fleet = load_fleet()
     tz = ZoneInfo(fleet.timezone)
@@ -327,9 +357,10 @@ def overview(samples: bool = True) -> dict:
             "last_run": runs.get(spec.name),
         })
 
-    def count(kind: str, status: str | None = None) -> int:
+    def count(kind: str, status: str | set[str] | None = None) -> int:
         items = _list_kind(kind, samples)
-        return sum(1 for i in items if status is None or i["meta"].get("status") == status)
+        wanted = {status} if isinstance(status, str) else status
+        return sum(1 for i in items if wanted is None or i["meta"].get("status") in wanted)
 
     # the ticket folder may be a slow synced drive (10 s+): counted in a thread, never blocks the overview
     my_open = _my_open_nonblocking() if fleet.ticketing.get("base") else 0
@@ -348,7 +379,7 @@ def overview(samples: bool = True) -> dict:
             "drafts": count("drafts"),
             "action_items_open": count("action_items", "open"),
             "requests_open": count("requests", "open"),
-            "inbox_new": count("inbox", "new"),
+            **_inbox_counts(_list_kind("inbox", samples), datetime.now(tz)),
             "my_tasks_open": my_open,
         },
         "has_ticketing": bool((fleet.ticketing or {}).get("base")),
@@ -2505,7 +2536,7 @@ def _queues(fleet, samples: bool = True) -> dict[str, int]:
     q = {
         "furiwake": count("leads", lambda m: m.get("status") == "new"),
         "sabaki": count("leads", lambda m: m.get("status") == "assigned" and m.get("owner") == fleet.owner.get("member_id")),
-        "henji": count("inbox", lambda m: m.get("status") == "new"),
+        "henji": count("inbox", lambda m: m.get("status") in INBOX_WAITING),
         "coordinator": count("requests", lambda m: m.get("status") == "open"),
         "you_drafts": count("drafts", lambda m: True),
         "you_actions": count("action_items", lambda m: m.get("status") == "open"),
