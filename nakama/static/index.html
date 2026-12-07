@@ -2011,9 +2011,10 @@ function mailItem(it) {
     <div class="s">${pill(label, cls)} ${esc(m.from_name || m.from || "")} ${esc((m.date || "").slice(5, 16).replace("T", " ").replace("-", "/"))}${m.folder && m.folder !== "受信トレイ" ? ` <span class="muted">📁 ${esc(m.folder.split("/").pop())}</span>` : ""}${m.memo ? " 📝" : ""}</div>
     ${acts ? `<div class="row mail-acts" style="gap:4px;margin-top:4px">${acts}</div>` : ""}</div>`;
 }
-async function mailPanel(mid) {
+async function mailPanel(mid, given) {
   const box = document.getElementById("mail-panel"); if (!box) return;
-  let d; try { d = await api("/api/mail?id=" + encodeURIComponent(mid)); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  let d = given;
+  if (!d) { try { d = await api("/api/mail?id=" + encodeURIComponent(mid)); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; } }
   const m = d.meta, st = m.status, [label, cls] = MAIL_ST[st] || [st, ""];
   const judged = m.needs_reply ? `AI の判定: <b>${m.needs_reply === "yes" ? "返信が必要" : "返信不要"}</b>${m.priority === "high" ? "（急ぎ）" : ""}${m.reason ? ` — ${esc(m.reason)}` : ""}` : st === "alert" || st === "monitor" ? "監視メール（返信の判定はしません）" : "AI の判定待ち（数分で出ます）";
   const btn = (s, t, primary) => `<button class="btn${primary ? " primary" : ""}" data-mailjudge="${s}" data-mid="${esc(mid)}">${t}</button>`;
@@ -2093,18 +2094,42 @@ document.addEventListener("click", async e => {
   const ol = e.target.closest("[data-mailol]");
   const id = e.target.id;
   if (!j && !ol && !["mail-draft-save", "mail-memo-save", "mail-draft-copy"].includes(id)) return;
+  if (j) e.stopImmediatePropagation();  // a button on a list row must not also open the row (same document listener chain)
+  let d;
   try {
     if (id === "mail-draft-copy") { await navigator.clipboard.writeText(document.getElementById("mail-draft").value); toast("コピーしました"); return; }
     if (ol) { await api("/api/mail/outlook", { id: ol.dataset.mid, reply: ol.dataset.mailol === "reply", text: (document.getElementById("mail-draft") || {}).value || "" });
               toast(ol.dataset.mailol === "reply" ? "Outlook に返信画面を開きました（送信は Outlook で）" : "Outlook で開きました"); return; }
-    if (j) { await api("/api/mail/judge", { id: j.dataset.mid, status: j.dataset.mailjudge });
+    if (j) { d = await api("/api/mail/judge", { id: j.dataset.mid, status: j.dataset.mailjudge });
              toast({ read: "読んだにしました（一覧から隠します）", done: "返信済みにしました", skipped: "返信不要にしました（学習します）", reply: "返信が必要にしました（学習します）", triage: "もう一度判定します（数分）" }[j.dataset.mailjudge]); }
-    if (id === "mail-draft-save") { await api("/api/mail/draft", { id: e.target.dataset.mid, text: document.getElementById("mail-draft").value }); toast("返信案を保存しました（直し方を学習します）"); }
-    if (id === "mail-memo-save") { await api("/api/mail/memo", { id: e.target.dataset.mid, text: document.getElementById("mail-memo").value }); toast("メモを保存し、御用聞きに渡しました（全エージェントに共有）"); }
+    if (id === "mail-draft-save") { d = await api("/api/mail/draft", { id: e.target.dataset.mid, text: document.getElementById("mail-draft").value }); toast("返信案を保存しました（直し方を学習します）"); }
+    if (id === "mail-memo-save") { d = await api("/api/mail/memo", { id: e.target.dataset.mid, text: document.getElementById("mail-memo").value }); toast("メモを保存し、御用聞きに渡しました（全エージェントに共有）"); }
   } catch (er) { toast(er.message); return; }
-  const keep = document.getElementById("viewer")?.dataset.path;
-  if (state.tab === "inbox") { if (keep) state.selected.inbox = keep; render(); }
+  if (d && state.tab === "inbox") mailSoftUpdate(d);
 });
+// Update just the changed mail (its list row and, if open, its panel) instead of re-rendering the tab
+function mailSoftUpdate(d) {
+  const path = "workspace/mail/inbox/" + d.id + ".md";
+  const row = [...document.querySelectorAll("#list .item")].find(el => el.dataset.path === path);
+  const hide = !state.showDone && ["info", "read", "skipped", "done"].includes(d.meta.status);
+  if (row) {
+    if (hide && !row.classList.contains("active")) row.remove();
+    else {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = mailItem({ path, name: d.id + ".md", title: row.querySelector(".t")?.textContent.replace(/^🔥 /, "") || d.meta.subject, meta: d.meta });
+      const fresh = tmp.firstElementChild;
+      if (row.classList.contains("active")) fresh.classList.add("active");
+      if (hide) fresh.style.opacity = ".45";  // stays while it is open; gone on the next visit
+      row.replaceWith(fresh);
+    }
+    const label = document.getElementById("show-done-wrap");
+    if (hide && label) {
+      const m = label.textContent.match(/（(\d+) 件を非表示）/), n = (m ? Number(m[1]) : 0) + 1;
+      label.lastChild.textContent = label.lastChild.textContent.replace(/（\d+ 件を非表示）|$/, `（${n} 件を非表示）`);
+    }
+  }
+  if (document.getElementById("viewer")?.dataset.path === path) mailPanel(d.id, d);
+}
 async function olkCard() {
   const box = document.getElementById("olk-card"); if (!box) return;
   let r; try { r = await api("/api/outlook"); } catch { return; }
