@@ -12,7 +12,11 @@ REPO = Path(__file__).resolve().parent.parent
 @pytest.fixture(autouse=True)
 def repo(monkeypatch, tmp_path):
     """Read this checkout's config / agents whatever NAKAMA_HOME says; reports and the like go to a temp dir."""
-    for mod, name, value in ((config, "CONFIG_DIR", REPO / "config"), (config, "AGENTS_DIR", REPO / "agents"),
+    cfg = tmp_path / "config"  # the committed example only: this machine's fleet.yaml may differ (gurume in Work, ...)
+    cfg.mkdir()
+    for f in (REPO / "config").glob("*.example.*"):
+        (cfg / f.name).write_bytes(f.read_bytes())
+    for mod, name, value in ((config, "CONFIG_DIR", cfg), (config, "AGENTS_DIR", REPO / "agents"),
                              (agentdesk, "AGENTS_DIR", REPO / "agents"), (agentdesk, "KNOWLEDGE_DIR", REPO / "knowledge"),
                              (agentdesk, "WORKSPACE_DIR", tmp_path / "ws")):
         monkeypatch.setattr(mod, name, value)
@@ -106,12 +110,12 @@ def test_gurume_prompt_hands_searches_over_and_admits_failure():
 
 
 def test_model_choice_is_saved_on_the_thread_and_followups_keep_it(box):
-    opus = "claude-opus-5-5"
-    t = askai.ask("personal", "比べて", model=opus)
-    assert askai.get(t["id"])["model"] == opus and box[-1][1] == {"model": opus}
+    other = "claude-sonnet-5-5"  # the non-default model (Opus is the default)
+    t = askai.ask("personal", "比べて", model=other)
+    assert askai.get(t["id"])["model"] == other and box[-1][1] == {"model": other}
     askai.ask("personal", "もっと", t["id"])                       # 深掘り: same model by default
-    assert box[-1][1] == {"model": opus} and askai.get(t["id"])["model"] == opus
-    assert askai.listing("personal")["recent"][0]["model"] == opus
+    assert box[-1][1] == {"model": other} and askai.get(t["id"])["model"] == other
+    assert askai.listing("personal")["recent"][0]["model"] == other
     d = askai.ask("personal", "既定")
     assert askai.get(d["id"])["model"] == askai.MODEL and box[-1][1] == {}
     with pytest.raises(askai.AskError):

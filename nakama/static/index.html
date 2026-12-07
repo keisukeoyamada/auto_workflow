@@ -6333,9 +6333,16 @@ async function waitForRestart() {
     catch (e) { if (!serverGone(e)) { location.reload(); return; } }
   }
 }
+// one overview request at a time: callers that arrive while one is in flight share it
+let _ovFlight = null;
+function fetchOverview() {
+  if (!_ovFlight) _ovFlight = api("/api/overview?" + sq()).finally(() => { _ovFlight = null; });
+  return _ovFlight;
+}
+const OV_KEY = "nakama.overview";
 async function refreshOverview(force = false) {
   let o;
-  try { o = await api("/api/overview?" + sq()); }
+  try { o = await fetchOverview(); }
   catch (e) {
     if (serverGone(e) && ((state.overview || {}).deploy || {}).deploying) { waitForRestart(); return; }
     toast("サーバーに接続できません: " + e.message); return;
@@ -6346,6 +6353,7 @@ async function refreshOverview(force = false) {
   const key = JSON.stringify({ ...o, now: o.now.slice(0, 10) });  // ignore the clock, keep the date
   const changed = force || key !== state.overviewKey;
   state.overview = o; state.overviewKey = key;
+  if (changed && !GUEST_TABS.length) store.set(OV_KEY, JSON.stringify(o));  // drawn at once on the next page load
   renderHeader();                                   // only patches what differs (see setHTML)
   if (changed && state.tab === "home") renderHome();
   const ct = document.querySelector(".core-tiles"); if (ct && changed) ct.innerHTML = coreTilesInner(o);  // Personal / Family homes
@@ -6999,7 +7007,12 @@ document.addEventListener("click", async ev => {
 window.addEventListener("hashchange", () => { if (VISITOR) return; state.tab = location.hash.slice(1) || "home"; render(); });
 
 if (!VISITOR) {
-  refreshOverview().then(render);
+  // Draw at once from the last overview this browser saw (the server's answer replaces it within a second or two);
+  // a first visit waits for the server as before.
+  let cached = null;
+  try { cached = GUEST_TABS.length ? null : JSON.parse(store.get(OV_KEY) || "null"); } catch { cached = null; }
+  if (cached && cached.agents) { state.overview = cached; state.overviewKey = ""; render(); refreshOverview(); }
+  else refreshOverview().then(render);
   setInterval(refreshOverview, 15000);  // keep agent status / counts fresh
 }
 </script>

@@ -1866,9 +1866,15 @@ def _nid(*parts: str) -> str:
     return hashlib.sha1("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
+_task_url_memo: dict = {}
+
+
 def _task_link(task_id: str) -> str:
-    """Planner URL from `ticketing.task_url` (a copied task link with the id replaced by {id})."""
-    template = str((load_fleet().ticketing or {}).get("task_url") or "")
+    """Planner URL from `ticketing.task_url` (a copied task link with the id replaced by {id}).
+    The template is re-read at most every 5 s: this runs once per task row (150+ load_fleet calls was ~2 s)."""
+    if time.time() - _task_url_memo.get("at", 0) > 5:
+        _task_url_memo.update(at=time.time(), url=str((load_fleet().ticketing or {}).get("task_url") or ""))
+    template = _task_url_memo["url"]
     return template.replace("{id}", task_id) if task_id and "{id}" in template else ""
 
 
