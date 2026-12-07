@@ -521,6 +521,34 @@ def set_judgement(mid: str, status: str) -> dict[str, Any]:
     return detail(mid)
 
 
+HANDLED = ("read", "skipped", "done")
+
+
+def read_folder(folder: str, write_back: bool = True) -> dict[str, Any]:
+    """「このフォルダを全部読んだに」: every mail of one Outlook folder not handled yet -> 読んだ
+    (monitor alerts only get the read mark). Outlook is updated in the background: one COM call per mail."""
+    folder = (folder or "").strip()
+    if not folder:
+        raise ValueError("フォルダを選んでください")
+    changed = []
+    for p in sorted(INBOX.glob("M-*.md")):
+        meta, _ = read(p)
+        if meta.get("folder") != folder or meta.get("status") in HANDLED or meta.get("read") == "yes":
+            continue
+        if meta.get("status") in ("alert", "monitor"):
+            update(p, read="yes")
+        else:
+            update(p, status="read")
+            close_action(p.stem)
+        changed.append((p.stem, meta))
+    if write_back and changed:
+        def mark_all():
+            for mid, meta in changed:
+                _write_back(mid, meta, "read")
+        threading.Thread(target=mark_all, daemon=True, name="mail-read-folder").start()
+    return {"folder": folder, "count": len(changed)}
+
+
 def save_draft(mid: str, text: str) -> dict[str, Any]:
     """The owner's edited reply: saved as the draft, and the difference is feedback."""
     path = mail_path(mid)

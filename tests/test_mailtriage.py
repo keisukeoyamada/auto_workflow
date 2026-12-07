@@ -216,3 +216,15 @@ def test_read_on_an_alert_keeps_it_on_the_board(ws):
     mt.set_judgement(mid, "read")
     meta, _ = mt.read(mt.mail_path(mid))
     assert (meta["status"], meta["read"]) == ("alert", "yes")
+
+
+def test_read_folder_marks_only_that_folder(ws):
+    a = put("a", "お知らせ1", folder="通知", status="info")
+    b = put("b", "見積の件", folder="受信トレイ", status="reply")
+    c = put("c", "Job failed", folder="監視", status="alert", kind="Job failed")
+    d = put("d", "お知らせ2", folder="通知", status="skipped")
+    assert mt.read_folder("通知", write_back=False)["count"] == 1          # the skipped one is already handled
+    assert mt.read(mt.mail_path(a))[0]["status"] == "read" and mt.read(mt.mail_path(b))[0]["status"] == "reply"
+    assert mt.read_folder("監視", write_back=False)["count"] == 1
+    assert mt.read(mt.mail_path(c))[0]["read"] == "yes" and mt.read(mt.mail_path(d))[0]["status"] == "skipped"
+    assert mt.read_folder("監視", write_back=False)["count"] == 0          # twice = nothing more

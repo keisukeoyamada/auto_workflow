@@ -1965,7 +1965,8 @@ async function renderKind(tab) {
     if (order.length > 1 || state.mailFolder) document.querySelector("#main .split").insertAdjacentHTML("beforebegin",
       `<div id="mail-folders" class="row" style="gap:6px;flex-wrap:wrap;margin:0 0 8px">
         <button class="btn${state.mailFolder ? "" : " primary"}" data-mailfolder="">すべて</button>
-        ${order.map(f => `<button class="btn${state.mailFolder === f ? " primary" : ""}" data-mailfolder="${esc(f)}" title="${esc(f)}">📁 ${esc(f.split("/").pop())}${folders[f] ? ` ${folders[f]}` : ' <span class="muted">0</span>'}</button>`).join("")}</div>`);
+        ${order.map(f => `<button class="btn${state.mailFolder === f ? " primary" : ""}" data-mailfolder="${esc(f)}" title="${esc(f)}">📁 ${esc(f.split("/").pop())}${folders[f] ? ` ${folders[f]}` : ' <span class="muted">0</span>'}</button>`).join("")}
+        ${state.mailFolder ? `<button class="btn" id="mail-read-folder" data-folder="${esc(state.mailFolder)}" style="margin-left:auto">✓ このフォルダを全部読んだに</button>` : ""}</div>`);
     items = items.filter(i => state.mailFolder ? i.meta.folder === state.mailFolder : state.showAlerts || !isAlert(i))
       .sort((a, b) => rank(a.meta) - rank(b.meta) || (b.meta.date || "").localeCompare(a.meta.date || ""));
   }
@@ -2084,6 +2085,14 @@ document.addEventListener("change", e => { if (e.target.id === "olk-alerts") { s
 document.addEventListener("click", e => {
   const f = e.target.closest("[data-mailfolder]");
   if (f) { state.mailFolder = f.dataset.mailfolder; render(); }
+  if (e.target.id === "mail-read-folder") {
+    const folder = e.target.dataset.folder;
+    if (!confirm(`「${folder}」のメールを全部「読んだ」にします（Outlook でも既読）。よいですか？`)) return;
+    e.target.disabled = true;
+    api("/api/mail/read-folder", { folder }).then(r => { toast(`${r.count} 件を読んだにしました（Outlook には順に反映）`); render(); })
+      .catch(er => { e.target.disabled = false; toast(er.message); });
+    return;
+  }
   const a = e.target.closest("[data-mailaction]");
   if (a) { e.preventDefault(); jumpToItem("action_items", a.dataset.mailaction); }
 });
