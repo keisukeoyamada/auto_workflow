@@ -388,6 +388,16 @@ Synology での設定（1 回だけ）:
 
 止めたいときは、タスクスケジューラでこのタスクを無効にします。
 
+**リポジトリを非公開（private）にするとき**: 公開リポジトリならトークンなしで動きますが、非公開にすると、NAS が GitHub を読むのにトークンが要ります。**先にトークンを置いてから**非公開にしてください（逆にすると自動デプロイが止まり、直すのに NAS で手作業が要ります）。
+
+1. GitHub の Settings > Developer settings > **Fine-grained tokens** で作る。Repository access は **このリポジトリだけ**、権限は **Contents / Metadata / Checks / Pull requests を Read-only**（書き込みは付けない）。
+2. NAS の `.env` に `GITHUB_READ_TOKEN=<トークン>` を書き、`sudo docker compose up -d --force-recreate`（要望タブの「PR がマージされたか」の確認に使う）。
+3. 自動デプロイは同じ `.env` から読みます（`scripts/git-credential-env.sh` 経由で git に、標準入力で curl に渡すので、コマンドライン（ps）には出ません）。設定は不要です。
+4. GitHub で非公開に切り替え、次の自動デプロイの記録（`logs/autodeploy.log`）にエラーが出ていないか確かめる。
+5. devbox（要望の実装）は `secrets/github-token` で clone もします。このトークンに **Contents: Read and write** と **Pull requests: Read and write** が付いていれば、そのまま動きます。
+
+- GitHub Free のまま非公開にすると、`main` のブランチ保護（PR 必須など）は効かなくなり、Actions も月 2,000 分の無料枠の対象になります（公式: GitHub Docs「About protected branches」「About billing for GitHub Actions」）。
+
 ### 要望の要件定義（Claude が定期的に読む・任意）
 
 要望タブの要望を、Claude が朝・昼・夜に読んで、要件（対応案・規模・決めてほしいこと・やること・受け入れ条件）を書きます。コードには触りません。
