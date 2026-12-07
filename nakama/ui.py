@@ -2029,6 +2029,16 @@ def notifications(include_acked: bool = False, samples: bool = True) -> dict:
             add("workplan", "共有 Excel（稼働予定/実績）の列の構成が変わりました。確認するまで書き込みを止めています",
                 key=f"workplan-header-{hs['at']}", when=today.isoformat(), tab="workplan", group="要対応",
                 detail="／".join(hs["changes"]))
+        try:  # a past meeting's follow-up (minutes review, sharing, OneNote ...) still open
+            from .work import meetsteps
+            follow = meetsteps.open_followups(today)
+        except Exception:  # noqa: BLE001
+            log.exception("meeting follow-ups failed")
+            follow = []
+        for f in follow:
+            add("deckprep", f"{f['name']} {f['label']} 開催分: 残り {f['remaining']} 件" + (f"（期限切れ {f['late']}）" if f["late"] else ""),
+                key=f"meetsteps-{f['id']}-{f['date']}-{f['remaining']}", when=f["date"], tab="deckprep", group="要対応",
+                detail=f"次: {f['next']}。定例 > 定例資料 の「開催ごとの準備と後処理」でチェック（担当外ならグレーに）。")
         try:
             seasonal = deckprep.seasonal_reminders(today)
         except Exception:  # noqa: BLE001
@@ -3353,6 +3363,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/deckprep":
             from .work import deckprep
             self._dispatch(deckprep.status)
+        elif url.path == "/api/deckprep/board":  # one row per meeting date: prep / day / follow-up steps left
+            from .work import meetsteps
+            self._dispatch(meetsteps.board)
         elif url.path == "/api/timesheet":
             from .work import timesheet
             self._dispatch(lambda: timesheet.overview(str(q.get("month", ""))[:7]))
@@ -3613,6 +3626,13 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/deckprep/unbadge":  # blocking: PowerPoint removes the badges
             from .work import deckprep
             self._dispatch(lambda: deckprep.remove_badges(str(body.get("id", ""))))
+        elif url.path == "/api/deckprep/step":
+            from .work import meetsteps
+            self._dispatch(lambda: meetsteps.check(str(body.get("id", "")), str(body.get("date", "")),
+                                                   int(body.get("index", -1)), bool(body.get("done"))))
+        elif url.path == "/api/deckprep/off":
+            from .work import meetsteps
+            self._dispatch(lambda: meetsteps.set_off(str(body.get("id", "")), str(body.get("date", "")), bool(body.get("off"))))
         elif url.path == "/api/deckprep/check":
             from .work import deckprep
             self._dispatch(lambda: deckprep.check(str(body.get("id", "")), int(body.get("index", -1)), bool(body.get("done"))))

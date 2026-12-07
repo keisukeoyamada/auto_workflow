@@ -396,6 +396,12 @@ __NAKAMA_ICON_HEAD__
   .kj-histbox[open] > summary::marker { content: "▾ "; }
   /* askai: AI に聞く / 調べ物 */
   .home-top { display: flex; gap: 16px; align-items: stretch; margin-bottom: 16px; } .home-top > .tiles { margin: 0; flex: none; }
+  .dpb-row { border-top: 1px solid var(--line); padding: 6px 0; } .dpb-row > summary { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; cursor: pointer; list-style: none; }
+  .dpb-date { font-weight: 700; min-width: 92px; } .dpb-name { min-width: 130px; } .dpb-n { font-size: 12px; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
+  .dpb-n.ok { background: transparent; color: var(--muted); } .dpb-left { margin-left: auto; } .dpb-off { padding: 2px 8px; font-size: 12px; }
+  .dpb-row.off { opacity: .45; } .dpb-row.late > summary .dpb-date { color: var(--bad); }
+  .dpb-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 16px; padding: 6px 0 4px 8px; }
+  .dpb-step { display: block; margin: 4px 0; cursor: pointer; } .dpb-step.late { color: var(--bad); }
   #intakecard textarea { min-height: 64px; } .intake-item { border-top: 1px solid var(--line); padding: 6px 0; } .intake-item summary { cursor: pointer; list-style: none; } .intake-item summary .btn { padding: 2px 8px; }
   #askslot { flex: 1; min-width: 0; display: none; } #askslot:has(#askhost) { display: block; }
   #askslot #askhost { padding: 0; height: 100%; } #askslot #askhost > .card { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; margin: 0; }
@@ -5657,6 +5663,46 @@ async function mrRender() {
   }
 }
 function dpFolded() { try { const v = JSON.parse(store.get("dpFold") || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } }
+// 開催ごとの準備と後処理: one row per meeting date, steps by phase, 担当外 greys a date out
+const DP_PHASE_ICON = { prep: "🛠", day: "🎤", post: "📨" };
+async function dpBoard() {
+  const box = document.getElementById("dp-board"); if (!box) return;
+  let b; try { b = await api("/api/deckprep/board"); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const open = new Set(JSON.parse(store.get("dpBoardOpen") || "[]"));
+  const cnt = (r, p) => r.total[p] ? `<span class="dpb-n ${r.left[p] && !r.off ? "" : "ok"}" title="${esc(b.phases[p])}: 残り ${r.left[p]} / ${r.total[p]}">${DP_PHASE_ICON[p]} ${r.total[p] - r.left[p]}/${r.total[p]}</span>` : "";
+  const rows = b.rows.map(r => {
+    const key = `${r.id}|${r.date}`, isOpen = open.has(key) || (!r.off && r.remaining && (r.today || r.late));
+    const steps = Object.keys(b.phases).map(p => {
+      const xs = r.steps.filter(x => x.phase === p); if (!xs.length) return "";
+      return `<div class="dpb-ph"><b>${DP_PHASE_ICON[p]} ${esc(b.phases[p])}</b>${xs.map(x => `<label class="dpb-step${x.late ? " late" : ""}">
+        <input type="checkbox" data-dpstep="${esc(key)}|${x.i}" ${x.done ? "checked" : ""} ${r.off ? "disabled" : ""}> ${esc(x.text)}
+        ${x.due ? `<span class="cal-legend" style="display:inline;margin:0 0 0 6px">${esc(x.due.slice(5).replace("-", "/"))}${x.late ? " 期限切れ" : ""}</span>` : ""}${x.auto === "folder" ? '<span class="cal-legend" style="display:inline;margin:0 0 0 4px">（フォルダで自動）</span>' : ""}</label>`).join("")}</div>`;
+    }).join("");
+    return `<details class="dpb-row${r.off ? " off" : ""}${r.late && !r.off ? " late" : ""}" data-dpbkey="${esc(key)}" ${isOpen ? "open" : ""}>
+      <summary><span class="dpb-date">${esc(r.label)}${r.today ? " 今日" : ""}</span><span class="dpb-name">${esc(r.name)}</span>
+        ${cnt(r, "prep")}${cnt(r, "day")}${cnt(r, "post")}
+        <span class="dpb-left">${r.off ? "担当外" : r.remaining ? `残り <b>${r.remaining}</b>${r.late ? `・<span style="color:var(--bad)">期限切れ ${r.late}</span>` : ""}` : "✓ 完了"}</span>
+        <button class="btn dpb-off" data-dpoff="${esc(key)}" data-on="${r.off ? "0" : "1"}" title="${r.off ? "自分の担当に戻す" : "この回は自分の担当ではない（グレーにして数えない）"}">${r.off ? "担当に戻す" : "担当外"}</button></summary>
+      <div class="dpb-body">${steps}</div></details>`;
+  }).join("");
+  box.innerHTML = `<div class="card"><h2>開催ごとの準備と後処理 <span class="cal-legend" style="display:inline;margin:0 0 0 8px">🛠 準備・🎤 当日・📨 後処理（済/全）。担当外の回はグレーで数えません。手順は fleet.yaml の <code>deck_prep[].steps</code></span></h2>
+    ${rows || '<div class="empty">開催がありません</div>'}</div>`;
+  box.querySelectorAll("details.dpb-row").forEach(d => d.addEventListener("toggle", () => {
+    const s = new Set(JSON.parse(store.get("dpBoardOpen") || "[]")); d.open ? s.add(d.dataset.dpbkey) : s.delete(d.dataset.dpbkey);
+    store.set("dpBoardOpen", JSON.stringify([...s].slice(-30)));
+  }));
+  box.querySelectorAll("[data-dpstep]").forEach(c => c.addEventListener("change", async () => {
+    const [id, date, i] = c.dataset.dpstep.split("|");
+    try { await api("/api/deckprep/step", { id, date, index: Number(i), done: c.checked }); dpBoard(); loadNotifications(); }
+    catch (e) { toast(e.message); c.checked = !c.checked; }
+  }));
+  box.querySelectorAll("[data-dpoff]").forEach(btn => btn.addEventListener("click", async e => {
+    e.preventDefault();   // inside <summary>: do not toggle the row
+    const [id, date] = btn.dataset.dpoff.split("|");
+    try { await api("/api/deckprep/off", { id, date, off: btn.dataset.on === "1" }); dpBoard(); loadNotifications(); }
+    catch (er) { toast(er.message); }
+  }));
+}
 async function renderDeckprep() {
   const main = document.getElementById("main");
   let d;
@@ -5671,7 +5717,6 @@ async function renderDeckprep() {
       <ul style="margin:4px 0 0 0;padding:4px 8px 4px 24px;max-height:120px;overflow-y:auto;border:1px solid var(--line);border-radius:8px">${x.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ul>` : "";
     const res = log(m.result, "作成") + log(m.todo_update, "ToDo とワッペンを更新");
     const files = m.ready ? `<div class="cal-legend" style="margin-top:6px">📁 ${esc(m.folder)}<br>${m.files.map(esc).join("<br>")}</div>` : "";
-    const checks = m.checklist.map((c, i) => `<label style="display:block;margin:4px 0;cursor:pointer"><input type="checkbox" data-dpcheck="${esc(m.id)}|${i}" ${c.done ? "checked" : ""}> ${esc(c.text)}</label>`).join("");
     const todo = m.todo.length ? `<details open style="margin-top:8px"><summary class="cal-legend" style="cursor:pointer">前回（${esc(m.source)}）の議事メモの ToDo</summary>
       <ul style="margin:4px 0 0 18px;padding:0">${m.todo.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>` : "";
     const mail = m.mail_text ? `<div class="card"><h2>メールの文面<span class="right"><button class="btn" data-dpcopymail="${esc(m.id)}">📋 コピー</button></span></h2>
@@ -5690,11 +5735,14 @@ async function renderDeckprep() {
       <div class="cal-legend">前回のフォルダをコピーして日付を直し、パワポは 2 週前以前のセクションを削除 → EOF 以降を Appendix へ → 前回のセクションを複製（前が今週・後ろが過去断面）→ 表紙の日付を更新 → 前回の議事メモから ToDo スライドを更新（Claude・数円）→ 実施時期が今回の行に色付け。
         変えたスライドには黄色の「更新済み」、手作業が残るスライドには「要対応」のワッペンを貼ります（会議の前に 🧽 で外す）。議事メモはテンプレートから作り直します。</div>
       ${res}${files}</div>
-    <div class="split"><div class="card"><h2>残りの手作業</h2>${checks}${todo}</div>
+    <div class="split"><div class="card"><h2>前回の ToDo</h2>${todo || '<div class="empty">なし</div>'}
+        <div class="cal-legend">手作業のチェックは上の「開催ごとの準備と後処理」で（開催日ごと）。</div></div>
       <div class="card"><h2>Teams 投稿の文面<span class="right"><button class="btn" data-dpcopy="${esc(m.id)}">📋 コピー</button></span></h2>
         <pre style="white-space:pre-wrap;margin:0" id="dp-text-${esc(m.id)}">${esc(m.teams_text)}</pre>
         <div class="cal-legend">投稿は自分で（この画面からは送りません）。文面は fleet.yaml の <code>teams_text</code> で変えられます。</div></div></div>${mail}</div>`;
   }).join("") + '</div><div class="dp-right"><div class="card" id="mr-box"><div class="empty">読み込み中…</div></div></div></div>';
+  main.insertAdjacentHTML("afterbegin", '<div id="dp-board"><div class="card"><div class="empty">読み込み中…</div></div></div>');
+  dpBoard();
   mrRender();
   main.querySelectorAll("[data-dpfold]").forEach(b => b.addEventListener("click", () => {
     const id = b.dataset.dpfold, box = b.closest(".dp-meet"), closed = !box.classList.contains("closed");
