@@ -2855,9 +2855,23 @@ function dqFlow(r) {
 }
 // Screenshots (owner only): thumbnails are fetched with the token and shown through blob URLs; click = full size.
 const DQ_IMG_MAX = 5, DQ_IMG_BYTES = 5 * 1024 * 1024;
+const DQ_EXTS = ["png", "jpg", "jpeg", "webp", "gif", "pdf", "txt", "csv", "tsv", "md", "log", "json", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp"];
+const DQ_FILE_BYTES = 8 * 1024 * 1024;
+function dqSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
 function dqThumbs(x) {
-  const a = x.attachments || [];
-  return a.length ? `<div class="row" style="margin-top:4px">${a.map(n => `<img data-dqimg="${esc(n)}" alt="スクリーンショット" style="height:56px;max-width:120px;object-fit:cover;border:1px solid var(--line);border-radius:6px;cursor:zoom-in">`).join("")}</div>` : "";
+  // x.files (new) = {name, kind, orig, size}; older rows only have x.attachments (image names)
+  const a = x.files && x.files.length ? x.files : (x.attachments || []).map(n => ({ name: n, kind: "image", orig: n }));
+  return a.length ? `<div class="row" style="margin-top:4px">${a.map(f => f.kind === "image"
+    ? `<img data-dqimg="${esc(f.name)}" alt="${esc(f.orig)}" style="height:56px;max-width:120px;object-fit:cover;border:1px solid var(--line);border-radius:6px;cursor:zoom-in">`
+    : `<a href="#" class="btn" data-dqfile="${esc(f.name)}" data-dqkind="${esc(f.kind)}" data-dqorig="${esc(f.orig)}" title="${f.kind === "pdf" ? "新しいタブで開く" : "ダウンロード"}">${f.kind === "pdf" ? "📄" : "📎"} ${esc(f.orig)}${f.size ? `（${dqSize(f.size)}）` : ""}</a>`).join("")}</div>` : "";
+}
+async function dqOpenFile(name, kind, orig) {
+  const res = await fetch("/api/devreq/image?name=" + encodeURIComponent(name), { headers: { "X-Nakama-Token": TOKEN } });
+  if (!res.ok) throw new Error("ファイルを読み込めませんでした");
+  const blob = await res.blob();
+  if (kind === "pdf") { window.open(URL.createObjectURL(new Blob([blob], { type: "application/pdf" })), "_blank", "noopener"); return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = orig || name; document.body.appendChild(a); a.click(); a.remove();
 }
 async function dqImgUrl(name) {
   const res = await fetch("/api/devreq/image?name=" + encodeURIComponent(name), { headers: { "X-Nakama-Token": TOKEN } });
@@ -2872,7 +2886,7 @@ function dqHydrateImages() {
 function dqShowPreviews() {
   const box = document.getElementById("dq-previews");
   if (!box) return;
-  box.innerHTML = (state.dqFiles || []).map((f, i) => `<span style="position:relative"><img src="${f.data}" alt="" style="height:56px;border:1px solid var(--line);border-radius:6px"><button class="btn" data-dqdel="${i}" title="外す" style="position:absolute;top:-6px;right:-6px;padding:0 6px">×</button></span>`).join("");
+  box.innerHTML = (state.dqFiles || []).map((f, i) => `<span class="row" style="gap:4px;border:1px solid var(--line);border-radius:6px;padding:2px 6px">${f.image ? `<img src="${f.data}" alt="" style="height:40px;border-radius:4px">` : "📎"}<span>${esc(f.name)}（${dqSize(f.size)}）</span><button class="btn" data-dqdel="${i}" title="取り消し" style="padding:0 6px">×</button></span>`).join("");
 }
 // shrink big images in the browser before sending (long side <= 1600px); gif is kept as is
 function dqShrink(f) {
@@ -2898,24 +2912,26 @@ function dqShrink(f) {
 async function dqAddFiles(files) {
   state.dqFiles = state.dqFiles || [];
   for (const f of files) {
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast("画像は PNG / JPEG / WebP / GIF だけです"); continue; }
-    if (f.size > 20 * 1024 * 1024) { toast("画像が大きすぎます"); continue; }
-    if (state.dqFiles.length >= DQ_IMG_MAX) { toast(`画像は ${DQ_IMG_MAX} 枚までです`); break; }
-    const data = await dqShrink(f);
-    if (data.length > DQ_IMG_BYTES * 4 / 3) { toast("画像が大きすぎます（縮小しても 5 MB を超えます）"); continue; }
-    state.dqFiles.push({ data });
+    const ext = (f.name.includes(".") ? f.name.split(".").pop() : "").toLowerCase();
+    const image = /^image\/(png|jpeg|webp|gif)$/.test(f.type);
+    if (!image && !DQ_EXTS.includes(ext)) { toast(`「${f.name}」は添付できない種類です（PDF・Word・Excel・PowerPoint・CSV・テキスト・画像など）`); continue; }
+    if (state.dqFiles.length >= DQ_IMG_MAX) { toast(`添付は ${DQ_IMG_MAX} 個までです`); break; }
+    if (f.size > 20 * 1024 * 1024 || (!image && f.size > DQ_FILE_BYTES)) { toast(`「${f.name}」が大きすぎます（${DQ_FILE_BYTES / 1048576} MB まで）`); continue; }
+    const data = image ? await dqShrink(f) : await new Promise(ok => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.readAsDataURL(f); });
+    if (data.length > DQ_FILE_BYTES * 4 / 3) { toast(`「${f.name}」が大きすぎます（${DQ_FILE_BYTES / 1048576} MB まで）`); continue; }
+    state.dqFiles.push({ data, name: f.name || "貼り付け画像", size: Math.round(data.length * 3 / 4), image });
   }
   dqShowPreviews();
 }
 document.addEventListener("paste", ev => {
   if (state.tab !== "devreq" || !document.getElementById("dq-file")) return;
-  const fs = [...((ev.clipboardData || {}).files || [])].filter(f => f.type.startsWith("image/"));
+  const fs = [...((ev.clipboardData || {}).files || [])];
   if (fs.length) { ev.preventDefault(); dqAddFiles(fs); }
 });
 document.addEventListener("dragover", ev => { if (state.tab === "devreq" && document.getElementById("dq-file")) ev.preventDefault(); });
 document.addEventListener("drop", ev => {
   if (state.tab !== "devreq" || !document.getElementById("dq-file")) return;
-  const fs = [...ev.dataTransfer.files].filter(f => f.type.startsWith("image/"));
+  const fs = [...ev.dataTransfer.files];
   if (fs.length) { ev.preventDefault(); dqAddFiles(fs); }
 });
 function dqOpenImage(src) {
@@ -3016,7 +3032,7 @@ async function renderDevreqInner() {
     main.innerHTML = (r.guest ? "" : `<div class="dq-mflow">${dqFlow(r)}${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}</div>`)
       + `<div class="dq-sq">${Object.entries(DQ).map(([k, [l]]) => { const n = count(k);
       return `<button class="dq-sqt" data-dqst="${k}" aria-label="${l} ${n}件" title="${l}" ${n ? "" : "disabled"}><span class="ic" aria-hidden="true">${DQ_ICON[k] || "📋"}</span><span class="n">${n}</span></button>`; }).join("")}</div>
-      <div class="row" style="margin:12px 0 8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:0"><button class="btn primary" id="dq-add">追加</button></div>${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><label class="btn" for="dq-file">📷 画像を添付</label><input type="file" id="dq-file" accept="image/*" multiple style="display:none"><span id="dq-previews" class="row"></span></div>'}${viewBtn}`;
+      <div class="row" style="margin:12px 0 8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:0"><button class="btn primary" id="dq-add">追加</button></div>${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><label class="btn" for="dq-file">📎 ファイルを添付</label><input type="file" id="dq-file" accept="image/*,.pdf,.txt,.csv,.tsv,.md,.log,.json,.rtf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp" multiple style="display:none"><span id="dq-previews" class="row"></span></div>'}${viewBtn}`;
     dqShowPreviews();
     return;
   }
@@ -3029,7 +3045,7 @@ async function renderDevreqInner() {
       ${r.guest ? "" : dqFlow(r)}${dqTriageLine(r)}${dqImplLine(r)}${dqBulkLine(r)}
       ${r.guest ? '<div class="cal-legend" style="margin:0 0 8px">家族の要望だけが表示されます。行を押すと、メモへの返信や対応内容が見られます。やめたいときは状態を「取り下げ」に。</div>' : ""}
       <div class="row" style="margin-bottom:8px"><input id="dq-text" placeholder="新しい要望" style="flex:1;min-width:200px"><button class="btn primary" id="dq-add">追加（オープン）</button></div>
-      ${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><label class="btn" for="dq-file">📷 画像を添付</label><input type="file" id="dq-file" accept="image/*" multiple style="display:none"><span id="dq-previews" class="row"></span></div>'}
+      ${r.guest ? "" : '<div class="row" style="margin-bottom:8px"><label class="btn" for="dq-file">📎 ファイルを添付</label><input type="file" id="dq-file" accept="image/*,.pdf,.txt,.csv,.tsv,.md,.log,.json,.rtf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp" multiple style="display:none"><span id="dq-previews" class="row"></span></div>'}
       ${filterBar}${orderBar}<div class="dq-mob">${cards}${moreBtn}</div>
       <div class="dq-desk"><div class="tablewrap dqwrap"><table><tr><th>#</th><th>状態</th><th>だれ</th><th>要望（押すと変更内容・使い方）</th>${fam ? '<th title="チェックすると家族のログインにも表示">家族</th>' : ""}<th>${r.guest ? "指示・返信" : "あなたの指示"}</th><th>メモ（Claude）</th></tr>${rows.map(x => `<tr data-dqrow="${esc(x.id)}" style="cursor:pointer;background:${DQ_BG[x.status] || ""}">
         <td class="muted">${esc(x.id)}</td>
@@ -6722,6 +6738,12 @@ document.addEventListener("click", async ev => {
   if (t.dataset.dqfilter) { state.dqFilter = t.dataset.dqfilter; state.dqLimit = 20; localStorage.setItem("nakama.dqfilter", state.dqFilter); renderDevreq(); return; }
   if (t.id === "dq-more") { state.dqLimit = (state.dqLimit || 20) + 20; renderDevreq(); return; }
   if (t.dataset.dqdel !== undefined) { state.dqFiles.splice(Number(t.dataset.dqdel), 1); dqShowPreviews(); return; }
+  if (t.closest && t.closest("[data-dqfile]")) {
+    ev.preventDefault();
+    const el = t.closest("[data-dqfile]");
+    try { await dqOpenFile(el.dataset.dqfile, el.dataset.dqkind, el.dataset.dqorig); } catch (e) { toast(e.message); }
+    return;
+  }
   if (t.dataset.dqimg && t.src) {
     try { dqOpenImage(await dqImgUrl(t.dataset.dqimg)); } catch (e) { toast(e.message); }
     return;
@@ -6729,7 +6751,7 @@ document.addEventListener("click", async ev => {
   if (t.id === "dq-add") {
     try {
       const names = [];
-      for (const f of state.dqFiles || []) names.push((await api("/api/devreq/attach", { data: f.data })).name);
+      for (const f of state.dqFiles || []) names.push((await api("/api/devreq/attach", { data: f.data, filename: f.image ? "" : f.name })).name);
       await api("/api/devreq/add", { text: document.getElementById("dq-text").value, attachments: names });
       state.dqFiles = []; dqDraftSave(""); document.getElementById("dq-text").value = ""; toast("追加しました"); renderDevreq();
     }
