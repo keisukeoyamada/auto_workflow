@@ -8,6 +8,7 @@ import sys
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
+from . import spaces
 from .config import ConfigError, load_fleet
 from .runner import run_agent
 from .spawn import spawn_agent
@@ -35,22 +36,48 @@ def _job(name: str) -> None:
 
 
 def _rongo_job() -> None:
-    from . import rongo
+    from .personal import rongo
 
     result = rongo.run_generation()
     log.info("rongo: %s", result)
+
+
+def _triage_job() -> None:
+    from . import devtriage
+
+    log.info("devreq triage: %s", devtriage.run())
+
+
+def _implement_job() -> None:
+    from . import devimpl
+
+    log.info("devreq implement: %s", devimpl.run_scheduled())
 
 
 def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
     fleet = load_fleet()
     grace = int(fleet.limits.get("misfire_grace_seconds") or 3600)
     rongo_cfg = fleet.rongo or {}
-    if rongo_cfg.get("enabled"):  # not an agent: one short Claude call per chapter, a few chapters ahead
-        from .rongo import DEFAULT_SCHEDULE
+    if spaces.feature_on("rongo", rongo_cfg):  # not an agent: one short Claude call per chapter, a few chapters ahead
+        from .personal.rongo import DEFAULT_SCHEDULE
 
         scheduler.add_job(_rongo_job, CronTrigger.from_crontab(str(rongo_cfg.get("schedule") or DEFAULT_SCHEDULE),
                                                                timezone=fleet.timezone),
                           id="rongo#daily", max_instances=1, coalesce=True, misfire_grace_time=grace)
+    triage_cfg = (fleet.devreq or {}).get("triage") or {}
+    if triage_cfg.get("enabled"):  # not an agent: one Claude call per changed request, no tools
+        from .devtriage import DEFAULT_SCHEDULE as TRIAGE_SCHEDULE
+
+        scheduler.add_job(_triage_job, CronTrigger.from_crontab(str(triage_cfg.get("schedule") or TRIAGE_SCHEDULE),
+                                                                timezone=fleet.timezone),
+                          id="devreq#triage", max_instances=1, coalesce=True, misfire_grace_time=grace)
+    impl_cfg = (fleet.devreq or {}).get("implement") or {}
+    if impl_cfg.get("enabled"):  # hands 着手OK requests to the devbox container (which does the work)
+        from .devimpl import DEFAULT_SCHEDULE as IMPL_SCHEDULE
+
+        scheduler.add_job(_implement_job, CronTrigger.from_crontab(str(impl_cfg.get("schedule") or IMPL_SCHEDULE),
+                                                                   timezone=fleet.timezone),
+                          id="devreq#implement", max_instances=1, coalesce=True, misfire_grace_time=grace)
     for name, spec in fleet.agents.items():
         if not spec.enabled:
             continue
@@ -98,7 +125,7 @@ WBS_SYNC_JOB_ID = "_wbs_sync"
 
 def _wbs_sync() -> None:
     """Copy WBS edits made in the dashboard into the Excel files (skips files that are open in Excel)."""
-    from . import wbs
+    from .work import wbs
 
     if not wbs.load_pending():
         return
@@ -114,7 +141,7 @@ def _reminders() -> None:
 
     from .config import LOGS_DIR
     from .notify import notify_all
-    from . import overtime
+    from .work import overtime
 
     fleet = load_fleet()
     now = datetime.now(ZoneInfo(fleet.timezone))
@@ -124,7 +151,7 @@ def _reminders() -> None:
     except (OSError, json.JSONDecodeError):
         sent = {}
     key = f"overtime-{now.date().isoformat()}"
-    if overtime.reminder_due(now) and key not in sent:
+    if spaces.has("work") and overtime.reminder_due(now) and key not in sent:
         result = notify_all(fleet.notify, "今日の残業申請を上げてください（ダッシュボードの 勤怠 > 残業 で申請文をコピーできます）", "🕕 残業申請")
         sent[key] = now.isoformat(timespec="minutes")
         sent_file.write_text(json.dumps(sent, indent=1), encoding="utf-8")
@@ -138,9 +165,9 @@ def build_scheduler() -> BlockingScheduler:
     seen = {"mtime": _fleet_mtime()}
     scheduler.add_job(_reload_if_changed, "interval", seconds=60, args=[scheduler, seen], id=RELOAD_JOB_ID)
     scheduler.add_job(_reminders, "interval", minutes=5, id=REMIND_JOB_ID)
-    from .wbs import sync_minutes
+    from .work.wbs import sync_minutes
 
-    if sync_minutes():
+    if spaces.has("work") and sync_minutes():
         scheduler.add_job(_wbs_sync, "interval", minutes=sync_minutes(), id=WBS_SYNC_JOB_ID)
     return scheduler
 

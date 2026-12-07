@@ -254,6 +254,14 @@ connectors:
 - 送信系のツールは `disallowed_tools: ["mcp__gmail__send_email"]` のように明示的に塞いでください（ツール名は使う MCP サーバー次第）。
 - Slack にレポートを流すだけなら MCP 不要。`.env` の `SLACK_WEBHOOK_URL` を設定するだけです。
 
+### プライベートの Gmail / カレンダー（概要タブのカード・任意）
+
+> **仕事用アカウント・仕事用 PC では有効化しないでください。** 仕事側で MCP を繋ぐのは自分の判断で、このアプリは自動では繋ぎません。
+
+- 既定はオフ。次の 3 つがそろったときだけ、読み取り専用で接続します: ① `fleet.yaml` の `private_mcp.enabled: true` ② git 管理外の `config/private-mcp.yaml` に `private: true` ③ トークンのアカウントが同ファイルの `allowed_accounts` に入っている。欠けるとき・判定エラー時は接続せず、「概要」に「無効：理由」を出します。
+- **有効化**: `config/private-mcp.example.yaml` を `config/private-mcp.yaml` にコピーして埋め、`fleet.yaml` で `enabled: true`。**無効化**: `enabled: false`（または `config/private-mcp.yaml` かトークンを消す）。
+- 実設定・トークン・取得内容は git に入れません。エージェント・Slack 通知・ログ・チャットにも流しません。詳細は `docs/GUIDE.md`。
+
 ## 認証方式（API キー / サブスクリプション）
 
 `config/fleet.yaml` の `auth:` で切り替えます。既定の `auto` は、`CLAUDE_CODE_OAUTH_TOKEN` があればサブスクリプション、なければ API キーを使います。
@@ -282,6 +290,36 @@ python -m nakama run furiwake --dry-run   # 最後の行が auth=subscription �
 - 書き込みはエージェントごとの `writes` に限定。Coordinator も `AGENT.md`（共有の基本指示）や `fleet.yaml`（権限）は編集できません。
 - Bash は与えていません。`permission_mode: dontAsk` で許可リスト外のツールは自動拒否。
 - 1 回あたり `max_budget_usd`、1 日あたり `daily_budget_usd` で上限を設定。
+
+### 家族に見せるとき：入口と権限の分担
+
+家族からのアクセスは、**入口（別リポジトリ home-gateway）が通すだけ**で、**見せる範囲は Nakama 側が決めます**。
+
+```
+家族のスマホ ──Tailscale──▶ home-gateway（Tailscale 端末 family）
+                              │ :443 → host.docker.internal:8766 をまるごと転送（パスやタブで分けない）
+                              ▼
+                         Nakama のダッシュボード（このリポジトリ）
+                              │ ① Host ヘッダー確認（NAKAMA_UI_ALLOW_HOSTS）
+                              │ ② ログイン：どのパスワードか → owner / guest
+                              │ ③ guest は NAKAMA_UI_GUEST_TABS のタブだけ表示し、
+                              │    それ以外の API はサーバーが 403（GUEST_TAB_APIS）
+                              ▼
+                         見せてよいタブだけ（例: credit, rongo, devreq, kaji）
+```
+
+| 役割 | どこで | 設定 |
+|---|---|---|
+| ネットワークの入口（誰がつながれるか） | home-gateway | Tailscale の共有・ACL、`serve.json` の転送先 |
+| 入口から来たホスト名を受け付ける | Nakama | `.env` の `NAKAMA_UI_ALLOW_HOSTS` |
+| 誰として入るか | Nakama | `.env` の `NAKAMA_UI_PASSWORD`（自分）／`NAKAMA_UI_GUEST_PASSWORD`（家族） |
+| 家族に見せるタブ | Nakama | `.env` の `NAKAMA_UI_GUEST_TABS`（使えるのは `nakama/ui.py` の `GUEST_TAB_APIS` にあるタブだけ） |
+| タブ内の細かい制限 | Nakama | 例: 家事の週削除・カード精算の振込チェックはオーナーのみ、要望は家族向けの行だけ |
+
+- 入口は「Nakama に届く／届かない」しか決めません。タブの絞り込みは全部 Nakama のログインとサーバー側チェックです。
+- なので、家族が自分のパスワード（owner）を知っていれば全部見えます。パスワードは分けて管理してください。
+- タブを家族に見せるには `NAKAMA_UI_GUEST_TABS` に足して `docker compose up -d --force-recreate`。新しいタブを家族向けにするときは、コード側で `GUEST_TAB_APIS` にも足す必要があります。
+- 詳しい手順は docs/GUIDE.md の「家族などに画面を見せる」。
 
 ## 配布するとき
 

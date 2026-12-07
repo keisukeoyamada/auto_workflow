@@ -5,7 +5,9 @@ import pytest
 
 openpyxl = pytest.importorskip("openpyxl")
 
-from nakama import chat, projects, vault, wbs  # noqa: E402
+from nakama import chat, projects, vault  # noqa: E402
+
+from nakama.work import wbs
 
 
 def _make_wbs(path):

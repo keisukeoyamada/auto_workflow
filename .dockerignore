@@ -10,3 +10,8 @@ knowledge
 config/*.yaml
 config/*.json
 references
+# Synology metadata folders
+@eaDir/
+
+devbox/
+secrets/

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from nakama import rongo
+from nakama.personal import rongo
 
 
 @pytest.fixture()

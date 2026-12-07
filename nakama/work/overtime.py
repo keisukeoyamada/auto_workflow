@@ -11,7 +11,7 @@ import re
 from datetime import date, datetime
 from typing import Any
 
-from .config import WORKSPACE_DIR, load_fleet
+from ..config import WORKSPACE_DIR, load_fleet
 
 FILE = WORKSPACE_DIR / "attendance" / "overtime.json"
 DEFAULT_TEMPLATE = "【残業申請】{date}（{wd}） {start}〜{end}（{hours}h）\n理由: {reason}"
@@ -85,7 +85,7 @@ def month_summary(month: str) -> dict[str, Any]:
 
 def reminder_due(now: datetime) -> bool:
     """Business day, past remind_at, and nothing logged for today yet."""
-    from .bizdays import is_business_day
+    from ..bizdays import is_business_day
 
     if config().get("enabled", True) is False or not is_business_day(now.date()):
         return False

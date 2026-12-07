@@ -7,8 +7,27 @@ services:
     # group_add:
     #   - "101"
 
+    # Private Gmail/Calendar MCP (private NAS only, never a work machine): mount the folder that holds the
+    # read-only token (made by browser consent on the owner's PC). Opt-in lives in config/private-mcp.yaml
+    # (git-ignored: `private: true` + `allowed_accounts`). See docs/GUIDE.md.
+    # volumes:
+    #   - /path/on/nas/private-mcp:/app/private-mcp:ro
+
+    # NAS metrics card (fleet.yaml `sysmon`): show the host's values, not the container's. Read-only mounts only;
+    # then set sysmon.proc_root: /host/proc and sysmon.disks: ["/host/root"]. (docker.sock is NOT needed: services
+    # are listed by hand in config/services.json.)
+    # volumes:
+    #   - /proc:/host/proc:ro
+    #   - /:/host/root:ro
+
     # Open the dashboard to the LAN / the NAS's own Tailscale on another port (compose.yaml keeps 8765 local).
     # Set NAKAMA_UI_PASSWORD and NAKAMA_UI_ALLOW_HOSTS in .env when you do. A gateway that forwards to
     # this port (e.g. a Tailscale container sharing apps with family) reaches it as host.docker.internal.
     ports:
       - "8766:8765"
+
+  # devbox (only with COMPOSE_PROFILES=devbox): on Synology it needs the same group to create its clone in devbox/
+  # ("could not create work tree dir '/work/repo': Permission denied" without it).
+  # devbox:
+  #   group_add:
+  #     - "101"
