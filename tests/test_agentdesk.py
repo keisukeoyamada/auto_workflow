@@ -196,3 +196,60 @@ def test_old_websearch_name_in_fleet_yaml_still_loads(tmp_path):
     f.write_text("agents:\n  gurume: {model: m, can_call: [websearch]}\n  websearch: {model: m, web: true}\n")
     agents = load_fleet(f).agents
     assert "research" in agents and "websearch" not in agents and agents["gurume"].can_call == ["research"]
+
+
+# ---------- LOCAL.md from the app: casual notes appended, or handed to Coordinator ----------
+
+@pytest.fixture()
+def local_box(tmp_path, monkeypatch):
+    from nakama import ui
+    agents = tmp_path / "agents"
+    for n in ("research", "coordinator"):
+        (agents / n).mkdir(parents=True)
+        (agents / n / "AGENT.md").write_text(f"# {n}")
+    fleet = tmp_path / "fleet.yaml"
+    fleet.write_text("agents:\n  research: {model: m, web: true}\n"
+                     "  coordinator: {model: m, writes: [agents/research/LOCAL.md, workspace/requests]}\n")
+    from nakama import config
+    monkeypatch.setattr(config, "AGENTS_DIR", agents)
+    monkeypatch.setattr(agentdesk, "AGENTS_DIR", agents)
+    monkeypatch.setattr(ui, "AGENTS_DIR", agents)
+    monkeypatch.setattr(ui, "ROOT", tmp_path)
+    monkeypatch.setattr(ui, "WORKSPACE_DIR", tmp_path / "workspace")
+    monkeypatch.setattr(ui, "SETTINGS_BACKUP_DIR", tmp_path / "backup")
+    load = config.load_fleet
+    for mod in (agentdesk, ui):
+        monkeypatch.setattr(mod, "load_fleet", lambda path=None: load(path or fleet))
+    import nakama.guard as guard
+    monkeypatch.setattr(guard, "ROOT", tmp_path)
+    return ui, agents
+
+
+def test_note_is_appended_under_its_section(local_box):
+    ui, agents = local_box
+    local = agents / "research" / "LOCAL.md"
+    assert "agents/research/LOCAL.md" in {i["path"] for i in ui.settings_files()}   # listed before it exists
+    ui.agent_note({"name": "research", "text": "公式サイトを優先", "via": "append"})
+    local.write_text(local.read_text() + "\n## 別の見出し\nそのまま\n")
+    ui.agent_note({"name": "research", "text": "  口コミは\n参考程度 ", "via": "append"})
+    body = local.read_text()
+    assert body.count("## ひとこと指示") == 1 and body.index("口コミは 参考程度") < body.index("## 別の見出し")
+    assert body.splitlines()[1].startswith("- 公式サイトを優先（")
+    assert list((ui.SETTINGS_BACKUP_DIR).glob("*.bak"))                             # the old version was kept
+
+
+def test_note_via_coordinator_becomes_a_request(local_box):
+    ui, _ = local_box
+    r = ui.agent_note({"name": "research", "text": "比較表で返して", "via": "coordinator"})
+    req = (ui.ROOT / r["path"]).read_text()
+    assert "status: open" in req and "比較表で返して" in req and "agents/research/LOCAL.md" in req
+
+
+@pytest.mark.parametrize("body", [{"name": "research", "text": "", "via": "append"},
+                                  {"name": "research", "text": "x" * 1001, "via": "append"},
+                                  {"name": "research", "text": "x", "via": "elsewhere"},
+                                  {"name": "coordinator", "text": "x", "via": "coordinator"}])   # not in its writes
+def test_note_is_refused(local_box, body):
+    ui, _ = local_box
+    with pytest.raises(ValueError):
+        ui.agent_note(body)

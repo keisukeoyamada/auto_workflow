@@ -15,6 +15,7 @@ from .state import last_success
 
 GOURMET = "gurume"
 RESEARCH = "research"
+COORDINATOR = "coordinator"
 MAX_KNOWLEDGE = 20000   # characters of knowledge notes given to a question
 MAX_METHODS = 12000     # characters of agents/<name>/methods/*.md (shared, git-tracked know-how)
 
@@ -109,7 +110,15 @@ def detail(name: str) -> dict[str, Any]:
         "last_success": last.isoformat(timespec="minutes") if last else "",
         "instructions": _read(AGENTS_DIR / name / "AGENT.md"), "local": _read(AGENTS_DIR / name / "LOCAL.md"),
         "reports": reports, "shops": name == GOURMET,
-        "can_call": callable_agents(name), "web": spec.web}
+        "can_call": callable_agents(name), "web": spec.web, "coordinator_ok": coordinator_can_edit(name)}
+
+
+def coordinator_can_edit(name: str) -> bool:
+    """Coordinator is enabled and its `writes` in fleet.yaml cover agents/<name>/LOCAL.md (a note can go through it)."""
+    from .guard import _resolve, _within
+    coord = load_fleet().agents.get(COORDINATOR)
+    target = (AGENTS_DIR / name / "LOCAL.md").resolve()
+    return bool(coord and coord.enabled and _within(target, [_resolve(w) for w in coord.writes]))
 
 
 def callable_agents(name: str) -> list[str]:
