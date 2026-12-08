@@ -12,14 +12,14 @@ __NAKAMA_ICON_HEAD__
     --bg: #f5f5f7; --panel: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --line: #e5e5ea;
     --accent: #0071e3; --accent-soft: #e8f1fc; --ok: #248a3d; --warn: #b25000; --bad: #d70015;
     --code: #f5f5f7; --radius: 12px;
-    --off: rgba(196, 53, 43, .22); --partial: rgba(178, 107, 0, .20);
+    --off: rgba(196, 53, 43, .22); --partial: rgba(178, 107, 0, .20); --remote: rgba(0, 113, 227, .14);
     --mon0: #e9ecf1; --mon1: #fbd9a5; --mon2: #f3a64a; --mon3: #d9731a; --mon4: #9a4a0c;
   }
   :root[data-theme="dark"] {
       --bg: #12151b; --panel: #1a1e26; --text: #e6e9ef; --muted: #98a1b3; --line: #2a303c;
       --accent: #6b9cff; --accent-soft: #1e2a42; --ok: #4cc583; --warn: #f0a63a; --bad: #ff6b60;
       --code: #222733;
-      --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26);
+      --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26); --remote: rgba(107, 156, 255, .22);
       --mon0: #2c323e; --mon1: #6b4a1f; --mon2: #b06f22; --mon3: #ec962f; --mon4: #ffd08a;
   }
   @media (prefers-color-scheme: dark) {
@@ -27,7 +27,7 @@ __NAKAMA_ICON_HEAD__
       --bg: #12151b; --panel: #1a1e26; --text: #e6e9ef; --muted: #98a1b3; --line: #2a303c;
       --accent: #6b9cff; --accent-soft: #1e2a42; --ok: #4cc583; --warn: #f0a63a; --bad: #ff6b60;
       --code: #222733;
-      --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26);
+      --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26); --remote: rgba(107, 156, 255, .22);
       --mon0: #2c323e; --mon1: #6b4a1f; --mon2: #b06f22; --mon3: #ec962f; --mon4: #ffd08a;
     }
   }
@@ -176,7 +176,8 @@ __NAKAMA_ICON_HEAD__
   .cal .past { opacity: .55; }
   textarea.editor { min-height: 60vh; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
   .cal .we { background: var(--code); color: var(--muted); }
-  .cal .off { background: var(--off); font-weight: 600; } .cal .partial { background: var(--partial); }
+  table.tasks tr.just-added td { background: var(--accent-soft); } table.tasks tr.just-added td:nth-child(3)::before { content: "🆕 "; }
+  .cal .off { background: var(--off); font-weight: 600; } .cal .partial { background: var(--partial); } .cal .remote { background: var(--remote); }
   .cal .today { outline: 2px solid var(--accent); outline-offset: -2px; }
   .cal-legend { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; gap: 12px; flex-wrap: wrap; }
   .cal-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
@@ -1268,7 +1269,7 @@ function sendableBody(text) {
 const todayIso = () => state.overview ? state.overview.now.slice(0, 10) : "";
 const dayHead = d => `<th class="${d.weekend ? "we" : ""} ${d.date === todayIso() ? "today" : ""} ${d.date < todayIso() ? "past" : ""}">${esc(d.label)}<br>${esc(d.wd)}</th>`;
 const LEGEND = `<div class="cal-legend"><span><i style="background:var(--off)"></i>終日不在</span>
-  <span><i style="background:var(--partial)"></i>一部不在（半休・時間変更・早退）</span><span>枠線 = 今日</span></div>`;
+  <span><i style="background:var(--partial)"></i>一部不在（半休・時間変更・早退）</span><span><i style="background:var(--remote)"></i>在宅（不在には数えない）</span><span>枠線 = 今日</span></div>`;
 
 // Full grid for the attendance tab: one row per member, one column per day.
 function calendarGrid(cal) {
@@ -1278,9 +1279,10 @@ function calendarGrid(cal) {
   const rows = cal.members.map(m => "<tr>" + `<td class="name">${esc(m.name)}${m.group ? ` <span class="pill">${esc(m.group)}</span>` : ""}</td>` +
     cal.days.map(d => {
       const es = byKey[m.name + "|" + d.date] || [];
-      const level = es.some(e => e.level === "off") ? "off" : es.length ? "partial" : "";
+      const level = es.some(e => e.level === "off") ? "off" : es.some(e => e.level !== "remote") ? "partial" : es.length ? "remote" : "";
       const tip = es.map(e => `${e.kind} ${e.hours}`.trim()).join(" / ");
-      return `<td class="${level} ${d.weekend ? "we" : ""} ${d.date < todayIso() ? "past" : ""}" title="${esc(tip)}">${es.length ? esc(es[0].kind.slice(0, 2)) : ""}</td>`;
+      const lead = es.find(e => e.level === level) || es[0];
+      return `<td class="${level} ${d.weekend ? "we" : ""} ${d.date < todayIso() ? "past" : ""}" title="${esc(tip)}">${lead ? esc(lead.kind.slice(0, 2)) : ""}</td>`;
     }).join("") + "</tr>").join("");
   return `<div class="tablewrap"><table class="cal"><tr><th class="name">メンバー</th>${cal.days.map(dayHead).join("")}</tr>${rows}</table></div>
     ${LEGEND}<div class="cal-legend">Kintai 更新: ${esc((cal.generated || "—").replace("T", " ").slice(0, 16))}（マスにカーソルで詳細）</div>`;
@@ -1292,20 +1294,22 @@ function calendarStrip(cal) {
   { // one-line summary for the phone home: how many are away today (first day of the strip)
     const d0 = cal.days[0], es = d0 ? cal.entries.filter(e => e.date === d0.date) : [];
     const off = new Set(es.filter(e => e.level === "off").map(e => e.member));
-    const part = new Set(es.filter(e => e.level !== "off" && !off.has(e.member)).map(e => e.member));
-    state.calSummary = off.size || part.size ? `今日 ${off.size} 人不在${part.size ? `（一部 ${part.size}）` : ""}` : "今日の不在なし";
+    const part = new Set(es.filter(e => e.level !== "off" && e.level !== "remote" && !off.has(e.member)).map(e => e.member));
+    const home = new Set(es.filter(e => e.level === "remote").map(e => e.member));
+    state.calSummary = (off.size || part.size ? `今日 ${off.size} 人不在${part.size ? `（一部 ${part.size}）` : ""}` : "今日の不在なし") + (home.size ? `・在宅 ${home.size}` : "");
   }
   const cells = cal.days.map(d => {
     const es = cal.entries.filter(e => e.date === d.date);
     const off = new Set(es.filter(e => e.level === "off").map(e => e.member));
-    const part = new Set(es.filter(e => e.level !== "off" && !off.has(e.member)).map(e => e.member));
-    const cls = off.size ? "off" : part.size ? "partial" : "";
-    const tip = [...off].map(n => n + " 終日").concat([...part].map(n => n + " 一部")).join(" / ");
+    const part = new Set(es.filter(e => e.level !== "off" && e.level !== "remote" && !off.has(e.member)).map(e => e.member));
+    const home = new Set(es.filter(e => e.level === "remote").map(e => e.member));
+    const cls = off.size ? "off" : part.size ? "partial" : home.size ? "remote" : "";
+    const tip = [...off].map(n => n + " 終日").concat([...part].map(n => n + " 一部"), [...home].map(n => n + " 在宅")).join(" / ");
     return `<td class="${cls} ${d.weekend ? "we" : ""}" title="${esc(tip)}">${off.size || part.size ? `${off.size}${part.size ? `<small>+${part.size}</small>` : ""}` : ""}</td>`;
   }).join("");
   return `<div class="tablewrap"><table class="cal"><tr>${cal.days.map(dayHead).join("")}</tr><tr>${cells}</tr></table></div>
     <div class="cal-legend"><span>数字 = 終日不在の人数（+一部不在）</span><span><i style="background:var(--off)"></i>終日あり</span>
-    <span><i style="background:var(--partial)"></i>一部のみ</span><span>マスにカーソルで名前</span></div>`;
+    <span><i style="background:var(--partial)"></i>一部のみ</span><span><i style="background:var(--remote)"></i>在宅のみ</span><span>マスにカーソルで名前</span></div>`;
 }
 
 async function fillCalendar(elId, draw, query = "") {
