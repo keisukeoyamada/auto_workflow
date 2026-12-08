@@ -30,6 +30,11 @@ _ACCESSORY = {
     "furiwake": f'<path d="M16 4.6c-6 0-9.5 4-10 8 4-2 7-3.5 10-6 3 2.5 6 4 10 6-.5-4-4-8-10-8z" fill="{_INK}"/>',
     "henji": f'<path d="M20 1h9a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-4l-3 3v-3h-2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2z" fill="{_ACC}"/>'
              '<circle cx="22" cy="5.5" r=".9" fill="#fff"/><circle cx="25" cy="5.5" r=".9" fill="#fff"/><circle cx="28" cy="5.5" r=".9" fill="#fff"/>',
+    # kabu: a small rising chart line; kakei: a coin
+    "kabu": f'<path d="M3 10l6-5 5 3 7-6" fill="none" stroke="{_ACC}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+            f'<path d="M17 2h4v4" fill="none" stroke="{_ACC}" stroke-width="2" stroke-linecap="round"/>',
+    "kakei": '<circle cx="25" cy="7" r="5" fill="#f2b705" stroke="#c98f00" stroke-width="1"/>'
+             f'<text x="25" y="9.6" font-size="7" text-anchor="middle" fill="{_INK}">¥</text>',
     "kihyo": f'<path d="M9 2h14v6h-14z" fill="{_ACC}"/><path d="M12 5h8" stroke="#fff" stroke-width="1.2" stroke-dasharray="2 1.5"/>',
     "kikitori": f'<ellipse cx="3.5" cy="17" rx="3" ry="5" fill="#f4e3d7" stroke="{_ACC}" stroke-width="1.5"/>'
                 f'<ellipse cx="28.5" cy="17" rx="3" ry="5" fill="#f4e3d7" stroke="{_ACC}" stroke-width="1.5"/>',

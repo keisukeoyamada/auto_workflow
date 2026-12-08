@@ -227,6 +227,28 @@ agents:
     web: true                    # the only agent holding WebSearch / WebFetch; no file / mail / knowledge writes
     writes: []
 
+  kabu:                          # 株リサーチ: holdings / watchlist / own trading rules live in agents/kabu/LOCAL.md (this machine only)
+    enabled: true
+    model: claude-sonnet-5-5
+    effort: medium
+    schedule: []                 # asked from the dashboard (エージェント tab)
+    max_turns: 10
+    max_budget_usd: 0.40
+    environment: private         # personal money data: never part of the work side
+    can_call: [research]         # prices / earnings / dividends are looked up by research (no personal numbers sent)
+    writes: []                   # read-only: changes are proposed as "LOCAL.md の変更案"
+
+  kakei:                         # 家計・FP: the household plan, principles and tasks live in agents/kakei/LOCAL.md
+    enabled: true
+    model: claude-opus-5-5       # multi-step money planning -> highest care
+    effort: medium
+    schedule: []
+    max_turns: 10
+    max_budget_usd: 0.60
+    environment: private
+    can_call: [research]         # current tax / NISA / benefit rules via research (no income / asset numbers sent)
+    writes: []
+
   zuhan:
     enabled: true
     model: claude-opus-5-5       # reading a model slide + laying out a schedule -> highest care
@@ -267,7 +289,7 @@ agents:
     trigger_paths: [workspace/requests, workspace/briefs]
     writes: [agents/furiwake/LOCAL.md, agents/sabaki/LOCAL.md, agents/henji/LOCAL.md,
              agents/shoudan/LOCAL.md, agents/nokori/LOCAL.md, agents/kintai/LOCAL.md,
-             agents/gurume/LOCAL.md, agents/research/LOCAL.md, knowledge,   # + any agent whose LOCAL.md it may tune
+             agents/gurume/LOCAL.md, agents/research/LOCAL.md, agents/kabu/LOCAL.md, agents/kakei/LOCAL.md, knowledge,   # + any agent whose LOCAL.md it may tune
              workspace/requests, workspace/reports, workspace/action_items]
 
   # Optional per-agent keys:
