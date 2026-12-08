@@ -55,10 +55,23 @@ def _section(name: str, heading: str) -> str:
     return m.group(1).strip() if m else ""
 
 
-def daily_prompt(name: str, today: date) -> str:
+def daily_prompt(name: str, today: date, facts: str = "") -> str:
     task = _section(name, "毎朝のチェック") or "あなたの担当で、今日知っておくべきことを 3〜5 行で。なければ「特になし」。"
     return (f"今日は {today.isoformat()}（{WEEKDAYS[today.weekday()]}）。毎朝のチェックをしてください。\n\n{task}\n\n"
-            "結果は箇条書き 3〜5 行。数字には時点を付け、確認できなかったことは「未確認」と書く。")
+            + (f"{facts}\n\n" if facts else "")
+            + "結果は箇条書き 3〜5 行。数字には時点を付け、確認できなかったことは「未確認」と書く。")
+
+
+def facts_for(name: str) -> str:
+    """Data the server fetches before an agent's check (kabu: today's prices). '' when there is none or it failed."""
+    if name != "kabu":
+        return ""
+    from . import quotes
+    try:
+        return quotes.kabu_block()
+    except Exception as exc:  # noqa: BLE001 - the check still runs (research can look prices up)
+        log.warning("morning: quotes failed: %s", exc)
+        return ""
 
 
 def compose_prompt(today: date, parts: dict[str, dict], mtg: dict | None) -> str:
@@ -135,7 +148,8 @@ def _system() -> str:
     return "\n\n---\n\n".join(p for p in (head, "# Asa（朝）— Personal の朝のサマリー\n\n" + rules) if p)
 
 
-def run(ask_agent: AskAgent | None = None, compose: Compose | None = None, mtg_digest: Callable[[date], dict] | None = None) -> dict[str, Any]:
+def run(ask_agent: AskAgent | None = None, compose: Compose | None = None, mtg_digest: Callable[[date], dict] | None = None,
+        facts: Callable[[str], str] | None = None) -> dict[str, Any]:
     """Make today's summary now (blocking). Raises when off or over the monthly budget."""
     from ..state import record_cost
     from . import mtgdigest
@@ -158,7 +172,7 @@ def run(ask_agent: AskAgent | None = None, compose: Compose | None = None, mtg_d
             parts[name] = {"error": "このマシンでは停止中か未設定"}
             continue
         try:
-            text, cost = ask_agent(name, daily_prompt(name, today))
+            text, cost = ask_agent(name, daily_prompt(name, today, (facts or facts_for)(name)))
             record_cost(f"morning-{name}", datetime.now(), cost, 1, False)
             parts[name] = {"text": text.strip(), "cost_usd": round(cost, 4)}
         except Exception as exc:  # noqa: BLE001 - one agent failing must not stop the summary
@@ -206,7 +220,7 @@ def check_now(name: str) -> dict[str, Any]:
     from .. import agentdesk
     fleet = load_fleet()
     today = datetime.now(ZoneInfo(fleet.timezone)).date()
-    return agentdesk.ask(name, daily_prompt(name, today))
+    return agentdesk.ask(name, daily_prompt(name, today, facts_for(name)))
 
 
 def latest() -> dict[str, Any]:

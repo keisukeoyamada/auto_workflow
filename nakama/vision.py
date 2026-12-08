@@ -13,6 +13,11 @@ DEFAULT_MODEL = "claude-opus-5-5"  # small print and handwriting: the stronger m
 
 async def ask_image(image: bytes, media_type: str, prompt: str, system: str, model: str = "") -> tuple[str, float]:
     """Returns (reply text, cost in USD). The image goes inline as an image block (streaming input)."""
+    return await ask_files([(image, media_type)], prompt, system, model)
+
+
+async def ask_files(files: list[tuple[bytes, str]], prompt: str, system: str, model: str = "") -> tuple[str, float]:
+    """Several images and/or PDFs (bytes, media type) in one question; PDFs go as document blocks."""
     from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
 
     from .runner import resolve_auth
@@ -27,8 +32,9 @@ async def ask_image(image: bytes, media_type: str, prompt: str, system: str, mod
     async def messages():
         yield {"type": "user", "session_id": "", "parent_tool_use_id": None,
                "message": {"role": "user", "content": [
-                   {"type": "image", "source": {"type": "base64", "media_type": media_type,
-                                                "data": base64.b64encode(image).decode()}},
+                   *({"type": "document" if mt == "application/pdf" else "image",
+                      "source": {"type": "base64", "media_type": mt, "data": base64.b64encode(raw).decode()}}
+                     for raw, mt in files),
                    {"type": "text", "text": prompt}]}}
 
     text, cost = "", 0.0

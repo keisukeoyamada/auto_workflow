@@ -450,6 +450,9 @@ __NAKAMA_ICON_HEAD__
   .hs-block { margin-top: 8px; }
   .hs-docpicks { max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
   .hs-docpick { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+  .hs-doc input[type=checkbox] { width: 18px; height: 18px; margin: 0 2px 0 -14px; vertical-align: -3px; }
+  .hs-aibar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 6px; }
+  .hs-ai .hs-todo { cursor: default; }
   .hs-note { padding: 6px 0; border-top: 1px solid var(--line); } .hs-note-h { font-size: 12px; color: var(--muted); }
   body.mob .hs-grid { grid-template-columns: 1fr 1fr; } body.mob .hs-grid label:first-child { grid-column: 1 / -1; }
   /* mtg: the MTG Tracker in a frame (Personal) */
@@ -4407,9 +4410,12 @@ function hsDocsCard(v) {
   const notes = p => (v.notes || []).filter(n => n.doc === p).length;
   const icon = k => (k === "pdf" ? "📄" : k === "image" ? "🖼" : "📎");
   const body = Object.keys(byDir).sort().map(dir => `<details open><summary>📂 ${esc(dir || "（直下）")}（${byDir[dir].length}）</summary>
-    ${byDir[dir].map(d => `<div class="hs-doc${state.hs.doc === d.path ? " hs-sel" : ""}"><a href="#" data-hs-doc="${esc(d.path)}">${icon(d.kind)} ${esc(d.name)}</a>
+    ${byDir[dir].map(d => `<div class="hs-doc${state.hs.doc === d.path ? " hs-sel" : ""}">${d.kind === "other" ? "" : `<input type="checkbox" data-hs-ai="${esc(d.path)}" ${state.hs.aiSel.includes(d.path) ? "checked" : ""} title="Claude に読ませる">`}<a href="#" data-hs-doc="${esc(d.path)}">${icon(d.kind)} ${esc(d.name)}</a>
       <span class="hs-docinfo">${dqSize(d.size)}・${esc(hsWhen(d.mtime))}${linked(d.path) ? `・ToDo ${linked(d.path)}` : ""}${notes(d.path) ? `・メモ ${notes(d.path)}` : ""}</span></div>`).join("")}</details>`).join("");
-  return `<div class="card"><h2>📁 書類 <span class="hs-docinfo">${(v.docs || []).length} 件・読み取り専用</span></h2>${body || '<div class="empty" style="text-align:left">書類フォルダが空です。NAS のフォルダに入れると、ここに出ます</div>'}</div>`;
+  const n = state.hs.aiSel.length;
+  const bar = (v.docs || []).length ? `<div class="hs-aibar"><button class="btn" data-hs-ai-run ${n && !state.hs.aiBusy ? "" : "disabled"}>🤖 チェックした書類から ToDo を整理（<span id="hs-ai-n">${n}</span> 件）</button>
+    <span class="hs-docinfo">チェックした書類だけを Claude が読みます（PDF・画像、${HS_AI_MAX} 件まで）</span></div>` : "";
+  return `<div class="card"><h2>📁 書類 <span class="hs-docinfo">${(v.docs || []).length} 件・読み取り専用</span></h2>${bar}${body || '<div class="empty" style="text-align:left">書類フォルダが空です。NAS のフォルダに入れると、ここに出ます</div>'}</div>`;
 }
 function hsPreviewCard(v) {
   const d = (v.docs || []).find(x => x.path === state.hs.doc);
@@ -4422,6 +4428,22 @@ function hsPreviewCard(v) {
     <div id="hs-view">${d.kind === "other" ? '<div class="empty" style="text-align:left">この形式は画面では表示できません（ダウンロードして開いてください）</div>' : '<div class="empty">読み込み中…</div>'}</div>
     <h3 class="hs-h3">関連する ToDo</h3>${todos.map(t => hsTodoRow(v, t)).join("") || '<div class="empty" style="text-align:left">まだありません</div>'}
     <h3 class="hs-h3">この書類のメモ</h3>${hsNotes(v, d.path)}</div>`;
+}
+const HS_AI_MAX = 10;
+function hsAiCard(v) {
+  const s = state.hs;
+  if (s.aiBusy) return `<div class="card hs-ai" id="hs-ai"><h2>🤖 書類を読んでいます…</h2><div class="hs-docinfo">${s.aiSel.length} 件。1〜2 分かかることがあります</div></div>`;
+  const r = s.ai;
+  if (!r) return "";
+  const rows = r.todos.map((t, i) => `<label class="hs-todo"><input type="checkbox" data-hs-ai-pick="${i}" checked>
+    <div class="hs-main"><div class="hs-title">${esc(t.title)}</div>
+      <div class="hs-meta">${hsDue({ due: t.due, status: "todo" }, v.today)} <span class="pill">${esc(hsOwner(v, t.owner))}</span> ${hsDocChips(t.docs)}</div>
+      ${t.memo ? `<div class="hs-memo">${esc(t.memo)}</div>` : ""}</div></label>`).join("");
+  return `<div class="card hs-ai" id="hs-ai"><h2>🤖 書類から見つけた ToDo 候補 <button class="btn btn-xs right" data-hs-ai-close>閉じる</button></h2>
+    ${r.summary ? `<div class="hs-memo" style="color:var(--text)">${esc(r.summary)}</div>` : ""}
+    <div class="hs-docinfo">読んだ書類 ${r.read.length} 件・$${r.cost_usd.toFixed(3)}${r.skipped.length ? `・読まなかった: ${r.skipped.map(x => esc(x.path.split("/").pop()) + "（" + esc(x.reason) + "）").join("、")}` : ""}</div>
+    ${rows || '<div class="empty" style="text-align:left">新しい ToDo は見つかりませんでした</div>'}
+    ${rows ? '<div class="row" style="margin-top:8px"><button class="btn primary" data-hs-ai-add>チェックしたものを ToDo に追加</button></div>' : ""}</div>`;
 }
 function hsDraw() {
   const main = document.getElementById("main"), v = state.hs.v;
@@ -4439,6 +4461,7 @@ function hsDraw() {
         <span class="pill">未完了 ${open.length}</span> <span class="pill">書類 ${(v.docs || []).length}</span>
         ${v.updated_by ? `<span class="hs-docinfo">最終更新 ${esc(v.updated_by)} ${esc(hsWhen(v.updated))}</span>` : ""}</div></div>
     ${state.hs.edit ? hsForm(v) : ""}
+    ${hsAiCard(v)}
     <div class="card"><h2>✅ 予定・ToDo</h2>${groups.filter(g => g[1].length).map(g => `<h3 class="hs-h3">${g[0]}（${g[1].length}）</h3>${g[1].map(t => hsTodoRow(v, t)).join("")}`).join("")
       || '<div class="empty" style="text-align:left">まだ ToDo はありません。「＋ ToDo」から追加してください</div>'}
       ${done.length ? `<details><summary class="hs-h3">完了（${done.length}）</summary>${done.map(t => hsTodoRow(v, t)).join("")}</details>` : ""}</div>
@@ -4469,7 +4492,7 @@ async function hsLoadView() {
 }
 async function renderHouse() {
   const main = document.getElementById("main");
-  state.hs = state.hs || { edit: null, doc: "", prefillDocs: [], blobs: {} };
+  state.hs = state.hs || { edit: null, doc: "", prefillDocs: [], blobs: {}, aiSel: [], ai: null, aiBusy: false };
   try { state.hs.v = await api("/api/house"); }
   catch (e) { if (state.tab === "house") main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (state.tab === "house") hsDraw();
@@ -4515,6 +4538,25 @@ document.addEventListener("click", async e => {
     const doc = b.dataset.hsNoteadd, box = [...document.querySelectorAll("[data-hs-notein]")].find(x => x.dataset.hsNotein === doc);
     if (!box || !box.value.trim()) return;
     await hsPost("/api/house/note", { text: box.value, doc }, "メモを追加しました");
+  } else if ((b = hit("[data-hs-ai]"))) {  // tick a paper for Claude (no redraw: keeps the scroll)
+    const p = b.dataset.hsAi;
+    s.aiSel = b.checked ? [...s.aiSel.filter(x => x !== p), p] : s.aiSel.filter(x => x !== p);
+    if (s.aiSel.length > HS_AI_MAX) { b.checked = false; s.aiSel.pop(); toast(`一度に読めるのは ${HS_AI_MAX} 件までです`); }
+    const btn = document.querySelector("[data-hs-ai-run]"), n = document.getElementById("hs-ai-n");
+    if (n) n.textContent = s.aiSel.length;
+    if (btn) btn.disabled = !s.aiSel.length || s.aiBusy;
+  } else if (hit("[data-hs-ai-run]")) {
+    if (!s.aiSel.length || s.aiBusy) return;
+    s.aiBusy = true; s.ai = null; hsDraw(); document.getElementById("hs-ai")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    try { s.ai = await api("/api/house/organize", { paths: s.aiSel }); }
+    catch (err) { toast(err.message); }
+    s.aiBusy = false;
+    if (state.tab === "house") { hsDraw(); document.getElementById("hs-ai")?.scrollIntoView({ block: "start" }); }
+  } else if (hit("[data-hs-ai-close]")) { s.ai = null; hsDraw(); }
+  else if (hit("[data-hs-ai-add]")) {
+    const items = [...document.querySelectorAll("[data-hs-ai-pick]:checked")].map(x => s.ai.todos[+x.dataset.hsAiPick]);
+    if (!items.length) { toast("追加する ToDo にチェックを入れてください"); return; }
+    if (await hsPost("/api/house/todo/bulk", { items }, `${items.length} 件を ToDo に追加しました`)) { s.ai = null; s.aiSel = []; hsDraw(); }
   } else if ((b = hit("[data-hs-notedel]"))) {
     if (!confirm("このメモを削除します。よいですか？")) return;
     await hsPost("/api/house/note/delete", { id: b.dataset.hsNotedel }, "削除しました");
