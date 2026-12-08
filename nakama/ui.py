@@ -1229,7 +1229,7 @@ def complete_task(body: dict) -> dict:
     done = body.get("done", True) is not False
     if source == "routine":
         return routines.set_progress(str(body.get("id", "")), _month_or_current(str(body.get("month", ""))),
-                                     "done" if done else "todo")
+                                     "done" if done else "todo", str(body.get("occurrence") or ""))
     if source == "note":
         try:
             return todo_note.set_done(int(body.get("line", -1)), str(body.get("raw", "")), done)
@@ -1287,7 +1287,8 @@ def set_task_status(body: dict) -> dict:
 
     status, source = str(body.get("status", "")), str(body.get("source", ""))
     if source == "routine":
-        return routines.set_progress(str(body.get("id", "")), _month_or_current(str(body.get("month", ""))), status)
+        return routines.set_progress(str(body.get("id", "")), _month_or_current(str(body.get("month", ""))), status,
+                                     str(body.get("occurrence") or ""))
     key = str(body.get("key", "")).strip()
     if not key:
         raise ValueError("key がありません")
@@ -4066,7 +4067,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: procdocs.reveal(str(body.get("path", ""))))
         elif url.path == "/api/routines/status":
             from . import routines
-            self._dispatch(lambda: routines.set_progress(str(body.get("id", "")), str(body.get("month", "")), str(body.get("status", ""))))
+            self._dispatch(lambda: routines.set_progress(str(body.get("id", "")), str(body.get("month", "")), str(body.get("status", "")),
+                                                         str(body.get("occurrence") or "")))
         elif url.path == "/api/notes/add":
             from . import routines
             self._dispatch(lambda: routines.add_note(str(body.get("key", "")), str(body.get("text", "")), str(body.get("title", ""))))

@@ -2,7 +2,9 @@
 
 Storage (git-ignored):
   workspace/routine/routines.json         definitions [{id, name, schedule_text, rule, manual, assignee, mine, active, note}]
-  workspace/routine/progress/<YYYY-MM>.json  {routine_id: {status, updated}}
+  workspace/routine/progress/<YYYY-MM>.json  {routine_id: {status, updated, weeks?: {"YYYY-MM-DD": {status, updated}}}}
+                                             weekly routines keep one status per occurrence (weeks); the month-level
+                                             status of a weekly routine only means "skip" (今月なし) for the whole month
   workspace/notes/<key>.jsonl             notes per task; key = routine-<id>-<YYYY-MM> | planner-<hash>
 
 rule (machine form of schedule_text):
@@ -126,15 +128,81 @@ def progress(month: str) -> dict[str, dict[str, str]]:
     return data if isinstance(data, dict) else {}
 
 
-def set_progress(routine_id: str, month: str, status: str) -> dict[str, str]:
+def _weekly(r: dict[str, Any]) -> bool:
+    return (r.get("rule") or {}).get("type") == "weekly"
+
+
+def occ_status(r: dict[str, Any], row: dict[str, Any] | None, occ: list[tuple[date, date]], day: date) -> str:
+    """Status of one occurrence (starting `day`). Monthly routines: the month's status. Weekly: that week's own
+    status, so each week starts as 未着手. A month-level status set before weeks existed counts only for the week
+    it was set in (it must not carry over to the next Monday)."""
+    row = row or {}
+    if not _weekly(r):
+        return row.get("status", "todo")
+    if row.get("status") == "skip":
+        return "skip"  # 今月なし: the whole month
+    wk = (row.get("weeks") or {}).get(day.isoformat())
+    if wk:
+        return wk.get("status", "todo")
+    upd = str(row.get("updated", ""))[:10]
+    if row.get("status") and upd:
+        starts = [a for a, _ in occ]
+        later = [a for a in starts if a > day]
+        if day.isoformat() <= upd and (not later or upd < later[0].isoformat()):
+            return row["status"]
+    return "todo"
+
+
+def pick_occurrence(r: dict[str, Any], occ: list[tuple[date, date]], row: dict[str, Any] | None, pivot: date) -> tuple[date, date]:
+    """The occurrence a task row shows: monthly = current / next window (else the last). Weekly = this week's
+    until it is done (or skipped), then the next one."""
+    if _weekly(r):
+        # only this week's (from this week's Monday; every other week: from last week's): older weeks are not dragged along
+        since = pivot - timedelta(days=pivot.weekday() + 7 * (int((r.get("rule") or {}).get("every", 1) or 1) - 1))
+        past = [w for w in occ if since <= w[0] <= pivot]
+        if past and occ_status(r, row, occ, past[-1][0]) not in ("done", "skip"):
+            return past[-1]
+        return next((w for w in occ if w[0] > pivot), occ[-1])
+    return next(((a, b) for a, b in occ if b >= pivot), occ[-1])
+
+
+def set_progress(routine_id: str, month: str, status: str, occurrence: str = "") -> dict[str, str]:
+    """Monthly routine: the month's status. Weekly: the status of one occurrence (`occurrence` = its date;
+    default the one the task list shows), except 今月なし (skip), which is for the whole month."""
     if status not in STATUSES:
         raise ValueError(f"status は {STATUSES} のどれか")
-    if routine_id not in {r["id"] for r in load_routines()}:
+    r = next((x for x in load_routines() if x["id"] == routine_id), None)
+    if r is None:
         raise ValueError("unknown routine")
     data = progress(month)
-    data[routine_id] = {**(data.get(routine_id) or {}), "status": status, "updated": datetime.now().isoformat(timespec="minutes")}
+    row = dict(data.get(routine_id) or {})
+    now = datetime.now().isoformat(timespec="minutes")
+    if _weekly(r) and status != "skip":
+        y, m = (int(x) for x in month.split("-"))
+        occ = occurrences(r["rule"], y, m)
+        if occurrence:
+            day = date.fromisoformat(occurrence)
+            if not day.isoformat().startswith(month):
+                raise ValueError("その月の実施日を指定してください")
+        elif occ:
+            today = date.today()
+            day = pick_occurrence(r, occ, row, today if today.strftime("%Y-%m") == month else date(y, m, 1))[0]
+        else:
+            raise ValueError("この月に実施日がありません")
+        weeks = dict(row.get("weeks") or {})
+        legacy = row.pop("status", None)  # month-level status: skip ends here; an older one moves to its own week
+        if legacy and legacy not in ("skip", "todo"):
+            for a, _ in occ:
+                if a.isoformat() not in weeks and occ_status(r, {"status": legacy, "updated": row.get("updated", "")}, occ, a) == legacy:
+                    weeks[a.isoformat()] = {"status": legacy, "updated": row.get("updated", "")}
+        weeks[day.isoformat()] = {"status": status, "updated": now}
+        row["weeks"] = weeks
+        row["updated"] = now
+    else:
+        row.update(status=status, updated=now)
+    data[routine_id] = row
     _write(PROGRESS_DIR / f"{month}.json", data)
-    return data[routine_id]
+    return row
 
 
 # ---------- who does it ----------
@@ -281,12 +349,18 @@ def month_view(month: str, mine_only: bool = True) -> dict[str, Any]:
         if not r.get("active") or (mine_only and not mine):
             continue
         occ = occurrences(r["rule"], year, mon)
+        today = date.today()
+        pivot = today if (today.year, today.month) == (year, mon) else date(year, mon, 1)
+        shown = pick_occurrence(r, occ, prog.get(r["id"]), pivot) if occ else None
         rows.append({"id": r["id"], "name": r["name"], "schedule": r.get("schedule_text") or describe(r["rule"]),
+                     "weekly": _weekly(r), "occurrence": shown[0].isoformat() if shown and _weekly(r) else "",
+                     "window_status": [occ_status(r, prog.get(r["id"]), occ, a) for a, _ in occ],
                      "rule_text": describe(r["rule"]), "assignee": who, "assignee_base": r.get("assignee", ""),
                      "assignee_month": month_who is not None, "manual": r.get("manual", ""), "docs": _docs(r),
                      "doc_suggest": [] if r.get("docs") else _suggest(r["name"]),
                      "note": r.get("note", ""), "windows": [[a.isoformat(), b.isoformat()] for a, b in occ],
-                     "status": prog.get(r["id"], {}).get("status", "todo"), "notes": note_count(routine_key(r["id"], month))})
+                     "status": occ_status(r, prog.get(r["id"]), occ, shown[0]) if shown else prog.get(r["id"], {}).get("status", "todo"),
+                     "notes": note_count(routine_key(r["id"], month))})
     first_bd = lambda row: row["windows"][0][0] if row["windows"] else "9999"
     rows.sort(key=lambda x: (first_bd(x), x["name"]))
     return {"month": month, "days": calendar_month(year, mon), "rows": rows,
@@ -371,9 +445,10 @@ def items_for_tasks(today: date) -> list[dict[str, Any]]:
         if not occ:
             continue
         # one row per routine: the window that is current or next; after the last one, keep showing the last
-        a, b = next(((a, b) for a, b in occ if b >= today), occ[-1])
-        st = prog.get(r["id"], {}).get("status", "todo")
+        a, b = pick_occurrence(r, occ, prog.get(r["id"]), today)
+        st = occ_status(r, prog.get(r["id"]), occ, a)
         out.append({"source": "routine", "id": r["id"], "title": r["name"], "due": b.isoformat(), "start": a.isoformat(),
+                    "occurrence": a.isoformat() if _weekly(r) else "",
                     "window": describe(r["rule"]), "status": st, "key": routine_key(r["id"], month),
                     "notes": note_count(routine_key(r["id"], month))})
     return out
@@ -394,12 +469,13 @@ def items_for_month(year: int, month: int, today: date) -> list[dict[str, Any]]:
         occ = occurrences(r["rule"], year, month)
         if not occ:
             continue
-        a, b = next(((a, b) for a, b in occ if b >= pivot), occ[-1])  # current / next window, else the last
+        a, b = pick_occurrence(r, occ, prog.get(r["id"]), pivot)  # current / next window, else the last
         key = routine_key(r["id"], key_month)
         due = prog.get(r["id"], {}).get("due") or b.isoformat()  # owner may move it for this month
         out.append({"source": "routine", "id": r["id"], "title": r["name"], "due": due, "start": a.isoformat(),
                     "due_moved": bool(prog.get(r["id"], {}).get("due")),
-                    "window": describe(r["rule"]), "status": prog.get(r["id"], {}).get("status", "todo"),
+                    "window": describe(r["rule"]), "status": occ_status(r, prog.get(r["id"]), occ, a),
+                    "occurrence": a.isoformat() if _weekly(r) else "",
                     "month": key_month, "key": key, "notes": note_count(key), "docs": len(r.get("docs") or [])})
     return out
 

@@ -3075,7 +3075,7 @@ document.addEventListener("click", async e => {
   const pick = e.target.closest("[data-stpick]");
   if (pick && menu) {
     const r = (state.taskRows || [])[Number(menu.dataset.row)]; menu.remove(); if (!r) return;
-    try { await api("/api/tasks/status", { source: r.source, id: r.id, month: r.month, key: r.key, status: pick.dataset.stpick });
+    try { await api("/api/tasks/status", { source: r.source, id: r.id, month: r.month, occurrence: r.occurrence || "", key: r.key, status: pick.dataset.stpick });
           toast("状態を変えました"); refreshAfterTaskChange(); } catch (er) { toast(er.message); }
     return;
   }
@@ -5656,14 +5656,14 @@ async function renderRoutine() {
   let m;
   try { m = await api(`/api/routines?month=${month}${state.rall ? "&all=1" : ""}`); }
   catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  state.rmonth = m.month;
+  state.rmonth = m.month; state.rrows = m.rows;
   const today = todayIso();
   const head = m.days.map(d => `<th class="${d.weekend ? "we" : ""} ${d.holiday ? "hol" : ""} ${d.date === today ? "today" : ""}" title="${esc(d.holiday || (d.bd ? `第${d.bd}営業日` : "営業日ではない"))}">${d.day}<br>${esc(d.wd)}<span class="bd">${d.bd ? d.bd + "営" : "-"}</span></th>`).join("");
   const rows = m.rows.map(r => {
-    const inWin = d => r.windows.some(([a, b]) => a <= d && d <= b);
+    const winAt = d => r.windows.findIndex(([a, b]) => a <= d && d <= b);
     const cells = m.days.map(d => {
-      const w = inWin(d.date);
-      return `<td class="${d.weekend ? "we" : ""} ${d.holiday ? "hol" : ""} ${w ? "win " + r.status : ""} ${d.date === today ? "today" : ""}" title="${w && d.bd ? `第${d.bd}営業日` : ""}">${w && r.status === "done" ? "✓" : w ? (d.bd || "●") : ""}</td>`;
+      const i = winAt(d.date), w = i >= 0, st = w ? ((r.window_status || [])[i] || r.status) : "";  // weekly: per week
+      return `<td class="${d.weekend ? "we" : ""} ${d.holiday ? "hol" : ""} ${w ? "win " + st : ""} ${d.date === today ? "today" : ""}" title="${w && d.bd ? `第${d.bd}営業日` : ""}${w && r.weekly ? `（${(R_STATUS[st] || [st])[0]}）` : ""}">${w && st === "done" ? "✓" : w ? (d.bd || "●") : ""}</td>`;
     }).join("");
     const [label, cls] = R_STATUS[r.status] || [r.status, ""];
     const opts = (m.assignees || []).concat(r.assignee && !(m.assignees || []).includes(r.assignee) ? [r.assignee] : []);
@@ -7458,7 +7458,7 @@ document.addEventListener("click", async ev => {
     const r = state.taskRows[Number(t.dataset.taskdone)], done = t.dataset.done === "1";
     const where = r.source === "planner" ? "Planner" : "WBS（Excel）";
     if (done && (r.source === "planner" || r.source === "wbs") && !confirm(`「${r.title}」をこのアプリ上で完了にします。\n${where} は変わらないので、${where} 側も完了にしてください。`)) return;
-    try { const x = await api("/api/tasks/done", { source: r.source, id: r.id, month: r.month, line: r.line, raw: r.raw, key: r.key, done });
+    try { const x = await api("/api/tasks/done", { source: r.source, id: r.id, month: r.month, occurrence: r.occurrence || "", line: r.line, raw: r.raw, key: r.key, done });
           toast(x.note || (done ? (r.source === "note" ? "ノートを ■ にしました" : "完了にしました") : "未完了に戻しました")); refreshAfterTaskChange(); }
     catch (e) { toast(e.message); }
     return;
@@ -7503,7 +7503,8 @@ document.addEventListener("click", async ev => {
   if (t.dataset.rmonth) { state.rmonth = t.dataset.rmonth; renderRoutine(); return; }
   if (t.id === "r-all") { state.rall = t.checked; renderRoutine(); return; }
   if (t.dataset.rstatus) {
-    try { await api("/api/routines/status", { id: state.rsel, month: state.rmonth, status: t.dataset.rstatus }); toast("状態を更新しました"); renderRoutine(); }
+    try { await api("/api/routines/status", { id: state.rsel, month: state.rmonth, status: t.dataset.rstatus,
+      occurrence: ((state.rrows || []).find(x => x.id === state.rsel) || {}).occurrence || "" }); toast("状態を更新しました"); renderRoutine(); }
     catch (e) { toast(e.message); }
     return;
   }
