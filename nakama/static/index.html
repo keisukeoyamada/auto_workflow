@@ -555,6 +555,8 @@ __NAKAMA_ICON_HEAD__
             background: var(--c); color: #111; font: 700 11px system-ui, sans-serif; box-shadow: inset 0 -2px 0 rgba(0,0,0,.18), 0 1px 2px rgba(0,0,0,.3);
             margin: 1px; vertical-align: middle; cursor: pointer; }
   .kj-quick { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+  .kj-qfold > summary { cursor: pointer; padding: 4px 0; }
+  @media (max-width: 640px) { .kj-qfold > summary { min-height: 44px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; } }
   .kj-help { margin: 0 0 6px; }
   .kj-help summary { cursor: pointer; padding: 4px 0; }
   @media (max-width: 640px) { .kj-help summary { min-height: 44px; display: flex; align-items: center; } }
@@ -4791,16 +4793,21 @@ function kjPaint() {
 // The short way (taps only): name -> 置く, 完了 on the magnet's line, 戻す on a done one. Same data as dragging.
 function kjQuick(d) {
   const k = state.kj, planned = new Set(d.plans.map(p => p.task));
-  const chips = d.tasks.filter(t => !planned.has(t)).slice(0, 12).map(t => `<button class="btn" data-kjq="${esc(t)}">${esc(t)}</button>`).join("");
+  const free = d.tasks.filter(t => !planned.has(t)).slice(0, 12);
+  const chips = free.map(t => `<button class="btn" data-kjq="${esc(t)}">${esc(t)}</button>`).join("");
   const open = d.plans.map((p, i) => `<div class="kj-qrow"><span class="kj-mag" style="--c:${kjFill(p.person)}">${p.minutes || "・"}</span>
       <span class="kj-qname">${esc(p.task)}（${esc(kjWho(p.person))}）</span><button class="btn primary" data-kjqdone="${i}">✅ 完了</button></div>`).join("");
   const done = d.entries.map((e, i) => e.plan ? `<div class="kj-qrow"><span class="kj-qname">✅ ${esc(e.task)}（${esc(kjWho(e.person))}）</span>
       <button class="btn" data-kjqundo="${i}">↩ 戻す</button></div>` : "").join("");
-  return `<div class="kj-quick"><details class="kj-help"><summary><b>かんたん操作</b></summary><div class="cal-legend" style="margin:0 0 6px">①家事名を入れて「置く」（上の人の磁石が今日の分に入ります） ②やったら「完了」 ③まちがえたら「戻す」。表のドラッグでもできます。</div></details>
+  const inner = `<details class="kj-help"><summary><b>かんたん操作</b></summary><div class="cal-legend" style="margin:0 0 6px">①家事名を入れて「置く」（上の人の磁石が今日の分に入ります） ②やったら「完了」 ③まちがえたら「戻す」。表のドラッグでもできます。</div></details>
     <div class="row" style="flex-wrap:wrap;gap:6px"><input id="kj-qname" maxlength="40" placeholder="家事の名前" aria-label="置く家事の名前"><button class="btn primary" id="kj-qadd">🧲 置く</button></div>
     ${chips ? `<div class="kj-tools" style="margin:6px 0 0">${chips}</div>` : ""}
     ${open ? `<div class="kj-qlist">${open}</div>` : ""}
-    ${done ? `<details class="kj-qlist"${k.qdone ? " open" : ""}><summary><b>完了ずみ</b></summary>${done}</details>` : ""}</div>`;
+    ${done ? `<details class="kj-qlist"${k.qdone ? " open" : ""}><summary><b>完了ずみ</b></summary>${done}</details>` : ""}`;
+  if (GUEST_TABS.length) return `<div class="kj-quick">${inner}</div>`;  // the family screen is unchanged
+  // owner: folded by default (like 「ほかの項目」); a repaint keeps it as the user left it, a reload closes it again
+  const was = document.querySelector("#kj details.kj-qfold");
+  return `<details class="kj-quick kj-qfold"${was && was.open ? " open" : ""}><summary><b>かんたん操作ボタン</b> <span class="cal-legend" style="font-weight:400;margin:0">（置く・完了・戻す／家事名ボタン${free.length}件）</span></summary>${inner}</details>`;
 }
 
 // Put a magnet on today's column (this week) with the person picked above; minutes are optional.
