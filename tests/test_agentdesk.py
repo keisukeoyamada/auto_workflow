@@ -73,7 +73,7 @@ def test_gurume_context_has_the_shop_list_and_no_tools(box, monkeypatch):
     assert "テスト亭" not in agentdesk.system_for("furiwake")      # only Gurume sees the list
 
 
-def test_research_is_the_only_web_agent_and_gurume_may_call_it():
+def test_research_is_the_only_web_agent_and_only_allow_listed_agents_may_call_it():
     from nakama.config import load_fleet
     agents = load_fleet().agents
     assert [n for n, a in agents.items() if a.web] == ["research"]       # gurume holds no web tools itself
@@ -81,7 +81,9 @@ def test_research_is_the_only_web_agent_and_gurume_may_call_it():
     assert ws.schedule == [] and ws.writes == [] and ws.environment == "private" and ws.max_turns <= 6
     assert agentdesk.callable_agents("gurume") == ["research"]
     assert agentdesk.may_call("gurume", "research")
-    assert not any(agentdesk.may_call(n, "research") for n in agents if n != "gurume")
+    callers = {n for n in agents if agentdesk.may_call(n, "research")}
+    assert callers == {"gurume", "kabu", "kakei"}                          # all private; work agents never search
+    assert all(agents[n].environment == "private" and agents[n].writes == [] for n in callers)
     assert agentdesk.callable_agents("research") == []
 
 
@@ -253,3 +255,11 @@ def test_note_is_refused(local_box, body):
     ui, _ = local_box
     with pytest.raises(ValueError):
         ui.agent_note(body)
+
+
+def test_money_agents_keep_personal_numbers_out_of_searches():
+    for name in ("kabu", "kakei"):
+        system = agentdesk.system_for(name)
+        assert "`research`" in system and "住所・予定・個人名は含めない" in system
+        assert "個人の数字は入れない" in system or "資産・家族の情報は入れない" in system
+        assert "LOCAL.md の変更案" in system                               # read-only: updates are proposals
