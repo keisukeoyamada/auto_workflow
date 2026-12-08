@@ -1159,7 +1159,7 @@ const TABS = [
   { id: "fhome", label: "ホーム", desc: "家族のホーム。AI に聞く欄と、家事・クレジット精算への入口。" },
   { id: "personal", label: "概要", desc: "個人用の機能の置き場所。fleet.yaml で有効にした機能がここに並ぶ。" },
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
-  { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。家事名を入れて「置く」→ やったら「完了」ボタン（ドラッグでも可）。まちがえたら「戻す」。誰がいつ更新したかは更新履歴に残る。オーナー画面では、ボード・計画・ボタン以外は「ほかの項目」に折りたたみ（見出しを押すと開く）（fleet.yaml の kaji で有効化）。" },
+  { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。家事名を入れて「置く」→ やったら「完了」ボタン（ドラッグでも可）。まちがえたら「戻す」。誰がいつ更新したかは更新履歴に残る。ボード・計画・ボタン以外は「ほかの項目」に折りたたみ（見出しを押すと開く）（fleet.yaml の kaji で有効化）。" },
   { id: "rongo", label: "論語", feature: "rongo", desc: "論語を 1 日 1 章。原文・書き下し文・現代語訳・教訓・今日の問いを読んで「読んだ」を押す。全体の進み具合と連続日数も記録（fleet.yaml の rongo で有効化）。" },
   { id: "mtg", label: "MTG", feature: "mtg", desc: "MTG Tracker（NAS の別アプリ）をこの画面の中で開く。カード価格・デッキ・資産はそちらの画面で操作する。オーナー専用（fleet.yaml の mtg で有効化）。" },
   { id: "house", label: "家の計画", feature: "house", desc: "家の書類（NAS のフォルダ・読み取り専用）を見ながら、2 人で予定・ToDo とメモを管理する。誰がいつ変えたかも残る（fleet.yaml の house で有効化）。" },
@@ -4987,7 +4987,6 @@ function kjPaint() {
   if (!d) { document.getElementById("main").innerHTML = `<div id="kj">${head}</div>`; kjBind(); return; }
   const tool = (id, label, tip) => `<button class="btn ${k.tool === id ? "on" : ""}" data-kjtool="${id}" title="${tip}">${label}</button>`;
   const who = (id, label) => `<button class="btn ${k.who === id ? "on" : ""}" data-kjwho="${id}">${label}</button>`;
-  const owner = !GUEST_TABS.length;  // the owner's tab shows only the board; the rest is folded
   const legend = `<div class="cal-legend" style="margin:0 0 6px">${{
       plan: "🧲 マスを押すと、選んだ人の磁石（分）を置きます。<b>やったら磁石を右の Done 列へドラッグ</b>（タップでも完了できます）。別の日のマスへドラッグすると予定の変更。",
       pen: "✏️ 予定していなかった家事をやったときは、マスを押して K / Y を直接書きます。家事名を押すと名前を変えられます。",
@@ -5003,19 +5002,17 @@ function kjPaint() {
       ${tool("pen", "✏️ 書く", "予定外にやった分を K / Y で直接書く。家事名を押すと名前を変える")}
       ${tool("erase", "🧽 消す", "印や磁石を押すと消える。家事名を押すとその行を削除")}
       <button class="btn" id="kj-addtask" style="margin-left:auto">＋ 家事</button></div>
-    ${owner ? "" : legend}
     ${kjQuick(d)}
     ${kjAssist(d)}
     <div class="kj-board">${kjTable(d)}</div>
-    ${owner ? "" : extra}</div>`;
+    </div>`;
   const photo = `<div class="card kj-photo"><h2>写真</h2><div id="kj-photo">${d.photo ? '<div class="empty">読み込み中…</div>'
     : '<div class="empty" style="text-align:left">この週の写真はありません（任意）。実物のボードを撮ったときは「📷 写真」から。</div>'}</div></div>`;
   const oldBoard = document.querySelector("#kj .kj-board"), sx = oldBoard ? oldBoard.scrollLeft : 0, sy = window.scrollY;
   const wasMore = document.querySelector("#kj details.kj-more");  // a repaint keeps it as the user left it
-  document.getElementById("main").innerHTML = owner
-    ? `<div id="kj">${board}<details class="card kj-more" style="margin-top:14px"${wasMore && wasMore.open ? " open" : ""}><summary><b>ほかの項目</b> <span class="cal-legend" style="font-weight:400;margin:0">（週の切替・説明・写真・集計・更新履歴）</span></summary>
-      ${head}<div class="card">${legend}${extra}</div>${photo}${kjStats(d)}${kjHistory(d)}</details>${kjDialog(d)}</div>`
-    : `<div id="kj">${head}<div class="kj-top"><div>${board}</div><div>${photo}</div></div>${kjStats(d)}${kjHistory(d)}${kjDialog(d)}</div>`;
+  // owner and family (guest) alike see only the board; the rest is folded under 「ほかの項目」
+  document.getElementById("main").innerHTML = `<div id="kj">${board}<details class="card kj-more" style="margin-top:14px"${wasMore && wasMore.open ? " open" : ""}><summary><b>ほかの項目</b> <span class="cal-legend" style="font-weight:400;margin:0">（週の切替・説明・写真・集計・更新履歴）</span></summary>
+      ${head}<div class="card">${legend}${extra}</div>${photo}${kjStats(d)}${kjHistory(d)}</details>${kjDialog(d)}</div>`;
   if (k.photos[k.week]) document.getElementById("kj-photo").innerHTML = `<img src="${k.photos[k.week]}" alt="ボードの写真" data-kjzoom="1">`;
   const nb = document.querySelector("#kj .kj-board");  // a repaint must not throw the scroll position back
   if (nb && sx) nb.scrollLeft = sx;
@@ -5037,8 +5034,7 @@ function kjQuick(d) {
     ${chips ? `<div class="kj-tools" style="margin:6px 0 0">${chips}</div>` : ""}
     ${open ? `<div class="kj-qlist">${open}</div>` : ""}
     ${done ? `<details class="kj-qlist"${k.qdone ? " open" : ""}><summary><b>完了ずみ</b></summary>${done}</details>` : ""}`;
-  if (GUEST_TABS.length) return `<div class="kj-quick">${inner}</div>`;  // the family screen is unchanged
-  // owner: folded by default (like 「ほかの項目」); a repaint keeps it as the user left it, a reload closes it again
+  // folded by default for everyone (like 「ほかの項目」); a repaint keeps it as the user left it, a reload closes it again
   const was = document.querySelector("#kj details.kj-qfold");
   return `<details class="kj-quick kj-qfold"${was && was.open ? " open" : ""}><summary><b>かんたん操作ボタン</b> <span class="cal-legend" style="font-weight:400;margin:0">（置く・完了・戻す／家事名ボタン${free.length}件）</span></summary>${inner}</details>`;
 }
