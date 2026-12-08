@@ -11,6 +11,7 @@ dependencies = [
     "python-dotenv>=1.0",
     "tzdata>=2024.1",
     "openpyxl>=3.1",  # credit tab: import past months from a hand-made workbook
+    "pillow>=10",     # house tab: shrink scanned papers before Claude reads them
 ]
 
 [project.optional-dependencies]

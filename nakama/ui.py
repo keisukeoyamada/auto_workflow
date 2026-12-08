@@ -4218,6 +4218,10 @@ class _Handler(BaseHTTPRequestHandler):
             me = self._me()
             if url.path == "/api/house/todo":
                 self._dispatch(lambda: house.save_todo(body, me))
+            elif url.path == "/api/house/organize":  # Claude reads only the ticked papers; nothing is saved
+                self._dispatch(lambda: house.organize(body.get("paths"), me))
+            elif url.path == "/api/house/todo/bulk":
+                self._dispatch(lambda: house.add_todos(body.get("items"), me))
             elif url.path == "/api/house/todo/delete":
                 self._dispatch(lambda: house.delete_todo(str(body.get("id", "")), me))
             elif url.path == "/api/house/note":

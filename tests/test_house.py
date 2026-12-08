@@ -185,3 +185,63 @@ def test_guest_without_the_tab_is_refused(monkeypatch, docs):
         assert get("/api/house").status == 200
     finally:
         srv.shutdown()
+
+
+# ---------- 🤖 書類から ToDo を整理: Claude reads only the ticked papers ----------
+
+@pytest.fixture()
+def no_cost(monkeypatch):
+    import nakama.state as st
+    monkeypatch.setattr(st, "record_cost", lambda *a, **k: None)
+
+
+def _photo(path, size=(3000, 2000)):
+    from PIL import Image
+    Image.new("RGB", size, "white").save(path, "JPEG")
+
+
+def test_organize_reads_only_the_ticked_papers(docs, no_cost):
+    _photo(docs / "重要事項説明.jpg")
+    _photo(docs / "未チェック.jpg")
+    seen = {}
+
+    def fake(files, prompt):
+        seen["files"], seen["prompt"] = files, prompt
+        return json.dumps({"summary": "手付金の振込が先", "todos": [
+            {"title": "手付金を振り込む", "due": "2026-12-20", "owner": "both", "docs": ["重要事項説明.jpg", "勝手な.pdf"], "memo": "p.3"},
+            {"title": "期日が変", "due": "12/20", "owner": "誰か"}, {"title": ""}]}), 0.05
+
+    r = house.organize(["重要事項説明.jpg", "01_契約/売買契約書.pdf", "見積.xlsx"], GUEST, ask=fake)
+    assert r["read"] == ["重要事項説明.jpg", "01_契約/売買契約書.pdf"]
+    assert [s["path"] for s in r["skipped"]] == ["見積.xlsx"]
+    assert "未チェック" not in seen["prompt"] and len(seen["files"]) == 2
+    from PIL import Image
+    from io import BytesIO
+    raw, mt = seen["files"][0]
+    assert mt == "image/jpeg" and max(Image.open(BytesIO(raw)).size) == house.AI_LONG_SIDE  # shrunk before sending
+    assert seen["files"][1][1] == "application/pdf"
+    t1, t2 = r["todos"]
+    assert t1["docs"] == ["重要事項説明.jpg"] and t1["due"] == "2026-12-20"  # a paper it was not given is dropped
+    assert t2["due"] == "" and t2["owner"] == ""
+    assert house.view()["todos"] == []  # nothing saved until they pick
+
+
+def test_organize_refuses_paths_outside_and_empty_picks(docs, no_cost):
+    with pytest.raises(ValueError):
+        house.organize([], OWNER, ask=lambda f, p: ("{}", 0))
+    with pytest.raises(FileNotFoundError):
+        house.organize(["../outside.txt"], OWNER, ask=lambda f, p: ("{}", 0))
+    with pytest.raises(ValueError):
+        house.organize(["見積.xlsx"], OWNER, ask=lambda f, p: ("{}", 0))  # nothing readable
+    with pytest.raises(ValueError):
+        house.organize([f"x{i}.pdf" for i in range(house.AI_MAX_FILES + 1)], OWNER)
+
+
+def test_add_picked_todos_in_one_save(docs):
+    v = house.add_todos([{"title": "手付金を振り込む", "due": "2026-12-20", "owner": "both", "docs": ["01_契約/売買契約書.pdf"]},
+                         {"title": "ローン特約の期限を確認"}], GUEST)
+    assert [t["title"] for t in v["todos"]] == ["手付金を振り込む", "ローン特約の期限を確認"]
+    assert all(t["from_ai"] and t["by"] == "ゆか" for t in v["todos"])
+    assert "2 件追加" in v["history"][0]["action"]
+    with pytest.raises(ValueError):
+        house.add_todos([{"title": ""}], GUEST)

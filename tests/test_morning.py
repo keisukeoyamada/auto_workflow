@@ -141,3 +141,44 @@ def test_personal_diagram_draws_only_personal_agents():
     assert 'flowSvg(o, { space: "personal", flow: PFLOW' in html and 'runAttr: "data-prun"' in html
     from nakama import ui
     assert all(a["space"] in ("work", "personal") for a in ui.overview()["agents"])
+
+
+# ---------- prices for kabu (server-side, Yahoo Finance chart endpoint) ----------
+
+def test_ticker_codes_from_kabu_local():
+    from nakama.personal import quotes
+    text = ("# x\n- NVDA を買った（prose is ignored）\n| ペプシコ (PEP) | 5 株 |\n| 9434.jp | ソフトバンク |\n"
+            "| brk-b.us | Berkshire |\n| nvda.us | NVIDIA |\n| リコー (7752) | 売却 |\n")
+    assert quotes.symbols_from(text) == ["PEP", "9434.T", "BRK-B", "NVDA", "7752.T"]
+    assert quotes.symbols_from("## 株価を取る銘柄\n- 9432, nvda.us\n- ACN\n## 次\n| (PEP) |") == ["9432.T", "NVDA", "ACN"]
+
+
+def test_quote_table_and_failures():
+    from nakama.personal import quotes
+
+    def fake(url):
+        if "BAD" in url:
+            return {"chart": {"result": None, "error": {"description": "No data found"}}}
+        return {"chart": {"result": [{"meta": {"regularMarketPrice": 110.0, "regularMarketTime": 1796711400, "currency": "USD",
+                                                "exchangeTimezoneName": "America/New_York", "shortName": "Foo", "fiftyTwoWeekHigh": 120,
+                                                "fiftyTwoWeekLow": 80},
+                                       "indicators": {"quote": [{"close": [90.0, None, 100.0, 110.0]}]}}]}}
+
+    rows = quotes.fetch(["FOO", "BAD"], fake)
+    assert rows[0]["change_pct"] == 10.0 and rows[0]["prev_close"] == 100.0
+    assert rows[1]["error"] == "No data found"
+    md = quotes.table(rows)
+    assert "| FOO | Foo | 110.0 USD | +10.00% |" in md and "取得できなかった銘柄: BAD（No data found）" in md
+
+
+def test_kabu_gets_the_price_table_in_its_prompt(box):
+    seen = {}
+
+    def ask(name, prompt):
+        seen[name] = prompt
+        return "ok", 0.01
+
+    morning.run(ask_agent=ask, compose=lambda s, p: ("sum", 0.0), mtg_digest=lambda d: {},
+                facts=lambda n: "## 取得済みの株価\n| 9434.T |" if n == "kabu" else "")
+    assert "取得済みの株価" in seen["kabu"]
+    assert "取得済みの株価" not in morning.daily_prompt("kakei", morning.date(2026, 12, 9))
