@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import subprocess
 import sys
 from datetime import datetime, timedelta
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from . import spaces
+from . import loadguard, spaces
 from .config import ConfigError, load_fleet
 from .runner import run_agent
 from .spawn import spawn_agent
@@ -19,6 +20,11 @@ log = logging.getLogger(__name__)
 
 def _job(name: str) -> None:
     # Each job gets its own event loop; failures are logged, never crash the scheduler.
+    free = loadguard.low_memory()
+    if free is not None:  # the PC is already struggling: wait for the next slot instead of adding to it
+        log.warning("%s: skipped, free memory %d MB < %d MB (limits.min_free_memory_mb)", name, free, loadguard.min_free_mb())
+        return
+    timeout = loadguard.timeout_seconds() or None
     try:
         extra: list[str] = []
         if name == "asa":  # the morning brief needs material only Nakama can collect (synced folders etc.)
@@ -27,11 +33,19 @@ def _job(name: str) -> None:
             extra = ["--extra", brief_material()]
         if sys.platform == "win32" or extra:
             # Run in a hidden-console child so the Claude CLI doesn't pop up a terminal window.
-            code = spawn_agent(name, extra_args=extra).wait()
+            proc = spawn_agent(name, extra_args=extra)
+            try:
+                code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                loadguard.kill_tree(proc)
+                log.error("%s: stopped after %d min (limits.agent_timeout_minutes)", name, timeout // 60)
+                return
             if code:
                 log.error("%s: run exited with code %d (see the lines above)", name, code)
             return
-        asyncio.run(run_agent(name))
+        asyncio.run(asyncio.wait_for(run_agent(name), timeout))
+    except asyncio.TimeoutError:
+        log.error("%s: stopped after %d min (limits.agent_timeout_minutes)", name, (timeout or 0) // 60)
     except Exception:  # noqa: BLE001 - keep the daemon alive no matter what one run does
         log.exception("%s: unexpected failure", name)
 
