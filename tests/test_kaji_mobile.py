@@ -119,6 +119,15 @@ def test_quick_help_is_folded_by_default():
     assert ".kj-help summary" in HTML and "min-height: 44px" in HTML
 
 
+def test_owner_quick_buttons_are_folded_by_default():
+    i = HTML.index("function kjQuick(d)")
+    body = HTML[i : HTML.index("function kjQuickAdd", i)]
+    assert 'class="kj-quick kj-qfold"' in body
+    assert 'was && was.open ? " open" : ""' in body  # closed unless the user left it open
+    assert "GUEST_TABS.length) return" in body  # family screen unchanged
+    assert ".kj-qfold > summary" in HTML
+
+
 def test_family_requests_tab_lives_in_family_group_and_is_opt_in():
     i = HTML.index("function spaceGroups(")
     body = HTML[i : HTML.index("\n}\n", i)]
