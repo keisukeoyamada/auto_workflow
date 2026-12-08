@@ -27,6 +27,10 @@ limits:
   daily_budget_usd: 5.0
   # How late a missed run (PC asleep etc.) may still start, in seconds.
   misfire_grace_seconds: 3600
+  # Skip a scheduled agent run while free RAM is below this, in MB (0 = off).
+  min_free_memory_mb: 2048
+  # Stop a scheduled agent run that takes longer than this, in minutes (0 = off).
+  agent_timeout_minutes: 20
 
 notify:
   # Env var holding a Slack Incoming Webhook URL. Leave the env var unset to disable.
