@@ -36,3 +36,18 @@ def test_inbox_counts_last_24h_and_alerts_apart():
     items = [mail("info", 1), mail("reply", 2), mail("alert", 3), mail("monitor", 4), mail("info", 30),
              mail("reply", 50), {"meta": {"status": "new"}}]
     assert _inbox_counts(items, now) == {"inbox_new": 2, "inbox_alerts": 2, "inbox_reply": 2, "inbox_check": 0, "inbox_waiting": 3}
+
+
+def test_list_cache_rereads_changed_files_and_hides_alerts(tmp_path, monkeypatch):
+    import os
+    from nakama import ui
+    monkeypatch.setitem(ui.KINDS, "inbox", (tmp_path, "*.md"))
+    monkeypatch.setattr(ui, "ROOT", tmp_path)
+    a, b = tmp_path / "M-0001.md", tmp_path / "M-0002.md"
+    a.write_text("---\nstatus: info\nsubject: a\n---\nbody\n", encoding="utf-8")
+    b.write_text("---\nstatus: alert\nsubject: b\n---\nbody\n", encoding="utf-8")
+    assert {i["name"] for i in ui._list_kind("inbox", True, alerts=False)} == {"M-0001.md"}
+    assert len(ui._list_kind("inbox", True)) == 2
+    a.write_text("---\nstatus: read\nsubject: a\n---\nbody changed\n", encoding="utf-8")
+    os.utime(a, ns=(a.stat().st_atime_ns, a.stat().st_mtime_ns + 1_000_000))
+    assert next(i for i in ui._list_kind("inbox", True) if i["name"] == "M-0001.md")["meta"]["status"] == "read"

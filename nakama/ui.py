@@ -140,7 +140,13 @@ def _title(text: str, meta: dict) -> str:
     return ""
 
 
-def _list_kind(kind: str, samples: bool = True) -> list[dict]:
+# Parsed list items by file: re-read a file only when its mtime or size changed (受信 has ~1000 files)
+_item_cache: dict[str, tuple[int, int, dict]] = {}
+ALERT_STATUS = ("monitor", "alert")
+
+
+def _list_kind(kind: str, samples: bool = True, alerts: bool = True) -> list[dict]:
+    """`alerts=False` (受信 only): leave out monitor alerts, which are many and shown on their own board."""
     folder, pattern = KINDS[kind]
     if not folder.exists():
         return []
@@ -148,33 +154,57 @@ def _list_kind(kind: str, samples: bool = True) -> list[dict]:
     sample_set, tokens = _sample_paths(), _sample_tokens()
     if not samples:
         files = [p for p in files if not _is_sample(p, sample_set, tokens)]
-    files = sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:MAX_LIST]
-    items = []
+    stats = {}
     for p in files:
         try:
-            text = p.read_text(encoding="utf-8", errors="replace")
+            stats[p] = p.stat()
         except OSError:
             continue
-        if p.suffix == ".json":
-            try:
-                data = json.loads(text)
-            except json.JSONDecodeError:
-                data = {}
-            keep = ("status", "owner", "priority", "stage", "category", "next_step")
-            meta = {k: str(data[k]) for k in keep if data.get(k) not in (None, "")}
-            title = data.get("company") or data.get("account") or p.stem
+    files = sorted(stats, key=lambda p: stats[p].st_mtime, reverse=True)
+    items = []
+    for p in files:
+        if len(items) >= MAX_LIST:
+            break
+        st = stats[p]
+        key = str(p)
+        hit = _item_cache.get(key)
+        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            item = hit[2]
         else:
-            meta = _front_matter(text)
-            title = _title(text, meta)
-        items.append({
-            "path": p.relative_to(ROOT).as_posix(),
-            "name": p.name,
-            "mtime": p.stat().st_mtime,
-            "title": title,
-            "meta": meta,
-            "sample": _is_sample(p, sample_set, tokens),
-        })
+            item = _parse_item(p, st, sample_set, tokens)
+            if item is None:
+                continue
+            _item_cache[key] = (st.st_mtime_ns, st.st_size, item)
+        if not alerts and item["meta"].get("status") in ALERT_STATUS:
+            continue
+        items.append(item)
     return items
+
+
+def _parse_item(p: Path, st, sample_set, tokens) -> dict | None:
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if p.suffix == ".json":
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = {}
+        keep = ("status", "owner", "priority", "stage", "category", "next_step")
+        meta = {k: str(data[k]) for k in keep if data.get(k) not in (None, "")}
+        title = data.get("company") or data.get("account") or p.stem
+    else:
+        meta = _front_matter(text)
+        title = _title(text, meta)
+    return {
+        "path": p.relative_to(ROOT).as_posix(),
+        "name": p.name,
+        "mtime": st.st_mtime,
+        "title": title,
+        "meta": meta,
+        "sample": _is_sample(p, sample_set, tokens),
+    }
 
 
 def _safe_path(rel: str) -> Path:
@@ -3266,7 +3296,7 @@ class _Handler(BaseHTTPRequestHandler):
         def list_kind():
             if q.get("kind") not in KINDS:
                 raise ValueError(f"bad kind: {q.get('kind')}")
-            return _list_kind(q["kind"], q.get("samples", "1") != "0")
+            return _list_kind(q["kind"], q.get("samples", "1") != "0", q.get("alerts", "1") != "0")
 
         if url.path == "/api/overview":
             self._dispatch(lambda: overview(q.get("samples", "1") != "0") | {"me": self._me(), "people": self._approvers()})

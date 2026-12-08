@@ -1958,11 +1958,28 @@ async function renderKind(tab) {
   if (tab.id === "attendance") fillCalendar("calgrid", calendarGrid, "?past=all&ahead=61");
   if (tab.id === "inbox") olkCard();
   if (tab.id === "teams") teamsCard();
-  let items = [];
-  try { items = await api("/api/list?kind=" + tab.kind + "&" + sq()); }
-  catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const isInbox = tab.kind === "inbox";
+  // 受信 / Teams: monitor alerts only when asked for (a folder picked or 監視メールも一覧に出す)
+  const listUrl = "/api/list?kind=" + tab.kind + "&" + sq() + (isInbox && !state.showAlerts && !state.mailFolder ? "&alerts=0" : "");
+  // Show the last list at once, then swap in the fresh one only if it changed (no 読み込み中 on every visit)
+  const cache = (state.listCache ||= {});
+  const fresh = api(listUrl);
+  let items = cache[listUrl];
+  if (!items) {
+    try { items = await fresh; cache[listUrl] = items; }
+    catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  } else {
+    const shownTab = tab.id;
+    fresh.then(r => {
+      if (JSON.stringify(r) === JSON.stringify(cache[listUrl])) return;
+      cache[listUrl] = r;
+      if (state.tab === shownTab) render();
+    }).catch(() => { /* keep the cached list */ });
+  }
+  items = items.slice();
   if (isInbox) items = items.filter(i => tab.source === "teams" ? i.meta.source === "teams" : i.meta.source !== "teams");
+  // monitor folders get a chip even while their alerts are not loaded
+  const monFolders = isInbox && tab.id === "inbox" ? (state.olkMonitorFolders || []) : [];
   const hasStatus = items.some(i => i.meta.status);
   // In 受信 the mail judged 返信不要 (by Claude: info, by the owner: skipped) is hidden too
   const doneSet = isInbox ? new Set([...DONE_STATUS, "info", "read"]) : DONE_STATUS;
@@ -1977,6 +1994,7 @@ async function renderKind(tab) {
     // every folder that has mail gets a chip; the number is what is shown now (hidden 返信不要 / 監視 not counted)
     const folders = {};
     allItems.forEach(i => { if (i.meta.folder && !(i.meta.folder in folders)) folders[i.meta.folder] = 0; });
+    monFolders.forEach(f => { if (!(f in folders)) folders[f] = 0; });
     items.forEach(i => { if (i.meta.folder && (state.showAlerts || !isAlert(i) || state.mailFolder === i.meta.folder)) folders[i.meta.folder] += 1; });
     if (state.mailFolder && !(state.mailFolder in folders)) state.mailFolder = "";
     const order = Object.keys(folders).sort((a, b) => (b === "受信トレイ") - (a === "受信トレイ") || folders[b] - folders[a] || a.localeCompare(b));
@@ -2193,6 +2211,7 @@ async function olkCard() {
   let r; try { r = await api("/api/outlook"); } catch { return; }
   if (!r.work) return;
   const s = r.settings, last = r.last || {};
+  state.olkMonitorFolders = s.monitor_folders || [];
   box.style.display = "";
   if (!s.enabled) {
     box.innerHTML = `<h2>📥 Outlook から取り込む</h2><div class="cal-legend" style="margin:0">fleet.yaml に <code>outlook: {enabled: true}</code> を書くと使えます（従来版の Outlook が起動している間だけ。送信・移動・削除はしません。既読と分類だけ、設定したときに書き戻します）。</div>`;
@@ -6652,7 +6671,17 @@ document.addEventListener("click", async e => {
   if (tabId === "vault" || tabId === "prompts") state.vaultEditing = false;
   if (state.tab === tabId) render();
 });
+// Warm the 受信 list once in the background, so the first visit is as quick as the later ones
+function prefetchInbox() {
+  if (state._inboxPrefetched || GUEST_TABS.length) return;
+  state._inboxPrefetched = true;
+  setTimeout(() => {
+    const url = "/api/list?kind=inbox&" + sq() + "&alerts=0";
+    if (!(state.listCache ||= {})[url]) api(url).then(r => { state.listCache[url] = r; }).catch(() => { /* next visit loads it */ });
+  }, 1500);
+}
 async function render() {
+  prefetchInbox();
   if (GUEST_TABS.length) {  // a guest can switch only between its own tabs (by URL hash); the server enforces the rest
     document.body.classList.add("only");
     state.tab = GUEST_TABS.includes(state.tab) ? state.tab : ONLY;
