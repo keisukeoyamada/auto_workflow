@@ -143,6 +143,12 @@ def cmd_chat_turn(args: argparse.Namespace) -> int:
     return run_turn(args.chat_id)
 
 
+def cmd_folder_turn(args: argparse.Namespace) -> int:
+    from .work.folderchat import run_turn
+
+    return run_turn(args.fid)
+
+
 def cmd_request(args: argparse.Namespace) -> int:
     """Drop a change request for the coordinator (local stand-in for the Slack channel)."""
     now = datetime.now(ZoneInfo(load_fleet().timezone))
@@ -202,6 +208,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("chat-turn", help="(internal) answer the pending message of a dashboard chat")
     p.add_argument("chat_id")
     p.set_defaults(func=cmd_chat_turn)
+
+    p = sub.add_parser("folder-turn", help="(internal) answer the pending message of a work-folder chat (WBS page)")
+    p.add_argument("fid")
+    p.set_defaults(func=cmd_folder_turn)
 
     p = sub.add_parser("request", help="queue a change request for the coordinator")
     p.add_argument("text")

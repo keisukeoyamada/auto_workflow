@@ -95,6 +95,11 @@ __NAKAMA_ICON_HEAD__
   .mon-t a { color: var(--text); font-weight: 600; text-decoration: none; } .mon-t a:hover { color: var(--accent); text-decoration: underline; }
   .mon-sum { color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.5; }
   details.mon > summary { cursor: pointer; font-weight: 600; }
+  .fc-log { max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px;
+            background: var(--bg); border-radius: 10px; }
+  .fc-user { align-self: flex-end; max-width: 80%; background: var(--accent); color: #fff; padding: 6px 10px; border-radius: 14px 14px 4px 14px; white-space: normal; }
+  .fc-asst { align-self: flex-start; max-width: 92%; background: var(--panel); padding: 6px 10px; border-radius: 14px 14px 14px 4px; }
+  .fc-tool { align-self: flex-start; font-size: 11.5px; color: var(--muted); padding: 0 6px; }
   /* q199: the dashboard numbers as small chips under the tabs, on every tab (0 = faint, overdue = red) */
   #kbar { display: flex; gap: 6px; padding: 2px 20px 6px; overflow-x: auto; scrollbar-width: none; }
   #kbar:empty { display: none; } #kbar::-webkit-scrollbar { display: none; }
@@ -3999,7 +4004,61 @@ async function openWbs(id) {
       <tr><th>日付</th><th>WBS</th><th>セル</th><th>修正前</th><th>修正後</th><th>理由</th></tr>${d.changelog.slice().reverse().map(c => `<tr>${c.map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div></details>` : "") +
     '<div class="cal-legend">状態・実績の日付を変えると、まず workspace/wbs/pending.json と changes.md に保存して画面に反映します（黄色の枠 = Excel に未転記）。「📤 Excel に転記」か定期の自動転記で、Excel のそのセルだけを書き換え、変更履歴シートに 1 行追加します（バックアップは logs/wbs-backup/）。予定日が数式のセルは、転記するとその値で上書きします（後続の行の数式はそのまま動きます）。</div>';
   if (state.wbsJump) { document.getElementById("wbsrow-" + state.wbsJump)?.scrollIntoView({ block: "center" }); state.wbsJump = 0; }
+  v.insertAdjacentHTML("beforeend", '<div id="wbs-chat" style="margin-top:14px"></div>');
+  wbsChat(id);
 }
+// The work folder's Claude Code (same as VS Code in that folder) + the shared 作業メモ.md, under the WBS
+async function wbsChat(id) {
+  const box = document.getElementById("wbs-chat"); if (!box || state.wbsSel !== id) return;
+  const sel = (state.wbsChatSid ||= {})[id] || "";
+  let d; try { d = await api(`/api/wbs/chat?id=${encodeURIComponent(id)}&sid=${encodeURIComponent(sel)}`); }
+  catch (e) { box.innerHTML = `<div class="card"><div class="empty">${esc(e.message)}</div></div>`; return; }
+  if (state.wbsSel !== id || !document.getElementById("wbs-chat")) return;
+  if (sel !== "__new") state.wbsChatSid[id] = d.sid;
+  // keep what the owner is typing across the refreshes while Claude works
+  const typed = document.getElementById("fc-text")?.value ?? "";
+  const memoEl = document.getElementById("fc-memo"), memoDirty = memoEl && memoEl.dataset.dirty === "1";
+  const memoText = memoDirty ? memoEl.value : d.memo;
+  const line = m => m.role === "tool" ? `<div class="fc-tool">🔧 ${esc(m.text)}</div>`
+    : m.role === "user" ? `<div class="fc-user">${esc(m.text).replace(/\n/g, "<br>")}</div>` : `<div class="fc-asst md">${renderMarkdown(m.text)}</div>`;
+  const lines = d.messages.map(line).join("") + (d.running ? `${d.messages.some(m => m.role === "user" && m.text === d.pending) ? "" : `<div class="fc-user">${esc(d.pending)}</div>`}<div class="fc-tool">⏳ Claude がこのフォルダで作業中…（画面を離れても続きます）</div>` : "");
+  box.innerHTML = `<div class="card"><h2>💬 この作業フォルダの Claude Code ${tipi("VS Code でこのフォルダを開いて Claude Code を使うのと同じです（CLAUDE.md・.claude の設定・会話の履歴を共有）。VS Code で始めた会話もここに出て続きができ、ここで始めた会話も VS Code の履歴から再開できます。書き込めるのはこのフォルダの中だけ。")}</h2>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><select id="fc-sid" style="max-width:100%">
+        <option value="__new" ${sel === "__new" || !d.sid ? "selected" : ""}>＋ 新しい会話</option>
+        ${d.sessions.map(s => `<option value="${esc(s.sid)}" ${s.sid === d.sid && sel !== "__new" ? "selected" : ""}>${esc(s.updated.slice(5).replace("T", " "))} [${esc(s.source)}] ${esc(s.title)}</option>`).join("")}</select>
+        <span class="cal-legend" style="margin:0">📁 ${esc(d.folder)}</span></div>
+      <div class="fc-log" id="fc-log">${lines || '<div class="empty">まだ会話がありません。下に書いて送ると、このフォルダで Claude Code が動きます</div>'}</div>
+      ${d.error ? `<div class="cal-legend" style="color:var(--bad)">${esc(d.error)}</div>` : ""}
+      <div class="ask-in" style="margin-top:8px"><textarea id="fc-text" placeholder="この作業について頼む（例: 1.1 のコスト内訳の分析を始めて。結果は作業メモに）Ctrl+Enter で送信">${esc(typed)}</textarea>
+        <div style="display:flex;flex-direction:column;gap:4px"><button class="btn primary" id="fc-send" data-fid="${esc(id)}" ${d.running ? "disabled" : ""}>${d.running ? "作業中…" : "送る"}</button></div></div></div>
+    <div class="card"><h2>📝 作業メモ（${esc(d.memo_name)}）${tipi("このフォルダの " + d.memo_name + "。オーナーも Claude も書き込みます（Claude は作業の区切りで、決まったこと・やったこと・次にやること・確認待ちを追記）。")}</h2>
+      <textarea id="fc-memo" data-fid="${esc(id)}" data-dirty="${memoDirty ? 1 : 0}" style="min-height:260px;width:100%;font-family:inherit">${esc(memoText)}</textarea>
+      <div class="row" style="margin-top:4px;gap:8px"><button class="btn" id="fc-memo-save" data-fid="${esc(id)}">💾 保存</button>
+        <span class="cal-legend" style="margin:0">${memoDirty ? "未保存の変更があります（Claude の更新は保存後に反映）" : "Claude が更新すると自動で入れ替わります"}</span></div></div>`;
+  const logEl = document.getElementById("fc-log"); if (logEl) logEl.scrollTop = logEl.scrollHeight;
+  clearTimeout(state.fcTimer);
+  if (d.running) state.fcTimer = setTimeout(() => wbsChat(id), 3000);
+}
+document.addEventListener("change", e => {
+  if (e.target.id !== "fc-sid") return;
+  (state.wbsChatSid ||= {})[state.wbsSel] = e.target.value; wbsChat(state.wbsSel);
+});
+document.addEventListener("input", e => { if (e.target.id === "fc-memo") e.target.dataset.dirty = "1"; });
+document.addEventListener("keydown", e => { if (e.target.id === "fc-text" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) document.getElementById("fc-send")?.click(); });
+document.addEventListener("click", async e => {
+  if (e.target.id === "fc-send") {
+    const fid = e.target.dataset.fid, text = document.getElementById("fc-text").value.trim(); if (!text) return;
+    const sel = (state.wbsChatSid || {})[fid] || "";
+    e.target.disabled = true;
+    try { await api("/api/wbs/chat/send", { id: fid, text, sid: sel === "__new" ? "" : sel });
+          document.getElementById("fc-text").value = ""; if (sel === "__new") state.wbsChatSid[fid] = ""; toast("Claude に送りました（このフォルダで作業します）"); }
+    catch (er) { toast(er.message); }
+    wbsChat(fid);
+  } else if (e.target.id === "fc-memo-save") {
+    const fid = e.target.dataset.fid, el = document.getElementById("fc-memo");
+    try { await api("/api/wbs/chat/memo", { id: fid, text: el.value }); el.dataset.dirty = "0"; toast("作業メモを保存しました"); } catch (er) { toast(er.message); }
+  }
+});
 
 // Gantt like a schedule slide: day columns, weekends/holidays shaded, today line, one lane per top-level item.
 // Gantt on a white sheet (same look in light/dark): one labelled row per task, business-day numbers on the axis,

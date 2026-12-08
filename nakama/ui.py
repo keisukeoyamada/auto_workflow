@@ -3585,6 +3585,9 @@ class _Handler(BaseHTTPRequestHandler):
             from .work import wbs
             self._dispatch(lambda: wbs.view(wbs.by_id(q.get("id", ""))) | {"aliases": wbs.owner_aliases(), "sync_minutes": wbs.sync_minutes(),
                                                                          "memo": wbs.read_memo(q.get("id", ""))})
+        elif url.path == "/api/wbs/chat":  # the work folder's Claude Code: sessions, the chosen one's lines, 作業メモ.md
+            from .work import folderchat
+            self._dispatch(lambda: folderchat.view(str(q.get("id", ""))[:40], str(q.get("sid", ""))[:60]))
         elif url.path == "/api/wbs/mtime":
             # cheap change check for live views: the page re-reads the WBS only when the Excel was saved again
             from .work import wbs
@@ -3814,6 +3817,12 @@ class _Handler(BaseHTTPRequestHandler):
                     _ttl_cache.pop(k, None)
                 return r
             self._dispatch(wbs_update)
+        elif url.path == "/api/wbs/chat/send":  # one message to Claude Code in the work folder (a child process answers)
+            from .work import folderchat
+            self._dispatch(lambda: folderchat.send(str(body.get("id", ""))[:40], str(body.get("text", "")), str(body.get("sid", ""))[:60]))
+        elif url.path == "/api/wbs/chat/memo":  # 作業メモ.md written from the WBS page
+            from .work import folderchat
+            self._dispatch(lambda: folderchat.save_memo(str(body.get("id", ""))[:40], str(body.get("text", ""))[:200000]))
         elif url.path == "/api/wbs/memo":
             from .work import wbs
             self._dispatch(lambda: wbs.add_memo(str(body.get("id", "")), str(body.get("text", "")), str(body.get("who", ""))))

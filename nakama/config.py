@@ -95,6 +95,7 @@ class Fleet:
     kaji: dict[str, Any] = field(default_factory=dict)  # household chore whiteboard (off by default)
     improve: dict[str, Any] = field(default_factory=dict)  # self-improvement loop (improve.py): on unless enabled: false
     intake: dict[str, Any] = field(default_factory=dict)  # 仕事を投げる (work/intake.py): root = where work folders are made
+    folder_chat: dict[str, Any] = field(default_factory=dict)  # Claude Code in a work folder from the WBS page (folderchat.py)
     claude_code: dict[str, Any] = field(default_factory=dict)  # direct Claude Code use on the costs page (ccusage.py)
     teams_inbox: dict[str, Any] = field(default_factory=dict)  # Teams messages via Power Automate -> 受信 (work/teamsmsg.py)
     outlook: dict[str, Any] = field(default_factory=dict)  # classic Outlook -> mail inbox (work/outlookmail.py; off by default)
@@ -188,6 +189,7 @@ def load_fleet(path: Path | None = None) -> Fleet:
         outlook=raw.get("outlook") or {},
         teams_inbox=raw.get("teams_inbox") or {},
         claude_code=raw.get("claude_code") or {},
+        folder_chat=raw.get("folder_chat") or {},
         private_mcp=raw.get("private_mcp") or {},
         ui_users=raw.get("ui_users") or {},
         space=raw.get("space") or "",
