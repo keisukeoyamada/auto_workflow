@@ -3820,6 +3820,10 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/wbs/chat/send":  # one message to Claude Code in the work folder (a child process answers)
             from .work import folderchat
             self._dispatch(lambda: folderchat.send(str(body.get("id", ""))[:40], str(body.get("text", "")), str(body.get("sid", ""))[:60]))
+        elif url.path == "/api/wbs/chat/answer":  # 実行する / やめる for a command Claude wants to run
+            from .work import folderchat
+            self._dispatch(lambda: folderchat.answer(str(body.get("id", ""))[:40], str(body.get("ask", ""))[:40],
+                                                     bool(body.get("allow")), str(body.get("note", ""))))
         elif url.path == "/api/wbs/chat/memo":  # 作業メモ.md written from the WBS page
             from .work import folderchat
             self._dispatch(lambda: folderchat.save_memo(str(body.get("id", ""))[:40], str(body.get("text", ""))[:200000]))

@@ -238,7 +238,9 @@ timesheet:
 - **VS Code でそのフォルダを開いて Claude Code を使うのと同じ**です。作業フォルダを cwd にして、`~/.claude`・フォルダの `CLAUDE.md`・`.claude/` の設定を読みます。会話は Claude Code 自身が `~/.claude/projects/` に残すので、VS Code で始めた会話もここに出て続きができ、ここで始めた会話も VS Code の履歴から再開できます。
 - 1 回のやり取りは別のプロセス（`python -m nakama folder-turn`）で動くので、画面を離れたりアプリを再起動したりしても会話は消えません。
 - **作業メモ**（フォルダの `作業メモ.md`）はオーナーも Claude も書き込みます。Claude は作業の区切りで「決まったこと・やったこと・次にやること・確認待ち」を足します（`CLAUDE.md` にも書くので VS Code の会話でも同じ）。
-- 書き込めるのは作業フォルダの中だけ。シェルは `folder_chat.allow_bash: true` のときだけ。モデルは `folder_chat.model`（既定 Opus）。
+- 書き込めるのは作業フォルダの中だけ（相対パスはそのフォルダから）。モデルは `folder_chat.model`（既定 Opus）。
+- **コマンド（PowerShell / Bash）**: `~/.claude/settings.json` などで許可済みのものは VS Code と同じくそのまま実行。それ以外は画面に「🖥 確認待ち」で出るので「▶ 実行する」「やめる」（理由を書くと Claude に伝わる）。15 分で取り消し。`folder_chat.allow_bash: true` で全部確認なし。
+- **WBS の Excel**: Claude は `mcp__wbs__wbs_rows` / `wbs_set` で日付・状態・担当・備考を変える。Excel を直接は書き換えず、画面の「未転記」（黄色の枠）に入り、アプリがいつもどおり Excel に転記して変更履歴を残す（取り消しも同じ）。
 
 ### ルーティンの担当と手順書（タスク > ルーティン）
 

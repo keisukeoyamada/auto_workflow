@@ -65,3 +65,51 @@ def test_writes_are_kept_inside_the_folder(work, tmp_path):
     assert run("Write", work / "out.md") == {}
     assert run("Edit", tmp_path / "elsewhere.md")["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert run("Read", tmp_path / "elsewhere.md") == {}   # reading outside is fine
+
+
+def test_relative_paths_count_as_inside(work):
+    hook = fc._guard(work)
+    assert asyncio.run(hook({"tool_name": "Write", "tool_input": {"file_path": "inventory_sit.sh"}}, "t", None)) == {}
+    assert asyncio.run(hook({"tool_name": "Write", "tool_input": {"file_path": "../x.sh"}}, "t", None))[
+        "hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_a_command_waits_for_the_owner(work):
+    from claude_agent_sdk.types import PermissionResultAllow, PermissionResultDeny
+    fc._write("abcdef123456", {"folder": str(work), "running": True, "started_ts": __import__("time").time()})
+    ask = fc._ask_owner("abcdef123456")
+
+    async def run(allow):
+        task = asyncio.ensure_future(ask("PowerShell", {"command": "Get-ChildItem", "description": "一覧"}, None))
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            pending = fc.view("abcdef123456")["ask"]
+            if pending:
+                fc.answer("abcdef123456", pending["id"], allow, "代わりに CSV で")
+                break
+        return await asyncio.wait_for(task, 10)
+    assert isinstance(asyncio.run(run(True)), PermissionResultAllow)
+    denied = asyncio.run(run(False))
+    assert isinstance(denied, PermissionResultDeny) and "CSV" in denied.message
+    assert fc.view("abcdef123456")["ask"] is None
+    with pytest.raises(ValueError):
+        fc.answer("abcdef123456", "old", True)
+
+
+def test_wbs_tool_stages_edits_through_the_app(work, monkeypatch):
+    from nakama.work import wbs
+    data = {"sheets": [{"name": "WBS", "rows": [
+        {"row": 2, "no": "1", "title": "現状把握", "parent": True},
+        {"row": 3, "no": "1.1", "title": "コスト内訳", "parent": False, "owner": "KK", "start": "", "end": "", "status": "未着手",
+         "actual_start": "", "actual_end": "", "note": ""}]}]}
+    staged = []
+    monkeypatch.setattr(wbs, "by_id", lambda fid: work / "x_WBS.xlsx")
+    monkeypatch.setattr(wbs, "parse", lambda p: data)
+    monkeypatch.setattr(wbs, "stage", lambda *a, **k: staged.append((a, k)) or {"pending": 1})
+    server = fc._wbs_server("abcdef123456")
+    rows_tool, set_tool = fc._last_wbs_tools
+    listing = asyncio.run(rows_tool.handler({}))["content"][0]["text"]
+    assert "1.1\tコスト内訳\t担当=KK" in listing
+    out = asyncio.run(set_tool.handler({"no": "1.1", "field": "end", "value": "2026-12-10", "reason": "見積"}))
+    assert staged == [(("abcdef123456", "WBS", 3, "end", "2026-12-10", "見積"), {"expected_no": "1.1"})] and "未転記" in out["content"][0]["text"]
+    assert asyncio.run(set_tool.handler({"no": "9.9", "field": "end", "value": "2026-12-10"}))["is_error"]

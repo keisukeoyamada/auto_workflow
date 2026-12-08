@@ -4054,6 +4054,13 @@ async function wbsChat(id) {
         <span class="cal-legend" style="margin:0">📁 ${esc(d.folder)}</span></div>
       <div class="fc-log" id="fc-log">${lines || '<div class="empty">まだ会話がありません。下に書いて送ると、このフォルダで Claude Code が動きます</div>'}</div>
       ${d.error ? `<div class="cal-legend" style="color:var(--bad)">${esc(d.error)}</div>` : ""}
+      ${d.ask ? `<div class="card" style="margin:8px 0;padding:10px 12px;border:2px solid var(--warn)">
+        <div style="font-weight:600">🖥 Claude が ${esc(d.ask.tool)} を実行しようとしています（確認待ち）</div>
+        ${d.ask.description ? `<div class="cal-legend" style="margin:4px 0">${esc(d.ask.description)}</div>` : ""}
+        <pre style="white-space:pre-wrap;max-height:240px;overflow:auto;margin:6px 0">${esc(d.ask.command)}</pre>
+        <div class="row" style="gap:6px"><button class="btn primary" data-fcanswer="1" data-ask="${esc(d.ask.id)}" data-fid="${esc(id)}">▶ 実行する</button>
+          <button class="btn" data-fcanswer="0" data-ask="${esc(d.ask.id)}" data-fid="${esc(id)}">やめる</button>
+          <input id="fc-note" placeholder="やめる理由・代わりの指示（任意。Claude に伝わる）" style="flex:1"></div></div>` : ""}
       <div class="ask-in" style="margin-top:8px"><textarea id="fc-text" placeholder="この作業について頼む（例: 1.1 のコスト内訳の分析を始めて。結果は作業メモに）Ctrl+Enter で送信">${esc(typed)}</textarea>
         <div style="display:flex;flex-direction:column;gap:4px"><button class="btn primary" id="fc-send" data-fid="${esc(id)}" ${d.running ? "disabled" : ""}>${d.running ? "作業中…" : "送る"}</button></div></div></div>
     <div class="card"><h2>📝 作業メモ（${esc(d.memo_name)}）${tipi("このフォルダの " + d.memo_name + "。オーナーも Claude も書き込みます（Claude は作業の区切りで、決まったこと・やったこと・次にやること・確認待ちを追記）。")}</h2>
@@ -4079,6 +4086,12 @@ document.addEventListener("click", async e => {
           document.getElementById("fc-text").value = ""; if (sel === "__new") state.wbsChatSid[fid] = ""; toast("Claude に送りました（このフォルダで作業します）"); }
     catch (er) { toast(er.message); }
     wbsChat(fid);
+  } else if (e.target.dataset && e.target.dataset.fcanswer !== undefined) {
+    const b = e.target, allow = b.dataset.fcanswer === "1";
+    b.disabled = true;
+    try { await api("/api/wbs/chat/answer", { id: b.dataset.fid, ask: b.dataset.ask, allow, note: document.getElementById("fc-note")?.value || "" });
+          toast(allow ? "実行します" : "やめると伝えました"); } catch (er) { toast(er.message); }
+    wbsChat(b.dataset.fid);
   } else if (e.target.id === "fc-memo-save") {
     const fid = e.target.dataset.fid, el = document.getElementById("fc-memo");
     try { await api("/api/wbs/chat/memo", { id: fid, text: el.value }); el.dataset.dirty = "0"; toast("作業メモを保存しました"); } catch (er) { toast(er.message); }
