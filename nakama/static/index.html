@@ -1129,7 +1129,7 @@ const TABS = [
   { id: "workplan", label: "稼働予定/実績", desc: "共有の作業実績 Excel の自分の行: 今日の予定（前日をもとに）・実績（勤怠の実働に合わせた案）・差異・タスク別の集計。OK で Excel に書き込み、または貼り付け用をコピー。" },
   { id: "pay", label: "給与", desc: "勤務表の残業から、残業代の見込み（実績分・予測込み）を月ごとに。" },
   { id: "askai", label: "調べ物", desc: "ホームの「AI に聞く」で保存したもの。開いて続けて質問（深掘り）できる。Family では家族に見せるかを選べる。" },
-  { id: "agents", label: "エージェント", desc: "fleet.yaml にいるエージェントの一覧。押すと役割・スケジュール・指示を確認でき、そのエージェントに質問できる（読み取り専用）。グルメにはお店リストの編集もある。ウェブ検索はウェブ検索エージェント（websearch）が担当し、グルメが必要なときだけ依頼する。オーナー専用。" },
+  { id: "agents", label: "エージェント", desc: "fleet.yaml にいるエージェントの一覧。押すと役割・スケジュール・指示を確認でき、そのエージェントに質問できる（読み取り専用）。グルメにはお店リストの編集もある。ウェブ検索はリサーチエージェント（research）が担当し、can_call に research を持つエージェント（グルメなど）が必要なときだけ依頼する。オーナー専用。" },
   { id: "fhome", label: "ホーム", desc: "家族のホーム。AI に聞く欄と、家事・クレジット精算への入口。" },
   { id: "personal", label: "概要", desc: "個人用の機能の置き場所。fleet.yaml で有効にした機能がここに並ぶ。" },
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
@@ -4550,7 +4550,7 @@ async function agentDetail(name) {
     <details style="margin-top:6px"><summary>指示を見る（読み取りのみ）</summary><div class="ag-pre">${esc(d.instructions)}${d.local ? "\n\n--- 個別チューニング ---\n" + esc(d.local) : ""}</div>
       <div class="cal-legend">編集は <button class="linkish" data-tab="settings">設定</button> から。</div></details></div>
     <div class="card"><h2>💬 ${esc(d.name)} に質問</h2>
-      <div class="cal-legend">指示とナレッジを前提に 1 回だけ答えます（ファイルは変わりません）。${d.can_call.length ? "ウェブ検索は必要なときだけ " + d.can_call.map(esc).join("、") + " に自動で依頼し、結果はこのエージェントが解釈して返します（依頼は 1 回の質問で最大 2 回）。" : d.web ? "検索はこのウェブ検索エージェントが担当します（出典 URL 付き）。" : "ほかのエージェントは実行されません。"}</div>
+      <div class="cal-legend">指示とナレッジを前提に 1 回だけ答えます（ファイルは変わりません）。${d.can_call.length ? "ウェブ検索は必要なときだけ " + d.can_call.map(esc).join("、") + " に自動で依頼し、結果はこのエージェントが解釈して返します（依頼は 1 回の質問で最大 2 回）。" : d.web ? "検索はこのリサーチエージェントが担当します（出典 URL 付き）。" : "ほかのエージェントは実行されません。"}</div>
       <div class="ask-in" style="margin-top:6px"><textarea id="ag-text" placeholder="${d.shops ? "例: 4 人で歓送迎会、渋谷周辺（人数・場面・エリア・予算・好み）" : "質問を書く"}（Ctrl+Enter で送信）"></textarea>
         <div style="display:flex;flex-direction:column;gap:4px">${askModelSelect("ag-model")}<button class="btn primary" id="ag-go">聞く</button></div></div>
       <div id="ag-thread" style="margin-top:6px"></div></div>
