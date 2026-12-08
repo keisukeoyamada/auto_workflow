@@ -95,6 +95,14 @@ __NAKAMA_ICON_HEAD__
   .mon-t a { color: var(--text); font-weight: 600; text-decoration: none; } .mon-t a:hover { color: var(--accent); text-decoration: underline; }
   .mon-sum { color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.5; }
   details.mon > summary { cursor: pointer; font-weight: 600; }
+  /* q199: the dashboard numbers as small chips under the tabs, on every tab (0 = faint, overdue = red) */
+  #kbar { display: flex; gap: 6px; padding: 2px 20px 6px; overflow-x: auto; scrollbar-width: none; }
+  #kbar:empty { display: none; } #kbar::-webkit-scrollbar { display: none; }
+  #kbar button { flex: none; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 980px;
+                 padding: 1px 10px; font-size: 11.5px; line-height: 20px; cursor: pointer; white-space: nowrap; }
+  #kbar button b { margin-left: 4px; font-variant-numeric: tabular-nums; }
+  #kbar button.zero { opacity: .45; } #kbar button.bad { border-color: var(--bad); color: var(--bad); }
+  #kbar button.warn b { color: var(--bad); } #kbar button:hover { border-color: var(--accent); }
   .btn.btn-xs { padding: 2px 8px; font-size: 11px; }
   .mon-var td { border-top: 0; padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
   .mon-var td:first-child { padding-left: 22px; } .mon-var a { font-weight: 400; font-family: ui-monospace, Consolas, monospace; }
@@ -974,6 +982,7 @@ __NAKAMA_ICON_HEAD__
 <div id="qsheet"></div>
 <div id="spacebar"></div>
 <div id="nav" class="navwrap"></div>
+<div id="kbar" aria-label="件数"></div>
 <div id="deploybar"></div>
 <div id="desc" class="tabdesc"></div>
 <div id="askhost"></div>
@@ -1438,6 +1447,7 @@ function renderHeader() {
     return `<button data-tab="${t.id}" class="${state.tab === t.id ? "active" : ""}" draggable="true" data-dragnav="tabs:${active.id}" data-dragid="${t.id}">${t.label}${n ? `<span class="badge" data-badge="${t.id}">${n}</span>` : ""}</button>`;
   }).join("") : "") + "</nav>");
   renderBottomNav(byId, badge, active);
+  if (!ONLY) renderCountBar(o, byId);
   if (!ONLY) renderStatusBar();
   if (!ONLY) renderQuickBar(byId, badge);  // owner only: guests / ?only= never get the bar
 }
@@ -7091,6 +7101,18 @@ function renderQuickBar(byId, badge) {
   fitQuickBar();
 }
 // status strip: one chip per thing running now ("name + ○○中"), one line, scrolls sideways; hidden when idle.
+// q199: the home tiles, small, always under the tabs. Only tabs this space has; press = go to that tab
+function renderCountBar(o, byId) {
+  const k = o.counts || {}, c = o.checks || {};
+  const chips = [
+    ["下書き", k.drafts, "drafts"], ["要対応", k.action_items_open, "action_items"],
+    ["新着メール", k.inbox_new, "inbox", k.inbox_reply ? "warn" : ""], ["変更依頼", k.requests_open, "requests"],
+    ["期限切れ", c.overdue, "tasks", c.overdue ? "bad" : ""], ["今日が期日", c.duetoday, "tasks"],
+    ["ルーティン残", c.routine_left, "routine"], ["WBS 転記待ち", c.wbs_pending, "wbs"], ["改善要望", c.devreq_open, "devreq"],
+  ].filter(([, v, tab]) => v !== undefined && v !== null && byId[tab]);
+  setHTMLCached("kbar", chips.map(([label, v, tab, cls]) =>
+    `<button data-tab="${tab}" class="${v ? cls || "" : "zero"}" title="${esc(label)}（${byId[tab].label}）">${esc(label)}<b>${v}</b></button>`).join(""));
+}
 function renderStatusBar() {
   const el = document.getElementById("sbar"); if (!el) return;
   const items = state.overview && !state.overview.guest ? runningItems(state.overview) : [];
