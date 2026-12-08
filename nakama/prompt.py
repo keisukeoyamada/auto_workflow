@@ -89,6 +89,11 @@ def build_user_prompt(
             f"- 今日: {today}（{weekday}）/ 時刻から見たサイクル: {'am' if now.hour < 15 else 'pm'}\n"
             f"- ツールのパスは BASE からの相対パスで渡せる（例: `planner_state/planner_state_am/planner_state_{today}.json`）"
         )
+    from .goyoukiki import shared_block
+
+    shared = shared_block()
+    if shared:  # what the owner told the 御用聞き (memos on mails etc.): every agent reads it
+        sections.append("## オーナーからの共有メモ（御用聞き。新しいものほど下。判断の前提として守る）\n" + shared)
     if changed_files:
         sections.append("## 前回の成功実行以降に変更されたファイル\n" + "\n".join(f"- `{f}`" for f in changed_files))
     if extra:

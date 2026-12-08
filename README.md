@@ -254,6 +254,21 @@ connectors:
 - 送信系のツールは `disallowed_tools: ["mcp__gmail__send_email"]` のように明示的に塞いでください（ツール名は使う MCP サーバー次第）。
 - Slack にレポートを流すだけなら MCP 不要。`.env` の `SLACK_WEBHOOK_URL` を設定するだけです。
 
+### Windows の Outlook（従来版）を取り込む（Work・任意）
+
+- 起動中の従来版 Outlook を **COM（pywin32）で読みます**（`nakama/work/outlookmail.py`）。送信・移動・削除はせず、Outlook を勝手に起動もしません。設定したときだけ「既読」（`mark_read`）と「分類」（`reply_category`、返信が必要なメールに赤の分類）を書き戻します。新しい Outlook（olk.exe）は COM がないため対象外です。
+- 10 分ごとに、メールボックスのメールフォルダ全部（仕分けルールのフォルダも）の新着を `workspace/mail/inbox/` に取り込み、Claude が 1 通ずつ要約・返信要否・返信案を作ります（`nakama/work/mailtriage.py`）。返信が要るものは受信タブの上に「要返信」で並びます。
+- 返信不要・返信が必要・返信案の添削はフィードバックとして記録し、5 件ごとに「学習したルール」を作り直して次の判定に使います。
+- 監視用フォルダ（`monitor_folders`）は種類ごとに 1 時間単位で数え、同じ種類の過去のメモ（何が原因だったか）を並べます。
+- メールのメモは「御用聞き」（`nakama/goyoukiki.py`）が全エージェントのプロンプトに共有し、要望なら要望タブに起票します。
+- 設定は `config/fleet.yaml` の `outlook`（例は `config/fleet.example.yaml`）。詳しい仕組みは `docs/GUIDE.md` の「メール」。
+
+### Teams のメッセージを取り込む（Work・任意）
+
+- Teams には COM がないので、**Power Automate のフローが 1 メッセージ 1 ファイル（JSON）を OneDrive に書き**、同期されたフォルダをこのアプリが 10 分ごとに読みます（`nakama/work/teamsmsg.py`）。
+- 取り込んだあとはメールと同じ判定・返信案・要対応への起票・学習・メモ。対応 > **Teams** タブに出ます。Teams には何も送りません（返信案をコピーして Teams のメッセージを開くだけ）。
+- フローの作り方と設定は `docs/teams-import.md`（Teams タブの「⚙️ 設定方法」にも同じものが出ます）。設定は `config/fleet.yaml` の `teams_inbox`。
+
 ### プライベートの Gmail / カレンダー（概要タブのカード・任意）
 
 > **仕事用アカウント・仕事用 PC では有効化しないでください。** 仕事側で MCP を繋ぐのは自分の判断で、このアプリは自動では繋ぎません。

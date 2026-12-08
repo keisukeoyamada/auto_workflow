@@ -140,7 +140,13 @@ def _title(text: str, meta: dict) -> str:
     return ""
 
 
-def _list_kind(kind: str, samples: bool = True) -> list[dict]:
+# Parsed list items by file: re-read a file only when its mtime or size changed (受信 has ~1000 files)
+_item_cache: dict[str, tuple[int, int, dict]] = {}
+ALERT_STATUS = ("monitor", "alert")
+
+
+def _list_kind(kind: str, samples: bool = True, alerts: bool = True) -> list[dict]:
+    """`alerts=False` (受信 only): leave out monitor alerts, which are many and shown on their own board."""
     folder, pattern = KINDS[kind]
     if not folder.exists():
         return []
@@ -148,33 +154,57 @@ def _list_kind(kind: str, samples: bool = True) -> list[dict]:
     sample_set, tokens = _sample_paths(), _sample_tokens()
     if not samples:
         files = [p for p in files if not _is_sample(p, sample_set, tokens)]
-    files = sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:MAX_LIST]
-    items = []
+    stats = {}
     for p in files:
         try:
-            text = p.read_text(encoding="utf-8", errors="replace")
+            stats[p] = p.stat()
         except OSError:
             continue
-        if p.suffix == ".json":
-            try:
-                data = json.loads(text)
-            except json.JSONDecodeError:
-                data = {}
-            keep = ("status", "owner", "priority", "stage", "category", "next_step")
-            meta = {k: str(data[k]) for k in keep if data.get(k) not in (None, "")}
-            title = data.get("company") or data.get("account") or p.stem
+    files = sorted(stats, key=lambda p: stats[p].st_mtime, reverse=True)
+    items = []
+    for p in files:
+        if len(items) >= MAX_LIST:
+            break
+        st = stats[p]
+        key = str(p)
+        hit = _item_cache.get(key)
+        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            item = hit[2]
         else:
-            meta = _front_matter(text)
-            title = _title(text, meta)
-        items.append({
-            "path": p.relative_to(ROOT).as_posix(),
-            "name": p.name,
-            "mtime": p.stat().st_mtime,
-            "title": title,
-            "meta": meta,
-            "sample": _is_sample(p, sample_set, tokens),
-        })
+            item = _parse_item(p, st, sample_set, tokens)
+            if item is None:
+                continue
+            _item_cache[key] = (st.st_mtime_ns, st.st_size, item)
+        if not alerts and item["meta"].get("status") in ALERT_STATUS:
+            continue
+        items.append(item)
     return items
+
+
+def _parse_item(p: Path, st, sample_set, tokens) -> dict | None:
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if p.suffix == ".json":
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = {}
+        keep = ("status", "owner", "priority", "stage", "category", "next_step")
+        meta = {k: str(data[k]) for k in keep if data.get(k) not in (None, "")}
+        title = data.get("company") or data.get("account") or p.stem
+    else:
+        meta = _front_matter(text)
+        title = _title(text, meta)
+    return {
+        "path": p.relative_to(ROOT).as_posix(),
+        "name": p.name,
+        "mtime": st.st_mtime,
+        "title": title,
+        "meta": meta,
+        "sample": _is_sample(p, sample_set, tokens),
+    }
 
 
 def _safe_path(rel: str) -> Path:
@@ -307,6 +337,37 @@ def system_jobs() -> list[dict]:
     return jobs
 
 
+# Inbox mails still waiting for the owner: hand-made "new", Outlook mails not yet judged
+# (triage / hold) and those Claude says need a reply. Monitor alerts and handled mail are left out.
+INBOX_WAITING = {"new", "triage", "hold", "reply", "check"}
+
+def _inbox_counts(items: list[dict], now: datetime) -> dict:
+    """Dashboard numbers: mail that arrived in the last 24 h (monitor alerts counted apart),
+    and what still waits for the owner whatever its age."""
+    since = now - timedelta(hours=24)
+    new = alerts = 0
+    for it in items:
+        meta = it["meta"]
+        try:
+            when = datetime.fromisoformat(str(meta.get("date", "")))
+            recent = (when if when.tzinfo else when.replace(tzinfo=now.tzinfo)) >= since
+        except ValueError:
+            recent = False
+        if not recent:
+            continue
+        if meta.get("status") in ("monitor", "alert"):
+            alerts += 1
+        else:
+            new += 1
+    return {
+        "inbox_new": new,
+        "inbox_alerts": alerts,
+        "inbox_reply": sum(1 for i in items if i["meta"].get("status") == "reply"),
+        "inbox_check": sum(1 for i in items if i["meta"].get("status") == "check"),
+        "inbox_waiting": sum(1 for i in items if i["meta"].get("status") in INBOX_WAITING),
+    }
+
+
 def overview(samples: bool = True) -> dict:
     fleet = load_fleet()
     tz = ZoneInfo(fleet.timezone)
@@ -327,9 +388,10 @@ def overview(samples: bool = True) -> dict:
             "last_run": runs.get(spec.name),
         })
 
-    def count(kind: str, status: str | None = None) -> int:
+    def count(kind: str, status: str | set[str] | None = None) -> int:
         items = _list_kind(kind, samples)
-        return sum(1 for i in items if status is None or i["meta"].get("status") == status)
+        wanted = {status} if isinstance(status, str) else status
+        return sum(1 for i in items if wanted is None or i["meta"].get("status") in wanted)
 
     # the ticket folder may be a slow synced drive (10 s+): counted in a thread, never blocks the overview
     my_open = _my_open_nonblocking() if fleet.ticketing.get("base") else 0
@@ -348,7 +410,7 @@ def overview(samples: bool = True) -> dict:
             "drafts": count("drafts"),
             "action_items_open": count("action_items", "open"),
             "requests_open": count("requests", "open"),
-            "inbox_new": count("inbox", "new"),
+            **_inbox_counts(_list_kind("inbox", samples), datetime.now(tz)),
             "my_tasks_open": my_open,
         },
         "has_ticketing": bool((fleet.ticketing or {}).get("base")),
@@ -1167,7 +1229,7 @@ def complete_task(body: dict) -> dict:
     done = body.get("done", True) is not False
     if source == "routine":
         return routines.set_progress(str(body.get("id", "")), _month_or_current(str(body.get("month", ""))),
-                                     "done" if done else "todo")
+                                     "done" if done else "todo", str(body.get("occurrence") or ""))
     if source == "note":
         try:
             return todo_note.set_done(int(body.get("line", -1)), str(body.get("raw", "")), done)
@@ -1225,7 +1287,8 @@ def set_task_status(body: dict) -> dict:
 
     status, source = str(body.get("status", "")), str(body.get("source", ""))
     if source == "routine":
-        return routines.set_progress(str(body.get("id", "")), _month_or_current(str(body.get("month", ""))), status)
+        return routines.set_progress(str(body.get("id", "")), _month_or_current(str(body.get("month", ""))), status,
+                                     str(body.get("occurrence") or ""))
     key = str(body.get("key", "")).strip()
     if not key:
         raise ValueError("key がありません")
@@ -1298,7 +1361,8 @@ def assist_prompt(kind: str, ref: dict) -> dict:
     head.append("今後 45 日の祝日: " + (", ".join(f"{d} {n}" for d, n in ups) or "なし"))
     cal = _cached_json(CALENDAR_JSON) if CALENDAR_JSON.exists() else None
     if isinstance(cal, dict):
-        future = [e for e in cal.get("entries") or [] if isinstance(e, dict) and str(e.get("date", "")) >= today.isoformat()]
+        future = [e for e in cal.get("entries") or [] if isinstance(e, dict) and str(e.get("date", "")) >= today.isoformat()
+                  and e.get("level") != "remote"]  # working from home is not an absence
         head.append("チームの不在予定（Kintai）: " + ("; ".join(f"{e.get('date')} {e.get('member')} {e.get('kind')}" for e in future[:40]) or "なし"))
     mine = MINE_MD.read_text(encoding="utf-8")[-3000:] if MINE_MD.exists() else "（未登録）"
     head.append("自分の勤怠予定（mine.md）:\n" + mine)
@@ -2350,7 +2414,7 @@ def date_today() -> str:
 # ---------- costs page ----------
 PLANS_HELP = """\
 - **① 実際の利用（API 換算）**: このダッシュボード経由のすべての Claude 利用（エージェントの定期・手動実行、右のチャット、🤖 相談・アシスト）で
-  Claude CLI が報告する推定額の合計。従量課金の API で動かした場合の目安。Claude Code を直接使った分（このリポジトリの開発など）は含まない。
+  Claude CLI が報告する推定額の合計。従量課金の API で動かした場合の目安。Claude Code を直接使った分（このリポジトリの開発など）は含まず、下の「Claude Code を直接使った分」に会話ログのトークン数で別に出す（単価を書けば金額も）。
 - **ライセンス**: `config/fleet.yaml` の `cost_plans` で定義（設定タブで編集）。月額 =
   `基本料 + 追加利用 − 会社負担`（会社負担は基本料＋追加利用を上限）。
   - `included`: 基本料に含まれる利用額（API 換算、ドル）。空なら「基本料内で賄われる」とみなし追加利用 0。
@@ -2421,7 +2485,10 @@ def costs_summary(month: str = "") -> dict:
                           "note": str(plan.get("note") or "")})
     last_day = days_in_month if past else today.day
     days = [{"date": f"{month}-{d:02d}", "total": round(per_day.get(f"{month}-{d:02d}", 0.0), 4)} for d in range(1, last_day + 1)]
-    return {"month": month, "past": past, "months": sorted(seen, reverse=True),
+    from . import ccusage
+
+    ccusage.refresh_async()  # direct Claude Code use: rescanned in the background, the page shows the last count
+    return {"month": month, "past": past, "months": sorted(seen, reverse=True), "claude_code": ccusage.month_summary(month),
             "month_total": round(total, 4), "month_forecast": round(forecast, 2),
             "today": round(per_day.get(today.isoformat(), 0.0), 4), "month_runs": sum(runs_by_agent.values()),
             "days": days, "by_agent": {k: round(v, 4) for k, v in by_agent.items()}, "runs_by_agent": runs_by_agent,
@@ -2505,7 +2572,7 @@ def _queues(fleet, samples: bool = True) -> dict[str, int]:
     q = {
         "furiwake": count("leads", lambda m: m.get("status") == "new"),
         "sabaki": count("leads", lambda m: m.get("status") == "assigned" and m.get("owner") == fleet.owner.get("member_id")),
-        "henji": count("inbox", lambda m: m.get("status") == "new"),
+        "henji": count("inbox", lambda m: m.get("status") in INBOX_WAITING),
         "coordinator": count("requests", lambda m: m.get("status") == "open"),
         "you_drafts": count("drafts", lambda m: True),
         "you_actions": count("action_items", lambda m: m.get("status") == "open"),
@@ -3234,7 +3301,7 @@ class _Handler(BaseHTTPRequestHandler):
         def list_kind():
             if q.get("kind") not in KINDS:
                 raise ValueError(f"bad kind: {q.get('kind')}")
-            return _list_kind(q["kind"], q.get("samples", "1") != "0")
+            return _list_kind(q["kind"], q.get("samples", "1") != "0", q.get("alerts", "1") != "0")
 
         if url.path == "/api/overview":
             self._dispatch(lambda: overview(q.get("samples", "1") != "0") | {"me": self._me(), "people": self._approvers()})
@@ -3309,6 +3376,18 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/routines/playbook":
             from . import playbooks
             self._dispatch(lambda: playbooks.view(q.get("id", ""), q.get("month", "")))
+        elif url.path == "/api/mail":  # one imported mail: summary / judgement / draft / learned rules
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.detail(str(q.get("id", ""))[:12]))
+        elif url.path == "/api/mail/monitor":  # alert mail: kinds x hours, bursts, past memos
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.monitor_board(hours=max(6, min(72, int(q.get("hours") or 24)))))
+        elif url.path == "/api/outlook":  # Outlook import: settings + last run (Work only)
+            from .work import outlookmail
+            self._dispatch(lambda: outlookmail.status() | {"work": spaces.has("work")})
+        elif url.path == "/api/teams":  # Teams import: settings, folder check, last run, the setup guide (Work only)
+            from .work import teamsmsg
+            self._dispatch(lambda: teamsmsg.status() | {"work": spaces.has("work")})
         elif url.path == "/api/intake":  # 仕事を投げる: recent throws (newest first) and whether the folder root is set
             from .work import intake
             def _intake_view():
@@ -3316,7 +3395,13 @@ class _Handler(BaseHTTPRequestHandler):
                     base, err = str(intake.root()), ""
                 except intake.IntakeError as exc:
                     base, err = "", str(exc)
-                return {"items": intake.load()[-15:][::-1], "root": base, "error": err}
+                intake.recover_stale()  # 段取り中 left by a restart: done (folder found) or 中断
+                items = intake.load()[-15:][::-1]
+                from .work import wbs
+                for it in items:  # link to the WBS tab
+                    if it.get("wbs_file"):
+                        it["wbs_id"] = wbs.file_id(Path(it["wbs_file"]))
+                return {"items": items, "root": base, "error": err}
             self._dispatch(_intake_view)
         elif url.path == "/api/improve":  # 改善ループ: the cycles, the loop's settings and the usage of the period
             from . import improve, usage
@@ -3500,6 +3585,9 @@ class _Handler(BaseHTTPRequestHandler):
             from .work import wbs
             self._dispatch(lambda: wbs.view(wbs.by_id(q.get("id", ""))) | {"aliases": wbs.owner_aliases(), "sync_minutes": wbs.sync_minutes(),
                                                                          "memo": wbs.read_memo(q.get("id", ""))})
+        elif url.path == "/api/wbs/chat":  # the work folder's Claude Code: sessions, the chosen one's lines, 作業メモ.md
+            from .work import folderchat
+            self._dispatch(lambda: folderchat.view(str(q.get("id", ""))[:40], str(q.get("sid", ""))[:60]))
         elif url.path == "/api/wbs/mtime":
             # cheap change check for live views: the page re-reads the WBS only when the Excel was saved again
             from .work import wbs
@@ -3698,6 +3786,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/deckprep/check":
             from .work import deckprep
             self._dispatch(lambda: deckprep.check(str(body.get("id", "")), int(body.get("index", -1)), bool(body.get("done"))))
+        elif url.path == "/api/timesheet/read":  # blocking (1-2 min): the configured reader signs in and reads one period
+            from .work import timesheet
+            self._dispatch(lambda: timesheet.import_from_reader(str(body.get("period") or "")[:10]))
         elif url.path == "/api/timesheet/undo":
             from .work import timesheet
             self._dispatch(timesheet.undo_last)
@@ -3726,6 +3817,16 @@ class _Handler(BaseHTTPRequestHandler):
                     _ttl_cache.pop(k, None)
                 return r
             self._dispatch(wbs_update)
+        elif url.path == "/api/wbs/chat/send":  # one message to Claude Code in the work folder (a child process answers)
+            from .work import folderchat
+            self._dispatch(lambda: folderchat.send(str(body.get("id", ""))[:40], str(body.get("text", "")), str(body.get("sid", ""))[:60]))
+        elif url.path == "/api/wbs/chat/answer":  # 実行する / やめる for a command Claude wants to run
+            from .work import folderchat
+            self._dispatch(lambda: folderchat.answer(str(body.get("id", ""))[:40], str(body.get("ask", ""))[:40],
+                                                     bool(body.get("allow")), str(body.get("note", ""))))
+        elif url.path == "/api/wbs/chat/memo":  # 作業メモ.md written from the WBS page
+            from .work import folderchat
+            self._dispatch(lambda: folderchat.save_memo(str(body.get("id", ""))[:40], str(body.get("text", ""))[:200000]))
         elif url.path == "/api/wbs/memo":
             from .work import wbs
             self._dispatch(lambda: wbs.add_memo(str(body.get("id", "")), str(body.get("text", "")), str(body.get("who", ""))))
@@ -3740,6 +3841,61 @@ class _Handler(BaseHTTPRequestHandler):
                 os.startfile(str(target))  # noqa: S606 - local desktop app, path comes from discovery
                 return {"ok": True, "opened": str(target)}
             self._dispatch(wbs_open)
+        elif url.path == "/api/outlook/fetch":  # 「Outlook から取り込む」 (read only)
+            from .work import outlookmail
+            def outlook_fetch():
+                if not spaces.has("work"):
+                    raise ValueError("Outlook の取り込みは Work だけです")
+                if not outlookmail.settings()["enabled"]:
+                    raise ValueError("fleet.yaml の outlook.enabled が true になっていません")
+                r = outlookmail.fetch()
+                from .work import mailtriage
+                mailtriage.triage_async()  # Claude reads them in the background (a few seconds per mail)
+                return r
+            self._dispatch(outlook_fetch)
+        elif url.path == "/api/teams/fetch":  # 「Teams を今すぐ取り込む」 (reads the Power Automate folder)
+            from .work import teamsmsg
+            def teams_fetch():
+                if not spaces.has("work"):
+                    raise ValueError("Teams の取り込みは Work だけです")
+                r = teamsmsg.fetch()
+                if r["added"]:
+                    from .work import mailtriage
+                    mailtriage.triage_async()
+                return r
+            self._dispatch(teams_fetch)
+        elif url.path == "/api/intake/retry":  # 中断した「仕事を投げる」をやり直す
+            from .work import intake
+            self._dispatch(lambda: intake.retry(str(body.get("id", ""))[:20]))
+        elif url.path == "/api/mail/judge":  # 返信不要 / 返信が必要 / 返信した / もう一度判定
+            from .work import mailtriage
+            def mail_judge():
+                r = mailtriage.set_judgement(str(body.get("id", ""))[:12], str(body.get("status", "")))
+                if body.get("status") == "triage":
+                    mailtriage.triage_async()
+                return r
+            self._dispatch(mail_judge)
+        elif url.path == "/api/mail/read-folder":  # このフォルダを全部読んだに (Outlook too, in the background)
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.read_folder(str(body.get("folder", ""))[:300]))
+        elif url.path == "/api/mail/report":  # 報告の文面案を作り直す (outlook.report_assist mails)
+            from .work import mailtriage
+            def mail_report():
+                mid = str(body.get("id", ""))[:12]
+                if mailtriage.report_draft(mid) is None:
+                    raise ValueError("このメールは報告の文面案の対象ではありません（fleet.yaml outlook.report_assist）")
+                return mailtriage.detail(mid)
+            self._dispatch(mail_report)
+        elif url.path == "/api/mail/memo":  # memo on a mail -> kept + 御用聞き shares it with every agent
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.save_memo(str(body.get("id", ""))[:12], str(body.get("text", ""))[:4000]))
+        elif url.path == "/api/mail/draft":  # the owner's edited reply (the edit is feedback)
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.save_draft(str(body.get("id", ""))[:12], str(body.get("text", ""))[:20000]))
+        elif url.path == "/api/mail/outlook":  # open the mail / a reply window in Outlook (never sends)
+            from .work import outlookmail
+            self._dispatch(lambda: outlookmail.open_in_outlook(str(body.get("id", ""))[:12], bool(body.get("reply")),
+                                                              str(body.get("text", ""))[:20000]))
         elif url.path == "/api/reload":  # 「🔄 最新を読み込む」 on any tab that reads Excel / Markdown
             self._dispatch(lambda: reload_tab(str(body.get("tab", ""))[:40]))
         elif url.path == "/api/wbs/reload":  # 「最新の Excel を読み込む」
@@ -3787,7 +3943,11 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/reminders/add":
             from . import reminders
             self._dispatch(lambda: reminders.add(str(body.get("date", "")), str(body.get("title", "")), str(body.get("link", "")),
-                                                 str(body.get("note", "")), int(body.get("lead_days", 1))))
+                                                 str(body.get("note", "")), int(body.get("lead_days", 1)), str(body.get("category") or "")))
+        elif url.path == "/api/reminders/update":
+            from . import reminders
+            self._dispatch(lambda: reminders.update(str(body.get("id", "")),
+                                                    *(None if body.get(k) is None else str(body[k]) for k in ("title", "date", "link"))))
         elif url.path == "/api/reminders/snooze":
             from . import reminders
             self._dispatch(lambda: reminders.snooze(str(body.get("id", "")), datetime.now(ZoneInfo(load_fleet().timezone)).date()))
@@ -3937,7 +4097,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: procdocs.reveal(str(body.get("path", ""))))
         elif url.path == "/api/routines/status":
             from . import routines
-            self._dispatch(lambda: routines.set_progress(str(body.get("id", "")), str(body.get("month", "")), str(body.get("status", ""))))
+            self._dispatch(lambda: routines.set_progress(str(body.get("id", "")), str(body.get("month", "")), str(body.get("status", "")),
+                                                         str(body.get("occurrence") or "")))
         elif url.path == "/api/notes/add":
             from . import routines
             self._dispatch(lambda: routines.add_note(str(body.get("key", "")), str(body.get("text", "")), str(body.get("title", ""))))

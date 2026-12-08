@@ -140,6 +140,51 @@ status: new
 
 **方法 B：MCP サーバーでつなぐ（自動）** 次の「7. コネクタを追加する」を参照してください。
 
+**方法 D：Teams のメッセージ（Work・Power Automate）** 対応 > Teams。Power Automate が 1 メッセージ 1 ファイルを OneDrive に書き、それを取り込んでメールと同じく判定します。手順は [teams-import.md](teams-import.md)（Teams タブにも表示）。
+
+**方法 C：Windows の Outlook（従来版）から取り込む（Work・自動）** 対応 > 受信 の「📥 Outlook から取り込む」。
+
+仕組み:
+```
+Outlook（従来版 OUTLOOK.EXE・起動中のもの）
+  │ COM（pywin32: GetActiveObject("Outlook.Application") → MAPI）で読む
+  │   送信・移動・削除はしない。書き戻すのは設定したときの「既読」と「分類」だけ
+  │   Outlook が起動していなければ何もしない（勝手に起動もしない）
+  ▼ 10 分ごと（＋ボタン）: nakama/work/outlookmail.py
+workspace/mail/inbox/M-xxxx.md（front matter ＋ 本文。EntryID で二重取り込みなし）
+  ▼ nakama/work/mailtriage.py（Claude・ツールなし・1 通 1 回）
+要約・返信要否・急ぎ・理由 → 返信が要るものは「要返信」で一覧の上に、返信案は workspace/mail/drafts/D-M-xxxx.md
+  ▼ 受信タブでオーナーが直す
+返信不要／返信が必要／返信案の添削／返信した／メモ → workspace/mail/feedback.jsonl
+  ▼ 5 件たまるごとに Claude が「学習したルール」（workspace/mail/learned.md）を書き直す → 次の判定から効く
+```
+- **対象のフォルダ**: `folders: ["*"]` はメールボックスのメールフォルダ全部（仕分けルールで受信トレイを通らずに入るフォルダも）。送信済み・削除済み・下書き・迷惑メール・同期の問題・送信トレイ・RSS と、メール以外（予定表・連絡先など）は読みません。`exclude_folders` で更に外せます。過去 `days` 日分。
+- **監視メール**（`monitor_folders` に書いたフォルダ）: 返信の判定はせず、件名から数字・ID・日付と `[External]`・`Re:` を除いたものを「種類」として数えます。受信タブに「種類 × 1 時間ごと」の表（同じ種類が 1 時間に 5 通以上で 🔥）、種類ごとの Claude の要約（1 種類 1 回）、**同じ種類の過去のメール に書いたメモ**（前回は何が原因だったか）を出します。`monitor_days` 日前までさかのぼります。
+- **Outlook への書き戻し（任意）**: `mark_read: true` で「返信不要」「返信した」を押すと Outlook でも既読に。`reply_category: 要返信` で Claude（またはオーナー）が返信が必要としたメールに Outlook の分類「要返信」（赤。なければ作る）を付け、返信不要・返信したで外します。Outlook が閉じている・メールが移動済みのときは何もしません（アプリ側の判定はそのまま）。
+- **フォルダ別に見る**: 受信タブの一覧の上に Outlook のフォルダごとのボタン（件数つき）。監視フォルダを押すと、そのフォルダの監視メールだけ出ます。
+- **要対応への起票**: Claude は返信要否に加えて `action`（reply = 返信 / check = 返信は要らないが確認・申込・期限対応が要る / none）と「やること」「期限」を返します。reply と check は `workspace/action_items/mail-M-xxxx.md`（要対応タブ・ダッシュボードの「要対応（open）」）に起票し、返信案があれば添えます。読んだ・返信不要・返信したで閉じ、「返信が必要」に直すと起票します。Planner のタスクには自動では起票しません。
+- **ボタン**: 一覧の各メールに「✓ 読んだ」「返信不要」（要返信は「✓ 返信した」）、メールを開くと全部のボタンとメモ欄。監視メールは「✓ 読んだ」だけ（監視の表には残る）。
+- **返信不要は隠す**: Claude が返信不要と判定したもの・自分で読んだ／返信不要／返信したにしたものは一覧から隠れます（「返信不要・完了も表示」で出す）。
+- **Outlook で開く／返信**: メールを開くと「📨 Outlook で開く」「↩ Outlook で返信」。返信は Outlook の返信画面に返信案を差し込んで開くだけで、送信は Outlook で自分が押します。
+- **メモ**: メールごとのメモは「御用聞き」（`nakama/goyoukiki.py`）が受け取ります。メモはその場で `workspace/goyoukiki/shared.md` に載り、**全エージェントの実行プロンプト**（「オーナーからの共有メモ」）とメールの判定に入ります。続けて Claude が読み、全体に伝えるべきこと・このアプリへの要望（要望タブに起票）・メールの扱い方（仕分けルールとして学習）に分けます。
+- **データ**: すべて `workspace/` の下（git 管理外）。本文は判定のとき Claude に渡ります（ツールなし・1 回の問い合わせ）。渡したくないときは `triage: false`（取り込むだけ）。
+- **新しい Outlook（olk.exe）では動きません**（COM がないため）。従来版 Outlook に切り替えて使ってください。
+
+```yaml
+outlook:                    # config/fleet.yaml（git 管理外）
+  enabled: true
+  folders: ["*"]
+  exclude_folders: [アーカイブ]
+  monitor_folders: [ALERTS@example.com]   # システム監視のフォルダ名
+  monitor_days: 14
+  days: 3
+  interval_minutes: 10
+  triage: true
+  model: claude-sonnet-5-5
+  mark_read: true           # 返信不要 / 返信した -> Outlook でも既読
+  reply_category: 要返信     # 返信が必要なメールに Outlook の分類（赤）
+```
+
 ### 勤怠（Teams / Loop との二重管理をやめる）
 
 **自分の勤怠は Nakama の `workspace/attendance/mine.md` を正とします。** Teams と Loop には、Kintai が作る文面を貼るだけにします。
@@ -164,6 +209,7 @@ status: new
 
 - 読むのは日ごとの Working Hours・Work Schedule・Daily Overtime・休暇・祝日の時間と、チャージコードごとの時間です。保存先は `workspace/attendance/timesheet.json`（Git 対象外・この PC の中だけ）。
 - 同じ日をもう一度取り込むと新しい方で上書き。「↩ 最後の取り込みを取り消す」で元に戻せます。
+- **勤務表サイトから直接読む（任意）**: `fleet.yaml` の `timesheet.reader.command` に、勤務表サイトを読むローカルのコマンドを書くと、取り込み欄にピリオドの選択と読み取りボタンが出ます（スクショ不要・Claude の料金なし）。選べるのは今のピリオド・前のピリオド・未取り込みのピリオド。Nakama はコマンドの末尾に `--period YYYY-MM-DD`（ピリオドの最終日）を付けて実行し、標準出力の最後の JSON 行（スクショの読み取りと同じ形: `{"from", "to", "days": [{date, working, schedule, overtime, leave, holiday}], "codes": [{code, name, kind, hours}], "notes"}`、失敗は `{"error", "message"}`）を取り込みます。今日より先の日と、所定がある日なのに時間が 1 つも入っていない日（サイトでまだ未入力）は取り込まず予測のまま。ピリオドに時間が 1 つも無ければ取り込みません。同時に 2 つは走らせません。
 - **月別の実績と予測**: 勤務表に入っていない営業日は「所定（既定 8 時間）＋ 直近 3 か月（データのある月）の 1 日あたり平均残業」で予測します。Kintai の勤怠カレンダーで自分が休み（終日）の日は 0、半休は半分、時間休（例 有休 16:00-19:00）はその時間（昼休みを除く）を引きます。
   - グラフは勤務（実働 − 残業）と残業の積み上げ棒（濃い色＝実績、点線の薄い色＝予測）。点線で各帯の上端をつなぎ、棒に時間を表示。最初に取り込んだ月から 3 か月先まで全部（横スクロール）。「15P / 30P に分けて表示」で半月ごとの棒に。
   - 棒・表の行・タイルにカーソルを当てると予測の計算根拠（どの月の何日・何時間の平均か）。スマホは「計算根拠」を開く。
@@ -185,6 +231,16 @@ timesheet:
   over60_rate: 1.5
   daily_hours: 8
 ```
+
+### 作業フォルダの Claude Code と作業メモ（タスク > WBS の下）
+
+「仕事を投げる」で作った作業フォルダ（WBS の Excel があるフォルダ）は、WBS のページの下で Claude Code に頼めます。
+- **VS Code でそのフォルダを開いて Claude Code を使うのと同じ**です。作業フォルダを cwd にして、`~/.claude`・フォルダの `CLAUDE.md`・`.claude/` の設定を読みます。会話は Claude Code 自身が `~/.claude/projects/` に残すので、VS Code で始めた会話もここに出て続きができ、ここで始めた会話も VS Code の履歴から再開できます。
+- 1 回のやり取りは別のプロセス（`python -m nakama folder-turn`）で動くので、画面を離れたりアプリを再起動したりしても会話は消えません。
+- **作業メモ**（フォルダの `作業メモ.md`）はオーナーも Claude も書き込みます。Claude は作業の区切りで「決まったこと・やったこと・次にやること・確認待ち」を足します（`CLAUDE.md` にも書くので VS Code の会話でも同じ）。
+- 書き込めるのは作業フォルダの中だけ（相対パスはそのフォルダから）。モデルは `folder_chat.model`（既定 Opus）。
+- **コマンド（PowerShell / Bash）**: `~/.claude/settings.json` などで許可済みのものは VS Code と同じくそのまま実行。それ以外は画面に「🖥 確認待ち」で出るので「▶ 実行する」「やめる」（理由を書くと Claude に伝わる）。15 分で取り消し。`folder_chat.allow_bash: true` で全部確認なし。
+- **WBS の Excel**: Claude は `mcp__wbs__wbs_rows` / `wbs_set` で日付・状態・担当・備考を変える。Excel を直接は書き換えず、画面の「未転記」（黄色の枠）に入り、アプリがいつもどおり Excel に転記して変更履歴を残す（取り消しも同じ）。
 
 ### ルーティンの担当と手順書（タスク > ルーティン）
 

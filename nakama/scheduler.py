@@ -61,6 +61,29 @@ def _improve_job() -> None:
     log.info("improve loop: %s", improve.run())
 
 
+def _outlook_job() -> None:
+    from .work import outlookmail
+
+    from .work import mailtriage
+
+    r = outlookmail.fetch()
+    if r["added"] or r["error"]:
+        log.info("outlook import: added=%d skipped=%d error=%s", len(r["added"]), r["skipped"], r["error"])
+    t = mailtriage.triage()  # summary + needs-reply + draft for every waiting mail
+    if t.get("done") or t.get("errors"):
+        log.info("mail triage: done=%d errors=%s", len(t.get("done", [])), t.get("errors"))
+
+
+def _teams_job() -> None:
+    from .work import mailtriage, teamsmsg
+
+    r = teamsmsg.fetch()
+    if r["added"] or r["error"]:
+        log.info("teams import: added=%d skipped=%d error=%s", len(r["added"]), r["skipped"], r["error"])
+    if r["added"]:
+        mailtriage.triage()
+
+
 def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
     fleet = load_fleet()
     grace = int(fleet.limits.get("misfire_grace_seconds") or 3600)
@@ -83,6 +106,19 @@ def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
     if improve.enabled():  # daily check; a cycle starts only when interval_days have passed since the last one
         scheduler.add_job(_improve_job, CronTrigger.from_crontab(improve.schedule(), timezone=fleet.timezone),
                           id="improve#check", max_instances=1, coalesce=True, misfire_grace_time=grace)
+    from .work import outlookmail
+
+    ol = outlookmail.settings()
+    if spaces.has("work") and ol["enabled"] and ol["interval_minutes"]:  # read-only copy of new mails into the inbox
+        scheduler.add_job(_outlook_job, "interval", minutes=ol["interval_minutes"], id="outlook#import",
+                          max_instances=1, coalesce=True, next_run_time=datetime.now() + timedelta(minutes=1))
+    if spaces.has("work"):
+        from .work import teamsmsg
+
+        tm = teamsmsg.settings()
+        if tm["enabled"] and tm["interval_minutes"]:
+            scheduler.add_job(_teams_job, "interval", minutes=tm["interval_minutes"], id="teams#import",
+                              max_instances=1, coalesce=True, next_run_time=datetime.now() + timedelta(minutes=2))
     impl_cfg = (fleet.devreq or {}).get("implement") or {}
     if impl_cfg.get("enabled"):  # hands 着手OK requests to the devbox container (which does the work)
         from .devimpl import DEFAULT_SCHEDULE as IMPL_SCHEDULE

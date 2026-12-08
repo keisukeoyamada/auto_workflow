@@ -139,3 +139,93 @@ def test_halves_status_and_hourly_leave(sheet):
     assert ts._leave_hours({"kind": "時間変更", "level": "partial", "hours": "10:00-15:00"}, 8) == 0
     m = ts.month(2026, 12, today=date(2026, 11, 30), leave={})
     assert m["report"].startswith("12月 実働見込み ") and m["basis"]["months"] == ["2026-10"]  # the running month is left out of a future month
+
+
+# ---------- reading the timesheet site (timesheet.reader) ----------
+
+class _Proc:
+    def __init__(self, out, code=0):
+        self.stdout, self.returncode = out.encode("utf-8"), code
+
+
+def _reader(monkeypatch, today="2026-12-08"):
+    cfg = {"reader": {"label": "サイトから読む", "command": ["reader-tool", "--x"]}}
+    monkeypatch.setattr(ts, "config", lambda: cfg)
+    monkeypatch.setattr(ts, "_today", lambda: date.fromisoformat(today))
+
+
+def test_reader_periods_offer_this_and_previous_half():
+    assert [p["end"] for p in ts.reader_periods(date(2026, 12, 8))] == ["2026-12-15", "2026-11-30"]
+    assert [p["end"] for p in ts.reader_periods(date(2026, 12, 20))] == ["2026-12-31", "2026-12-15"]
+    assert [p["end"] for p in ts.reader_periods(date(2027, 1, 3))] == ["2027-01-15", "2026-12-31"]
+    assert ts.reader_periods(date(2026, 12, 20))[0] == {"end": "2026-12-31", "from": "2026-12-16", "name": "2026-12 30P"}
+
+
+def test_reader_hidden_without_command(sheet, monkeypatch):
+    monkeypatch.setattr(ts, "config", lambda: {"reader": {"label": "x"}})
+    assert ts.reader_info() is None
+    with pytest.raises(ValueError):
+        ts.import_from_reader("2026-11-30")
+
+
+def test_reader_merges_past_days_and_drops_the_future(sheet, monkeypatch):
+    _reader(monkeypatch)
+    seen = {}
+
+    def run(cmd, **kw):
+        seen["cmd"] = cmd
+        days = [{"date": f"2026-12-{d:02d}", "working": 9 if d < 8 else 0, "schedule": 8, "overtime": 1 if d < 8 else 0,
+                 "leave": 0, "holiday": 0} for d in range(1, 16)]
+        codes = [{"code": "C1", "name": "Work", "kind": "work", "hours": {"2026-12-01": 9, "2026-12-10": 8}}]
+        return _Proc("progress line\n" + json.dumps({"from": "2026-12-01", "to": "2026-12-15", "days": days, "codes": codes}))
+
+    r = ts.import_from_reader("2026-12-15", run=run)
+    assert seen["cmd"] == ["reader-tool", "--x", "--period", "2026-12-15"]
+    # 12/8 (today, still empty) and the days after it stay forecast
+    assert (r["from"], r["to"], len(r["days"])) == ("2026-12-01", "2026-12-07", 7)
+    ts.undo_last()
+
+
+def test_reader_leaves_unentered_workdays_to_the_forecast(sheet, monkeypatch):
+    _reader(monkeypatch)
+
+    def sheet_of(rows):
+        days = [{"date": d, "working": w, "schedule": s, "overtime": 0, "leave": lv, "holiday": 0} for d, w, s, lv in rows]
+        return lambda cmd, **kw: _Proc(json.dumps({"days": days, "notes": "状態: New"}))
+
+    # nothing booked at all (a period not filled in yet): refused, nothing stored
+    with pytest.raises(ValueError, match="まだ時間が入っていません"):
+        ts.import_from_reader("2026-12-15", run=sheet_of([("2026-12-01", 0, 8, 0), ("2026-12-05", 0, 0, 0)]))
+    assert ts.load()["days"] == {}
+    # filled in up to 12/2: 12/3 (a workday, empty) stays forecast; the weekend and a leave day are kept
+    r = ts.import_from_reader("2026-12-15", run=sheet_of([("2026-12-01", 9, 8, 0), ("2026-12-02", 0, 8, 8), ("2026-12-03", 0, 8, 0),
+                                                         ("2026-12-05", 0, 0, 0)]))
+    assert sorted(r["days"]) == ["2026-12-01", "2026-12-02", "2026-12-05"]
+    data = ts.load()
+    assert "2026-12-10" not in data["days"] and "2026-12-10" not in data["codes"]
+    assert data["imports"][-1]["source"] == "reader"
+    ts.undo_last()
+    assert ts.load()["days"] == {}
+
+
+def test_reader_errors_are_reported_and_period_checked(sheet, monkeypatch):
+    _reader(monkeypatch)
+    with pytest.raises(ValueError, match="サインイン"):
+        ts.import_from_reader("2026-11-30", run=lambda cmd, **kw: _Proc(json.dumps({"error": "X", "message": "サインインが必要です"}), 1))
+    with pytest.raises(ValueError, match="JSON"):
+        ts.import_from_reader("2026-11-30", run=lambda cmd, **kw: _Proc("not json"))
+    for bad in ("2026-11-20", "2026-12-31", "nope"):  # not a period end / a future period / not a date
+        with pytest.raises(ValueError):
+            ts.import_from_reader(bad, run=lambda cmd, **kw: _Proc("{}"))
+    assert ts.load()["days"] == {}
+
+
+def test_reader_refuses_a_second_run_while_busy(sheet, monkeypatch):
+    _reader(monkeypatch)
+    ts._reader_lock.acquire()
+    try:
+        assert ts.reader_info()["busy"] is True
+        with pytest.raises(ValueError, match="読み取り中"):
+            ts.import_from_reader("2026-11-30", run=lambda cmd, **kw: _Proc("{}"))
+    finally:
+        ts._reader_lock.release()

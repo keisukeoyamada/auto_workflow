@@ -73,3 +73,20 @@ def test_remsnooze_is_in_click_delegation_selector():
     i = html.index('closest("[data-answer]')
     sel = html[i : html.index('")', i)]
     assert "[data-remsnooze]" in sel
+
+
+# q196: 勤怠の提出物 = reminders with a category; link / date can be fixed later
+def test_reminder_category_and_update(tmp_path, monkeypatch):
+    monkeypatch.setattr(reminders, "FILE", tmp_path / "reminders.json")
+    r = reminders.add("2026-12-11", "冬期休暇予定を記入", lead_days=3, category="勤怠")
+    plain = reminders.add("2026-12-11", "ほかの用事")
+    assert r["category"] == "勤怠" and "category" not in plain and r["notify_from"] == "2026-12-08"
+    u = reminders.update(r["id"], link="https://example.com/sheet")
+    assert u["link"] == "https://example.com/sheet" and u["title"] == "冬期休暇予定を記入"  # untouched fields stay
+    u = reminders.update(r["id"], day="2026-12-18")
+    assert (u["date"], u["notify_from"]) == ("2026-12-18", "2026-12-15")  # the notice window moves with the date
+    assert reminders.update(r["id"], link="")["link"] == ""
+    with pytest.raises(ValueError):
+        reminders.update(r["id"], link="javascript:alert(1)")
+    with pytest.raises(ValueError):
+        reminders.update("r999", title="x")

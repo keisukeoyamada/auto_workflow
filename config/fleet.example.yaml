@@ -276,6 +276,34 @@ agents:
 #   root: "C:/path/to/vault/work"   # 作業フォルダを作る場所（WBS タブが探す Vault の下にすると WBS も一覧に出る）
 #   model: claude-opus-5-5
 
+# Outlook（従来版のデスクトップ版）から受信メールを取り込む（Work だけ・読むだけ。送信・既読・移動はしない）
+# 取り込んだメールは Claude が要約・返信要否・返信案を作り、受信タブで「要返信」を上に並べる。仕組みは docs/GUIDE.md。
+# Teams のメッセージ（Work）: Power Automate が OneDrive に 1 件 1 JSON を書き、それを取り込む（手順 docs/teams-import.md）
+# teams_inbox:
+#   enabled: true
+#   folder: "C:/Users/you/OneDrive - Example/Apps/teams-inbox"   # この PC に同期されたフォルダ
+#   interval_minutes: 10      # 0 = ボタンだけ
+#   days: 14                  # これより古いメッセージは取り込まない
+#   me: ["自分の表示名"]       # 自分の発言は取り込まない
+
+# outlook:
+#   enabled: true
+#   folders: ["*"]            # "*" = メールボックスのメールフォルダ全部（仕分けルールのフォルダも）。"" = 受信トレイだけ
+#   exclude_folders: []       # "*" から外すフォルダ名
+#   monitor_folders: []       # システム監視のフォルダ名: 種類 × 1 時間の件数・過去のメモ（返信の判定はしない）
+#   monitor_days: 14          # 監視フォルダは何日前までさかのぼるか
+#   senders: []               # 差出人の許可リスト（"a@example.com" / "@example.com"）。空 = 全員
+#   days: 3                   # 何日前まで見るか
+#   interval_minutes: 10      # 自動取り込みの間隔（0 = ボタンだけ）
+#   triage: true              # false = 取り込むだけ（Claude に渡さない）
+#   model: claude-sonnet-5-5  # 要約・判定・返信案のモデル
+#   mark_read: false          # true = 返信不要 / 返信した を押したら Outlook でも既読にする
+#   reply_category: ""        # 例 "要返信": 返信が必要なメールに Outlook の分類（赤）を付ける。返信不要・返信したで外す
+#   report_assist:            # 報告を求める通知 -> その日のタスク・作業メモ・勤務表から報告の文面案（受信の返信案欄・要対応）
+#     - match: "超過報告"       # 件名か本文に含まれる語
+#       title: "超過報告"
+#       hint: "業務内容と理由を 3〜5 行で"
+
 # 改善ループ（設定 > 改善ループ）: タブの利用履歴（workspace/usage/、日時とタブ id だけ）から数日ごとに改善案を作り、
 # エスカレ欄で評価を依頼。評価は次の案と間隔に反映、「採用」は要望に起票。既定で有効（止めるときは enabled: false）
 # improve:
@@ -324,6 +352,10 @@ agents:
 #   overtime_rate: 1.25
 #   over60_rate: 1.5         # 月 60 時間を超えた分
 #   daily_hours: 8
+#   reader:                  # 勤務表 > 読み取りボタン: 勤務表サイトを読むローカルのコマンド（無ければボタンは出ない）
+#     label: "勤務表サイトから読む"
+#     command: ["uv", "run", "--directory", "C:/path/to/tool", "python", "C:/path/to/reader.py"]
+#     timeout_sec: 300       # Nakama が末尾に --period YYYY-MM-DD（15 日か月末）を足す。出力はスクショ読み取りと同じ JSON
 
 # 定例資料の準備（定例 > 定例資料）: 前回のフォルダから今週分を作る（docs/GUIDE.md「定例資料の準備」）
 # deck_prep:

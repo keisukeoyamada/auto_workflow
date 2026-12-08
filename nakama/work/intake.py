@@ -229,6 +229,63 @@ def process(iid: str, ask: Ask | None = None, today: date | None = None) -> dict
         return _update(iid, status="error", error=str(exc))
 
 
+STALE_MINUTES = 10  # a throw still "running" after this was cut off (the server restarted mid-way)
+
+
+def recover_stale(now: datetime | None = None) -> list[str]:
+    """Throws left 段取り中 by a restart: if the folder was already made (its README.md quotes the request), mark the
+    throw done with that folder and WBS; otherwise mark it 中断 so it can be thrown again. Returns the ids touched."""
+    now = now or datetime.now()
+    touched = []
+    for it in load():
+        if it.get("status") != "running":
+            continue
+        try:
+            age = (now - datetime.fromisoformat(it["at"])).total_seconds() / 60
+        except ValueError:
+            age = STALE_MINUTES + 1
+        if age < STALE_MINUTES:
+            continue
+        folder = _find_folder(it)
+        if folder:
+            wbs = sorted(folder.glob("*_WBS.xlsx"))
+            name = folder.name.split("_", 1)[-1]
+            _update(it["id"], status="done", folder=str(folder), wbs_file=str(wbs[0]) if wbs else "", tasks_added=[],
+                    plan={"name": name, "summary": "（途中で再起動したため、フォルダと WBS から復元。タスクの追加は確認してください）",
+                          "due": "", "wbs": [], "tasks": []}, recovered=True)
+        else:
+            _update(it["id"], status="error", error="途中で止まりました（アプリの再起動など）。「やり直す」で投げ直せます", stale=True)
+        touched.append(it["id"])
+    return touched
+
+
+def _find_folder(it: dict[str, Any]) -> Path | None:
+    try:
+        base = root()
+    except IntakeError:
+        return None
+    head = re.sub(r"\s+", " ", it.get("text", ""))[:60]
+    day = it.get("at", "")[:10].replace("-", "")
+    for folder in sorted(base.glob(f"{day}_*"), reverse=True):
+        try:
+            readme = re.sub(r"\s+", " ", (folder / "README.md").read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        if head and head in readme:
+            return folder
+    return None
+
+
+def retry(iid: str, ask: Ask | None = None) -> dict[str, Any]:
+    """Throw a stopped one again (same text, a new folder)."""
+    it = next((x for x in load() if x["id"] == iid), None)
+    if it is None:
+        raise IntakeError("その依頼が見つかりません")
+    _update(iid, status="running", error="")
+    threading.Thread(target=process, args=(iid, ask, None), name="intake", daemon=True).start()
+    return {"id": iid, "status": "running"}
+
+
 def throw(text: str, ask: Ask | None = None, background: bool = True, today: date | None = None) -> dict[str, Any]:
     text = str(text or "").strip()
     if not text:

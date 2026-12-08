@@ -88,3 +88,21 @@ def test_open_only_inside_the_root(env, tmp_path):
     intake._save([{"id": "x", "folder": str(tmp_path), "status": "done", "at": "2026-12-07T10:00", "text": "t"}])
     with pytest.raises(PermissionError):
         intake.open_folder("x", "vscode")
+
+
+def test_a_throw_cut_off_by_a_restart_is_recovered_or_marked(tmp_path, monkeypatch):
+    from datetime import datetime
+    from nakama.work import intake
+    monkeypatch.setattr(intake, "FILE", tmp_path / "items.json")
+    monkeypatch.setattr(intake, "root", lambda: tmp_path / "work")
+    folder = tmp_path / "work" / "20261208_コスト削減"
+    folder.mkdir(parents=True)
+    (folder / "README.md").write_text("# コスト削減\n\n## 依頼原文\n\n```text\n不要なリソースを\n洗い出して削除したい\n```\n", encoding="utf-8")
+    (folder / "コスト削減_WBS.xlsx").write_bytes(b"x")
+    intake._save([{"id": "a", "at": "2026-12-08T13:02", "text": "不要なリソースを 洗い出して削除したい", "status": "running"},
+                  {"id": "b", "at": "2026-12-08T13:05", "text": "別の依頼", "status": "running"},
+                  {"id": "c", "at": "2026-12-08T13:20", "text": "いま作業中", "status": "running"}])
+    assert intake.recover_stale(datetime(2026, 12, 8, 13, 25)) == ["a", "b"]   # c is younger than 10 minutes
+    a, b, c = intake.load()
+    assert (a["status"], a["wbs_file"].endswith("コスト削減_WBS.xlsx"), a["plan"]["name"]) == ("done", True, "コスト削減")
+    assert (b["status"], b["stale"], c["status"]) == ("error", True, "running")
