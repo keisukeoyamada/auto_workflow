@@ -134,3 +134,10 @@ def test_family_requests_tab_lives_in_family_group_and_is_opt_in():
     assert 'state.tab === "devreq" && curSpace() === "family"' in HTML[j : j + 400]
     ui = (Path(__file__).resolve().parents[1] / "nakama" / "ui.py").read_text(encoding="utf-8")
     assert '"family_devreq": family_devreq()' in ui and 'cfg.get("family_devreq") is True' in ui
+
+
+def test_family_login_on_a_phone_gets_the_shared_tabs_phone_rules():
+    # no bottom bar for the family login (body.mob), but the shared tabs' phone layout applies (body.gmob)
+    i = HTML.index("function syncMobileClass()")
+    assert 'toggle("gmob", MOBILE_MQ.matches && GUEST_TABS.length > 0)' in HTML[i: i + 300]
+    assert "body.gmob .hs-grid" in HTML
