@@ -89,6 +89,16 @@ def test_quick_area_has_no_korekara_label():
     assert 'class="kj-qlist">${open}' in body  # the list of planned magnets stays
 
 
+def test_quick_help_is_folded_by_default():
+    i = HTML.index("function kjQuick(d)")
+    body = HTML[i : HTML.index("function kjStatusLine", i)]
+    assert '<details class="kj-help"><summary><b>かんたん操作</b></summary>' in body
+    assert "<details class=\"kj-help\" open" not in body
+    assert "①家事名を入れて「置く」（上の人の磁石が今日の分に入ります） ②やったら「完了」 ③まちがえたら「戻す」。表のドラッグでもできます。" in body
+    assert body.index("</details>") < body.index('id="kj-qname"')
+    assert ".kj-help summary" in HTML and "min-height: 44px" in HTML
+
+
 def test_family_requests_tab_lives_in_family_group_and_is_opt_in():
     i = HTML.index("function spaceGroups(")
     body = HTML[i : HTML.index("\n}\n", i)]
