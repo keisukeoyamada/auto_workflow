@@ -3468,7 +3468,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/devreq":
             from . import devreq
             guest = self._role() == "guest"
-            from . import cronja, devimpl, devtriage
+            from . import devimpl, devtriage  # not cronja: a local import makes it local to all of do_GET (/api/cron/help)
             devimpl.ingest()  # the devbox's finished work shows up on the next look
             devimpl.check_prs()  # merged PRs -> 完了 (GitHub public API, at most every 10 minutes)
             if not guest:
