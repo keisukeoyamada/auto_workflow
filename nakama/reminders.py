@@ -1,6 +1,7 @@
 """Date reminders shown in the escalation feed (workspace/reminders.json, git-ignored).
 
-  [{id, date: "YYYY-MM-DD", title, link, note, notify_from: "YYYY-MM-DD", done: false, created}]
+  [{id, date: "YYYY-MM-DD", title, link, note, notify_from: "YYYY-MM-DD", done: false, created, category?}]
+Optional category (e.g. "勤怠"): the tab that lists the reminder as one of its deadlines (勤怠 > 勤怠の提出物).
 A reminder appears from notify_from (default: the day before) until it is marked done.
 Optional snoozed_until "YYYY-MM-DD": hidden while today < snoozed_until (snooze()); old rows without it work as before.
 """
@@ -33,20 +34,49 @@ def _save(rows: list[dict[str, Any]]) -> None:
     tmp.replace(FILE)
 
 
-def add(day: str, title: str, link: str = "", note: str = "", lead_days: int = 1) -> dict[str, Any]:
+def _check_link(link: str) -> str:
+    link = link.strip()
+    if link and not re.match(r"https?://", link):
+        raise ValueError("リンクは http(s):// で始めてください")
+    return link[:500]
+
+
+def add(day: str, title: str, link: str = "", note: str = "", lead_days: int = 1, category: str = "") -> dict[str, Any]:
     d = datetime.strptime(day, "%Y-%m-%d").date()
     if not title.strip():
         raise ValueError("内容を入力してください")
-    if link and not re.match(r"https?://", link):
-        raise ValueError("リンクは http(s):// で始めてください")
+    link = _check_link(link)
     with _lock:
         rows = load()
         row = {"id": f"r{len(rows) + 1:03d}", "date": d.isoformat(), "title": title.strip()[:200], "link": link.strip()[:500],
                "note": note.strip()[:500], "notify_from": (d - timedelta(days=max(0, lead_days))).isoformat(),
                "done": False, "created": datetime.now().isoformat(timespec="minutes")}
+        if category.strip():
+            row["category"] = category.strip()[:20]
         while any(r["id"] == row["id"] for r in rows):
             row["id"] = f"r{int(row['id'][1:]) + 1:03d}"
         rows.append(row)
+        _save(rows)
+    return row
+
+
+def update(rid: str, title: str | None = None, day: str | None = None, link: str | None = None) -> dict[str, Any]:
+    """Change the title, the date (the notice window moves with it) or the link; None leaves a field as it is."""
+    with _lock:
+        rows = load()
+        row = next((r for r in rows if r["id"] == rid), None)
+        if row is None:
+            raise ValueError("リマインドが見つかりません")
+        if title is not None:
+            if not title.strip():
+                raise ValueError("内容を入力してください")
+            row["title"] = title.strip()[:200]
+        if day is not None:
+            new, old = datetime.strptime(day, "%Y-%m-%d").date(), date.fromisoformat(row["date"])
+            lead = old - date.fromisoformat(row.get("notify_from") or row["date"])
+            row["date"], row["notify_from"] = new.isoformat(), (new - lead).isoformat()
+        if link is not None:
+            row["link"] = _check_link(link)
         _save(rows)
     return row
 

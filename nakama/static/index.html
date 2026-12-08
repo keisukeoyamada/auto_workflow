@@ -1312,6 +1312,47 @@ function calendarStrip(cal) {
     <span><i style="background:var(--partial)"></i>一部のみ</span><span><i style="background:var(--remote)"></i>在宅のみ</span><span>マスにカーソルで名前</span></div>`;
 }
 
+// q196: 勤怠の提出物 (休暇予定の記入など): reminders with category "勤怠", so they also show in the escalation feed
+async function attSubs() {
+  const box = document.getElementById("att-subs"); if (!box) return;
+  let rows;
+  try { rows = (await api("/api/reminders")).reminders.filter(r => r.category === "勤怠"); }
+  catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const today = todayIso(), md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}(${"日月火水木金土"[new Date(d + "T00:00").getDay()]})`;
+  const left = d => { const n = Math.round((new Date(d + "T00:00") - new Date(today + "T00:00")) / 864e5);
+    return n < 0 ? `<b style="color:var(--bad)">${-n} 日過ぎ</b>` : n === 0 ? `<b style="color:var(--bad)">今日まで</b>` : n <= 3 ? `<b style="color:var(--warn)">あと ${n} 日</b>` : `あと ${n} 日`; };
+  const open = rows.filter(r => !r.done).sort((a, b) => a.date.localeCompare(b.date));
+  const done = rows.filter(r => r.done).sort((a, b) => (b.done_at || "").localeCompare(a.done_at || "")).slice(0, 5);
+  const line = r => `<tr${r.done ? ' class="muted"' : ""}><td style="white-space:nowrap">${md(r.date)}</td><td style="white-space:nowrap">${r.done ? "済" : left(r.date)}</td>
+      <td>${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.title)} ↗</a>` : esc(r.title)}${r.note ? `<div class="cal-legend" style="margin:0">${esc(r.note)}</div>` : ""}</td>
+      <td style="white-space:nowrap"><button class="ok-btn" data-subdone="${esc(r.id)}" data-done="${r.done ? "0" : "1"}" title="${r.done ? "未完了に戻す" : "済んだ"}">${r.done ? "↩" : "✓"}</button>
+        <button class="ok-btn" data-sublink="${esc(r.id)}" title="リンクを${r.link ? "変える" : "付ける"}">🔗</button></td></tr>`;
+  box.innerHTML = `<h2>勤怠の提出物 ${tipi("休暇予定の記入など、期限のある勤怠の作業。期限の 3 日前からダッシュボードのエスカレ欄にも出ます")}</h2>
+    ${open.length || done.length ? `<div class="tablewrap"><table><tr><th>期限</th><th>残り</th><th>内容</th><th></th></tr>${open.map(line).join("")}${done.map(line).join("")}</table></div>`
+      : '<div class="empty" style="text-align:left">ありません</div>'}
+    <div class="row" style="margin-top:8px"><input id="sub-title" placeholder="内容（例: 冬期休暇予定を記入）" style="flex:1;min-width:180px">
+      <input type="date" id="sub-date" aria-label="期限"><input id="sub-link" placeholder="リンク（SharePoint など・任意）" style="min-width:180px">
+      <button class="btn primary" id="sub-add">追加</button></div>`;
+  box.onclick = async e => {
+    const b = e.target.closest("[data-subdone],[data-sublink],#sub-add"); if (!b) return;
+    try {
+      if (b.id === "sub-add") {
+        await api("/api/reminders/add", { title: box.querySelector("#sub-title").value, date: box.querySelector("#sub-date").value,
+                                          link: box.querySelector("#sub-link").value, lead_days: 3, category: "勤怠" });
+        toast("勤怠の提出物に追加しました");
+      } else if (b.dataset.subdone) {
+        await api("/api/reminders/done", { id: b.dataset.subdone, done: b.dataset.done === "1" });
+        toast(b.dataset.done === "1" ? "済みにしました" : "未完了に戻しました");
+      } else {
+        const r = rows.find(x => x.id === b.dataset.sublink); if (!r) return;
+        const link = prompt("リンク（http(s):// で始まる URL。空にすると外します）", r.link || ""); if (link === null) return;
+        await api("/api/reminders/update", { id: r.id, link: link.trim() });
+        toast("リンクを保存しました");
+      }
+      attSubs();
+    } catch (er) { toast(er.message); }
+  };
+}
 async function fillCalendar(elId, draw, query = "") {
   const el = document.getElementById(elId); if (!el) return;
   try {
@@ -1941,6 +1982,7 @@ async function renderKind(tab) {
       ${tipi("次回の Coordinator 実行（最大15分後）で反映されます")}</div></div>` : ""}
     ${tab.id === "attendance" ? `<div class="card"><h2>不在カレンダー ${tipi("記録のある過去すべて〜 2 か月先。横にスクロールできます")}
         <a class="btn right" href="?only=attendance#attendance" target="_blank" rel="noopener" title="不在カレンダーだけを開く（入力欄なし）">↗ 別タブで開く</a></h2><div id="calgrid"><div class="empty">読み込み中…</div></div></div>
+      ${GUEST_TABS.length ? "" : `<div class="card" id="att-subs"><div class="empty">読み込み中…</div></div>`}
       <div class="card"><h2>予定を追加 ${tipi("自分の予定を追加します（mine.md がマスター）")}</h2>
       <div class="row">
         <input type="date" id="att-date">
@@ -1959,7 +2001,7 @@ async function renderKind(tab) {
     ${tab.id === "teams" ? '<div class="card" id="teams-card"><div class="empty">読み込み中…</div></div>' : ""}
     <div class="split"><div class="list" id="list"><div class="empty">読み込み中…</div></div>
     <div class="viewer" id="viewer"><div class="empty">左の一覧から選んでください</div></div></div>`;
-  if (tab.id === "attendance") fillCalendar("calgrid", calendarGrid, "?past=all&ahead=61");
+  if (tab.id === "attendance") { fillCalendar("calgrid", calendarGrid, "?past=all&ahead=61"); attSubs(); }
   if (tab.id === "inbox") olkCard();
   if (tab.id === "teams") teamsCard();
   const isInbox = tab.kind === "inbox";

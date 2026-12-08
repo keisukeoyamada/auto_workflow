@@ -3912,7 +3912,11 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/reminders/add":
             from . import reminders
             self._dispatch(lambda: reminders.add(str(body.get("date", "")), str(body.get("title", "")), str(body.get("link", "")),
-                                                 str(body.get("note", "")), int(body.get("lead_days", 1))))
+                                                 str(body.get("note", "")), int(body.get("lead_days", 1)), str(body.get("category") or "")))
+        elif url.path == "/api/reminders/update":
+            from . import reminders
+            self._dispatch(lambda: reminders.update(str(body.get("id", "")),
+                                                    *(None if body.get(k) is None else str(body[k]) for k in ("title", "date", "link"))))
         elif url.path == "/api/reminders/snooze":
             from . import reminders
             self._dispatch(lambda: reminders.snooze(str(body.get("id", "")), datetime.now(ZoneInfo(load_fleet().timezone)).date()))
