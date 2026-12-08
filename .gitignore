@@ -57,6 +57,7 @@ build-info.json
 # Family chat/notes encryption key (kept on the NAS only); their data lives in workspace/userdata (ignored via workspace/**)
 userkey/
 house-docs/
+mtg-none/
 # Synology metadata folders
 @eaDir/
 

@@ -36,6 +36,8 @@ _ACCESSORY = {
             f'<path d="M17 2h4v4" fill="none" stroke="{_ACC}" stroke-width="2" stroke-linecap="round"/>',
     "kakei": '<circle cx="25" cy="7" r="5" fill="#f2b705" stroke="#c98f00" stroke-width="1"/>'
              f'<text x="25" y="9.6" font-size="7" text-anchor="middle" fill="{_INK}">¥</text>',
+    "gakusha": f'<path d="M5 9l11-5 11 5-11 5z" fill="{_INK}"/><path d="M26 9v6" stroke="{_INK}" stroke-width="1.3"/>'
+               f'<circle cx="26" cy="15.5" r="1.2" fill="{_ACC}"/>',
     "kihyo": f'<path d="M9 2h14v6h-14z" fill="{_ACC}"/><path d="M12 5h8" stroke="#fff" stroke-width="1.2" stroke-dasharray="2 1.5"/>',
     "kikitori": f'<ellipse cx="3.5" cy="17" rx="3" ry="5" fill="#f4e3d7" stroke="{_ACC}" stroke-width="1.5"/>'
                 f'<ellipse cx="28.5" cy="17" rx="3" ry="5" fill="#f4e3d7" stroke="{_ACC}" stroke-width="1.5"/>',

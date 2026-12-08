@@ -57,6 +57,16 @@ def _rongo_job() -> None:
     log.info("rongo: %s", result)
 
 
+def _morning_job() -> None:
+    from .personal import morning
+
+    try:
+        result = morning.run()
+        log.info("morning: %s cost $%.3f", result["date"], result["cost_usd"])
+    except Exception as exc:  # noqa: BLE001 - shown on the Personal home next time
+        log.warning("morning: %s", exc)
+
+
 def _triage_job() -> None:
     from . import devtriage
 
@@ -108,6 +118,13 @@ def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
         scheduler.add_job(_rongo_job, CronTrigger.from_crontab(str(rongo_cfg.get("schedule") or DEFAULT_SCHEDULE),
                                                                timezone=fleet.timezone),
                           id="rongo#daily", max_instances=1, coalesce=True, misfire_grace_time=grace)
+    morning_cfg = fleet.morning or {}
+    if spaces.feature_on("morning", morning_cfg):  # asa's 今朝のサマリー (Personal): a few agent questions + one summary call
+        from .personal.morning import DEFAULT_SCHEDULE as MORNING_SCHEDULE
+
+        scheduler.add_job(_morning_job, CronTrigger.from_crontab(str(morning_cfg.get("schedule") or MORNING_SCHEDULE),
+                                                                 timezone=fleet.timezone),
+                          id="morning#daily", max_instances=1, coalesce=True, misfire_grace_time=grace)
     triage_cfg = (fleet.devreq or {}).get("triage") or {}
     if triage_cfg.get("enabled"):  # not an agent: one Claude call per changed request, no tools
         from .devtriage import DEFAULT_SCHEDULE as TRIAGE_SCHEDULE
