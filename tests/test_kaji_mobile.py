@@ -41,24 +41,22 @@ def test_history_is_a_folded_block_at_the_bottom():
     i = HTML.index("function kjHistory(d)")
     body = HTML[i : HTML.index("function kjStats", i)]
     assert '<details class="card kj-histbox"' in body and "<summary>" in body
-    paint = HTML[HTML.rindex('<div id="kj">${head}'):]
+    paint = HTML[HTML.index('<div id="kj">${board}'):]
     paint = paint[: paint.index("`;")]
-    assert paint.index("kj-top") < paint.index("kjStats(d)") < paint.index("kjHistory(d)") < paint.index("kjDialog(d)")
+    assert paint.index("${photo}") < paint.index("kjStats(d)") < paint.index("kjHistory(d)") < paint.index("kjDialog(d)")
     assert "${photo}${kjHistory(d)}" not in HTML
-def test_owner_tab_folds_everything_but_the_board():
+def test_board_first_for_owner_and_family_alike():
     i = HTML.index("function kjPaint()")
     body = HTML[i : HTML.index("function kjQuick", i)]
-    assert "const owner = !GUEST_TABS.length" in body
+    assert "const owner" not in body and "kj-top" not in body   # one layout for both logins
     # closed by default; a repaint only keeps what the user did (nothing is stored)
     assert '<details class="card kj-more"' in body and "localStorage" not in body
-    owner_html = body[body.index("? `<div id=\"kj\">${board}") : body.index(": `<div id=\"kj\">${head}<div class=\"kj-top\">")]
+    owner_html = body[body.index("innerHTML = `<div id=\"kj\">${board}"):]
     folded = owner_html[owner_html.index("<details"): owner_html.index("</details>")]
     for part in ("${head}", "${extra}", "${photo}", "${kjStats(d)}", "${kjHistory(d)}"):
         assert part in folded
     assert "kjDialog(d)" in owner_html and "kjDialog(d)" not in folded
-    # the family view keeps its layout
-    assert 'kj-top"><div>${board}</div><div>${photo}</div></div>${kjStats(d)}${kjHistory(d)}${kjDialog(d)}' in body
-    assert "${owner ? \"\" : extra}" in body and "${owner ? \"\" : legend}" in body
+    assert "${legend}${extra}" in folded
     # the always-visible part still has the buttons, quick actions, plan assist and the board
     shown = body[body.index("const board ="): body.index("const photo =")]
     for part in ("data-kjtool", "kjQuick(d)", "kjAssist(d)", "kjTable(d)"):
@@ -124,7 +122,7 @@ def test_owner_quick_buttons_are_folded_by_default():
     body = HTML[i : HTML.index("function kjQuickAdd", i)]
     assert 'class="kj-quick kj-qfold"' in body
     assert 'was && was.open ? " open" : ""' in body  # closed unless the user left it open
-    assert "GUEST_TABS.length) return" in body  # family screen unchanged
+    assert "GUEST_TABS" not in body  # the family screen is folded the same way
     assert ".kj-qfold > summary" in HTML
 
 
