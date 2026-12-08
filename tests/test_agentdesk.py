@@ -118,10 +118,10 @@ def test_gurume_prompt_reinterprets_and_caps_searches():
 
 def test_handoff_guard_denies_after_the_limit():
     import asyncio
-    guard = askai.handoff_guard(2)
-    call = lambda tool: asyncio.run(guard({"tool_name": tool}, None, None))  # noqa: E731
+    guard = askai.handoff_guard(2, allowed=("research",))
+    call = lambda tool, **kw: asyncio.run(guard({"tool_name": tool, "tool_input": {"subagent_type": "research"}, **kw}, None, None))  # noqa: E731
     assert call("Agent") == {} and call("Task") == {}
-    assert call("WebSearch") == {}                                   # other tools are not counted
+    assert call("WebSearch", agent_id="a1") == {}                    # the called agent searches; not counted
     denied = call("Agent")
     assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert "検索できなかった" in denied["hookSpecificOutput"]["permissionDecisionReason"]
@@ -263,3 +263,40 @@ def test_money_agents_keep_personal_numbers_out_of_searches():
         assert "`research`" in system and "住所・予定・個人名は含めない" in system
         assert "個人の数字は入れない" in system or "資産・家族の情報は入れない" in system
         assert "LOCAL.md の変更案" in system                               # read-only: updates are proposals
+
+
+def test_caller_never_searches_and_calls_only_allow_listed_agents():
+    import asyncio
+    guard = askai.handoff_guard(2, allowed=("research",))
+    run = lambda d: asyncio.run(guard(d, None, None))  # noqa: E731
+    deny = lambda r: r.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"  # noqa: E731
+    assert deny(run({"tool_name": "WebSearch", "tool_input": {"query": "x"}}))          # the caller itself: no agent_id
+    assert deny(run({"tool_name": "WebFetch", "tool_input": {"url": "https://x"}}))
+    assert not deny(run({"tool_name": "WebFetch", "tool_input": {}, "agent_id": "a1", "agent_type": "research"}))
+    assert deny(run({"tool_name": "Agent", "tool_input": {"subagent_type": "general-purpose"}}))  # no detour
+
+
+def test_handoff_session_offers_web_tools_for_the_called_agent(monkeypatch):
+    """Regression: a sub-agent only gets tools the session has ("would be spawned with zero tools")."""
+    import sys
+    import types
+    seen = {}
+
+    class Opts:
+        def __init__(self, **kw):
+            seen.update(kw)
+
+    async def fake_query(prompt, options):
+        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock  # noqa: F401
+        if False:
+            yield None
+    monkeypatch.setattr("claude_agent_sdk.ClaudeAgentOptions", Opts)
+    monkeypatch.setattr("claude_agent_sdk.query", fake_query)
+    monkeypatch.setattr(askai, "_open_trace", lambda agent: None)
+    monkeypatch.setattr("nakama.runner.resolve_auth", lambda fleet: None)
+    import pytest as _pt
+    with _pt.raises(RuntimeError):   # the fake answers nothing
+        askai._call_claude("personal", [{"role": "user", "text": "東京駅 忘年会"}], agent="gurume")
+    from nakama.runner import WEB_TOOLS
+    assert set(WEB_TOOLS) <= set(seen["tools"]) and "Agent" in seen["tools"]
+    assert set(seen["agents"]) == {"research"} and seen["hooks"]

@@ -246,7 +246,9 @@ def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "", model: 
             tools, agent_turns = list(WEB_TOOLS), spec.max_turns
         called = agentdesk.callable_agents(agent) if space in WEB_SPACES else []
         if called:  # hand-off: only the allow-listed agents, each with only its own tools (gurume holds no web tools)
-            tools, agent_turns = ["Agent"], spec.max_turns
+            # A sub-agent can only get tools the session has, so the web tools are in the session too;
+            # handoff_guard denies them to the caller itself (only a called agent, which has an agent_id, may search).
+            tools, agent_turns = ["Agent"] + list(WEB_TOOLS), spec.max_turns
             subagents = {c: AgentDefinition(description=agentdesk.role_of(c), prompt=agentdesk.subagent_prompt(c),
                                             tools=list(WEB_TOOLS), model=_fleet().agents[c].model) for c in called}
     model = model if model in MODELS else MODEL
@@ -257,7 +259,7 @@ def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "", model: 
         with tempfile.TemporaryDirectory() as empty:  # an empty working directory: no files to read
             allowed = tools + (["Task"] if subagents else [])
             from claude_agent_sdk import HookMatcher
-            hooks = {"PreToolUse": [HookMatcher(matcher=None, hooks=[handoff_guard()])]} if subagents else None
+            hooks = {"PreToolUse": [HookMatcher(matcher=None, hooks=[handoff_guard(allowed=tuple(subagents))])]} if subagents else None
             options = ClaudeAgentOptions(model=model, system_prompt=system, tools=tools, allowed_tools=allowed, agents=subagents,
                                          permission_mode="dontAsk", cwd=empty, setting_sources=[],
                                          strict_mcp_config=True, mcp_servers=servers, hooks=hooks,
@@ -293,19 +295,35 @@ def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "", model: 
 MAX_HANDOFFS = 2   # hand-offs (e.g. gurume -> research) per question; later ones are refused
 
 
-def handoff_guard(limit: int = MAX_HANDOFFS):
-    """PreToolUse hook: the first `limit` hand-offs pass, the rest are denied so the caller answers without searching."""
+def _deny(reason: str) -> dict[str, Any]:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+
+
+def handoff_guard(limit: int = MAX_HANDOFFS, allowed: tuple[str, ...] = ()):
+    """PreToolUse hook for a question with hand-offs.
+
+    - Only the allow-listed agents may be called (no built-in general-purpose agent), and only `limit` times.
+    - Web tools are for the called agent only: the hook input carries `agent_id` only inside a sub-agent,
+      so the caller (which holds the owner's private data) never searches by itself.
+    """
     used = {"n": 0}
 
     async def guard(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
-        if input_data.get("tool_name") not in ("Agent", "Task"):
+        from .runner import WEB_TOOLS
+        tool = input_data.get("tool_name")
+        if tool in WEB_TOOLS:
+            if input_data.get("agent_id"):
+                return {}
+            return _deny("自分では検索しない。検索は許可されたエージェントに Agent ツールで依頼してください。")
+        if tool not in ("Agent", "Task"):
             return {}
+        target = str((input_data.get("tool_input") or {}).get("subagent_type", ""))
+        if allowed and target not in allowed:
+            return _deny(f"依頼できるのは {'、'.join(allowed)} だけです。")
         used["n"] += 1
         if used["n"] <= limit:
             return {}
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": "検索依頼の上限に達しました。これ以上は依頼せず、"
-                                                                   "検索なしで分かる範囲で答え、「検索できなかった」旨を書いてください。"}}
+        return _deny("検索依頼の上限に達しました。これ以上は依頼せず、検索なしで分かる範囲で答え、「検索できなかった」旨を書いてください。")
 
     return guard
 
