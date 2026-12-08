@@ -6669,19 +6669,26 @@ function intakeCard() {
 function intakeItemHtml(it) {
   const p = it.plan || {}, when = esc(it.at.slice(5).replace("T", " ").replace("-", "/"));
   if (it.status === "running") return `<div class="intake-item"><span class="pill running">段取り中…</span> <span class="cal-legend" style="display:inline">${when}</span> ${esc(it.text.slice(0, 60))}</div>`;
-  if (it.status === "error") return `<div class="intake-item"><span class="pill off">失敗</span> <span class="cal-legend" style="display:inline">${when}</span> ${esc(it.error || "")}<div class="cal-legend" style="margin:2px 0 0">${esc(it.text.slice(0, 80))}</div></div>`;
+  if (it.status === "error") return `<div class="intake-item"><span class="pill off">${it.stale ? "中断" : "失敗"}</span> <span class="cal-legend" style="display:inline">${when}</span> ${esc(it.error || "")}
+    <button class="btn" data-intakeretry="${esc(it.id)}" style="margin-left:6px">↻ やり直す</button><div class="cal-legend" style="margin:2px 0 0">${esc(it.text.slice(0, 80))}</div></div>`;
   return `<details class="intake-item"><summary><b>${esc(p.name || "")}</b> <span class="cal-legend" style="display:inline">${when}${p.due ? "・〆" + esc(p.due.slice(5).replace("-", "/")) : ""}</span>
-      ${it.wbs_file ? '<span class="pill">WBS</span>' : ""}${(it.tasks_added || []).length ? `<span class="pill ok">タスク ${it.tasks_added.length}</span>` : ""}
+      ${it.wbs_file ? `<a class="pill" href="#wbs" data-intakewbs="${esc(it.wbs_id || "")}" title="WBS のページを開く">📊 WBS</a>` : ""}${(it.tasks_added || []).length ? `<span class="pill ok">タスク ${it.tasks_added.length}</span>` : ""}
       <span style="float:right"><button class="btn" data-intakeopen="${esc(it.id)}" data-app="vscode" title="この作業フォルダを VS Code で開く（Claude Code で続きを）">VS Code</button>
       <button class="btn" data-intakeopen="${esc(it.id)}" data-app="explorer" title="エクスプローラーで開く">📂</button></span></summary>
     <div class="md" style="margin:6px 0">${esc(p.summary || "")}</div>
     <div class="cal-legend" style="margin:0">📁 ${esc(it.folder || "")}</div>
     ${(it.tasks_added || []).length ? `<div class="cal-legend" style="margin:4px 0 0">タスク（ノートの ASAP に追加）: ${it.tasks_added.map(esc).join("・")} <a href="#tasks" data-tab="tasks">タスクへ</a></div>` : ""}
     ${it.note_error ? `<div class="cal-legend" style="margin:4px 0 0;color:var(--warn)">タスクは追加できませんでした: ${esc(it.note_error)}</div>` : ""}
-    ${it.wbs_file ? `<div class="cal-legend" style="margin:4px 0 0">WBS（${(p.wbs || []).length} 行）: ${esc(it.wbs_file.split(/[\\/]/).pop())} <a href="#wbs" data-tab="wbs">WBS タブへ</a></div>` : ""}
+    ${it.wbs_file ? `<div class="cal-legend" style="margin:4px 0 0">WBS${(p.wbs || []).length ? `（${p.wbs.length} 行）` : ""}: ${esc(it.wbs_file.split(/[\\/]/).pop())} <a href="#wbs" data-intakewbs="${esc(it.wbs_id || "")}">📊 この WBS を開く</a></div>` : ""}
     ${(it.notes || []).map(n => `<div class="cal-legend" style="margin:4px 0 0">追記 ${esc(n.at.slice(5).replace("T", " "))}: ${esc(n.text.slice(0, 120))}</div>`).join("")}
     <div class="row" style="gap:6px;margin-top:6px"><input data-intakenote="${esc(it.id)}" placeholder="追記（README.md の「追記」に足す。Enter）" style="flex:1"></div></details>`;
 }
+document.addEventListener("click", async e => {
+  const w = e.target.closest("[data-intakewbs]");
+  if (w) { e.preventDefault(); e.stopPropagation(); if (w.dataset.intakewbs) state.wbsSel = w.dataset.intakewbs; jumpToItem("wbs", ""); return; }
+  const r = e.target.closest("[data-intakeretry]");
+  if (r) { r.disabled = true; try { await api("/api/intake/retry", { id: r.dataset.intakeretry }); toast("やり直しています（30 秒〜1 分）"); loadIntake(); } catch (er) { toast(er.message); r.disabled = false; } }
+});
 async function loadIntake() {
   let d; try { d = await api("/api/intake"); } catch { return; }
   const card = document.getElementById("intakecard");

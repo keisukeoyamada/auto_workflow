@@ -3395,7 +3395,13 @@ class _Handler(BaseHTTPRequestHandler):
                     base, err = str(intake.root()), ""
                 except intake.IntakeError as exc:
                     base, err = "", str(exc)
-                return {"items": intake.load()[-15:][::-1], "root": base, "error": err}
+                intake.recover_stale()  # 段取り中 left by a restart: done (folder found) or 中断
+                items = intake.load()[-15:][::-1]
+                from .work import wbs
+                for it in items:  # link to the WBS tab
+                    if it.get("wbs_file"):
+                        it["wbs_id"] = wbs.file_id(Path(it["wbs_file"]))
+                return {"items": items, "root": base, "error": err}
             self._dispatch(_intake_view)
         elif url.path == "/api/improve":  # 改善ループ: the cycles, the loop's settings and the usage of the period
             from . import improve, usage
@@ -3845,6 +3851,9 @@ class _Handler(BaseHTTPRequestHandler):
                     mailtriage.triage_async()
                 return r
             self._dispatch(teams_fetch)
+        elif url.path == "/api/intake/retry":  # 中断した「仕事を投げる」をやり直す
+            from .work import intake
+            self._dispatch(lambda: intake.retry(str(body.get("id", ""))[:20]))
         elif url.path == "/api/mail/judge":  # 返信不要 / 返信が必要 / 返信した / もう一度判定
             from .work import mailtriage
             def mail_judge():
