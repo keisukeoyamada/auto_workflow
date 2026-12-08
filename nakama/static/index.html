@@ -426,6 +426,11 @@ __NAKAMA_ICON_HEAD__
   input, select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; }
   pre.log { background: var(--code); padding: 12px; border-radius: 8px; overflow: auto; max-height: 75vh; font-size: 12px; margin: 0; }
   .empty { color: var(--muted); padding: 20px; text-align: center; }
+  /* mtg: the MTG Tracker in a frame (Personal) */
+  .mtg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 8px; }
+  .mtg-frame { display: block; width: 100%; height: calc(100dvh - 200px); min-height: 420px; border: 1px solid var(--line);
+    border-radius: 12px; background: var(--panel); }
+  body.mob .mtg-frame { height: calc(100dvh - 160px); }
   /* rongo (the Analects) */
   .rg-text { font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Noto Serif JP", serif;
              font-size: 22px; line-height: 1.9; letter-spacing: .04em; margin: 6px 0 14px; }
@@ -1128,6 +1133,7 @@ const TABS = [
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
   { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。家事名を入れて「置く」→ やったら「完了」ボタン（ドラッグでも可）。まちがえたら「戻す」。誰がいつ更新したかは更新履歴に残る。オーナー画面では、ボード・計画・ボタン以外は「ほかの項目」に折りたたみ（見出しを押すと開く）（fleet.yaml の kaji で有効化）。" },
   { id: "rongo", label: "論語", feature: "rongo", desc: "論語を 1 日 1 章。原文・書き下し文・現代語訳・教訓・今日の問いを読んで「読んだ」を押す。全体の進み具合と連続日数も記録（fleet.yaml の rongo で有効化）。" },
+  { id: "mtg", label: "MTG", feature: "mtg", desc: "MTG Tracker（NAS の別アプリ）をこの画面の中で開く。カード価格・デッキ・資産はそちらの画面で操作する。オーナー専用（fleet.yaml の mtg で有効化）。" },
   { id: "routine", label: "ルーティン", desc: "定常作業を営業日ベースで管理。" },
   { id: "memos", label: "メモ", desc: "走り書きメモと Kikitori の振り分け案。" },
   { id: "kihyo", label: "起票", desc: "議事メモ → Planner 起票の状態・履歴・手動起票。" },
@@ -1160,7 +1166,7 @@ const GROUPS = [
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
   { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
   // Personal / Family: a group whose tabs are all off (fleet.yaml) is not shown at all.
-  { id: "g-personal", label: "ホーム", tabs: ["personal", "askai", "agents", "rongo"] },
+  { id: "g-personal", label: "ホーム", tabs: ["personal", "askai", "agents", "rongo", "mtg"] },
   { id: "g-ptask", label: "タスク", tabs: ["tasks", "completed", "note", "memos", "vault", "routine"] },  // same task tabs as Work, own data (memos: the 📝 button saves there)
   { id: "g-family", label: "家族", tabs: ["fhome", "askai", "kaji", "credit"] },
   { id: "g-sys", label: "設定", tabs: ["settings", "holidays", "devreq", "improve", "guide"] },
@@ -4248,6 +4254,26 @@ async function openVaultFile(rel) {
       <div class="md" id="v-body">${renderMarkdown(f.text)}</div>`;
   v.dataset.raw = f.text;
 }
+// ---------- mtg: the MTG Tracker (another app on the NAS) in a frame ----------
+// The URL comes from the owner-only /api/mtg (fleet.yaml mtg.url). The frame loads it directly (no proxy).
+async function renderMtg() {
+  const main = document.getElementById("main");
+  let d;
+  try { d = await api("/api/mtg"); }
+  catch (e) {
+    if (state.tab !== "mtg") return;
+    main.innerHTML = `<div class="card"><h2>MTG を表示できません</h2><div class="md">${esc(e.message)}<br>
+      config/fleet.yaml の <code>mtg:</code>（<code>enabled: true</code> と <code>url</code>）を確認してください。</div></div>`;
+    return;
+  }
+  if (state.tab !== "mtg") return;
+  // An http:// page inside a dashboard opened over https is blocked by the browser (mixed content)
+  const blocked = !d.https && location.protocol === "https:";
+  main.innerHTML = `<div class="mtg-bar"><a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">↗ 新しいタブで開く</a>
+    ${blocked ? '<span style="color: var(--muted); font-size: 12px">⚠ http の URL は、https で開いたこの画面の中には表示できません。新しいタブで開くか、mtg.url を https にしてください。</span>' : ""}</div>
+    ${blocked ? "" : `<iframe class="mtg-frame" src="${esc(d.url)}" title="MTG Tracker" referrerpolicy="no-referrer"></iframe>`}`;
+}
+
 // ---------- rongo: the Analects, one chapter a day ----------
 // ---------- q170: AI に聞く (each space's home) / 調べ物 (saved threads) ----------
 // The ask card lives in #askhost (outside #main), so the home's own re-renders keep the typed text and the open thread.
@@ -6933,6 +6959,7 @@ async function render() {
   else if (tab.id === "credit") renderCredit();
   else if (tab.id === "kaji") renderKaji();
   else if (tab.id === "rongo") renderRongo();
+  else if (tab.id === "mtg") renderMtg();
   else if (tab.id === "askai") renderAskai();
   else if (tab.id === "improve") renderImprove();
   else if (tab.id === "agents") renderAgents();

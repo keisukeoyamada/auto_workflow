@@ -418,7 +418,8 @@ def overview(samples: bool = True) -> dict:
         "features": {"credit": spaces.feature_on("credit", fleet.credit),
                      "rongo": spaces.feature_on("rongo", fleet.rongo),
                      "kaji": spaces.feature_on("kaji", fleet.kaji),
-                     "sysmon": spaces.feature_on("sysmon", fleet.sysmon)},
+                     "sysmon": spaces.feature_on("sysmon", fleet.sysmon),
+                     "mtg": spaces.feature_on("mtg", fleet.mtg)},
         **spaces.info(),
         "family_devreq": family_devreq(),
         "queues": _queues(fleet, samples),
@@ -3513,6 +3514,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/sysmon":  # owner only (not in GUEST_TAB_APIS); 404 while sysmon is off
             from . import sysmon
             self._dispatch(sysmon.view)
+        elif url.path == "/api/mtg":  # owner only (not in GUEST_TAB_APIS); 404 while the MTG tab is off
+            from .personal import mtg
+            self._dispatch(mtg.view)
         elif url.path == "/api/private-mcp":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
             from .personal import private_mcp
             self._dispatch(private_mcp.status)
