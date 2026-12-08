@@ -2132,7 +2132,9 @@ async function mailPanel(mid, given) {
         <a href="#" data-mailaction="${esc(d.action.file)}" style="margin-left:4px">要対応を開く</a></div>` : ""}
       ${m.read === "yes" ? '<div class="cal-legend" style="margin:6px 0 0">✓ 読んだ</div>' : ""}</div>
     ${same}
-    ${st === "alert" || st === "monitor" ? "" : `<div class="cal-legend" style="margin:8px 0 2px;font-weight:600">返信案 ${tipi("直して保存すると、その直し方を学習します（次の返信案に反映）")}</div>
+    ${m.report ? `<div class="row" style="margin:8px 0 0;gap:6px;align-items:center"><span class="pill warn">📝 ${esc(m.report)}（${esc(m.report_day || "")}）</span>
+      <button class="btn" id="mail-report" data-mid="${esc(mid)}" title="その日のタスク・作業メモ・勤務表から文面案を作り直す">↻ 文面案を作り直す</button></div>` : ""}
+    ${st === "alert" || st === "monitor" ? "" : `<div class="cal-legend" style="margin:8px 0 2px;font-weight:600">${m.report ? "報告の文面案（その日のタスク・作業メモ・勤務表から）" : "返信案"} ${tipi("直して保存すると、その直し方を学習します（次の返信案に反映）")}</div>
     <textarea id="mail-draft" style="min-height:140px;width:100%" placeholder="${st === "reply" ? "" : "返信が必要なら、ここに書いて保存（「返信が必要」として学習）"}">${esc(d.draft || "")}</textarea>
     <div class="row" style="margin-top:4px"><button class="btn" id="mail-draft-save" data-mid="${esc(mid)}">💾 添削を保存（学習に使う）</button>
       <button class="btn" id="mail-draft-copy">本文をコピー</button></div>`}
@@ -2197,7 +2199,7 @@ document.addEventListener("click", async e => {
   const j = e.target.closest("[data-mailjudge]");
   const ol = e.target.closest("[data-mailol]");
   const id = e.target.id;
-  if (!j && !ol && !["mail-draft-save", "mail-memo-save", "mail-draft-copy"].includes(id)) return;
+  if (!j && !ol && !["mail-draft-save", "mail-memo-save", "mail-draft-copy", "mail-report"].includes(id)) return;
   if (j) e.stopImmediatePropagation();  // a button on a list row must not also open the row (same document listener chain)
   let d;
   try {
@@ -2207,6 +2209,8 @@ document.addEventListener("click", async e => {
     if (j) { d = await api("/api/mail/judge", { id: j.dataset.mid, status: j.dataset.mailjudge });
              toast({ read: "読んだにしました（一覧から隠します）", done: "返信済みにしました", skipped: "返信不要にしました（学習します）", reply: "返信が必要にしました（学習します）", triage: "もう一度判定します（数分）" }[j.dataset.mailjudge]); }
     if (id === "mail-draft-save") { d = await api("/api/mail/draft", { id: e.target.dataset.mid, text: document.getElementById("mail-draft").value }); toast("返信案を保存しました（直し方を学習します）"); }
+    if (id === "mail-report") { e.target.disabled = true; e.target.textContent = "⏳ 作成中…（30 秒ほど）";
+      d = await api("/api/mail/report", { id: e.target.dataset.mid }); toast("文面案を作り直しました"); }
     if (id === "mail-memo-save") { d = await api("/api/mail/memo", { id: e.target.dataset.mid, text: document.getElementById("mail-memo").value }); toast("メモを保存し、御用聞きに渡しました（全エージェントに共有）"); }
   } catch (er) { toast(er.message); return; }
   if (d && ["inbox", "teams"].includes(state.tab)) mailSoftUpdate(d);

@@ -228,3 +228,32 @@ def test_read_folder_marks_only_that_folder(ws):
     assert mt.read_folder("監視", write_back=False)["count"] == 1
     assert mt.read(mt.mail_path(c))[0]["read"] == "yes" and mt.read(mt.mail_path(d))[0]["status"] == "skipped"
     assert mt.read_folder("監視", write_back=False)["count"] == 0          # twice = nothing more
+
+
+def test_report_notice_gets_a_draft_from_that_days_material(ws, monkeypatch):
+    from nakama.work import reportassist, timesheet, overtime
+    mt.load_fleet().outlook["report_assist"] = [{"match": "超過報告", "title": "超過報告"}]
+    monkeypatch.setattr(reportassist, "WORKSPACE_DIR", ws)
+    monkeypatch.setattr(reportassist, "load_fleet", mt.load_fleet)
+    monkeypatch.setattr(reportassist, "_task_titles", lambda: {})
+    monkeypatch.setattr(reportassist, "_routines_on", lambda day: ["ルーティン 週次確認: done"])
+    monkeypatch.setattr(timesheet, "load", lambda: {"days": {"2026-12-07": {"working": 11.0, "schedule": 8.0, "overtime": 3.0}}})
+    monkeypatch.setattr(overtime, "load", lambda: [{"date": "2026-12-07", "start": "18:00", "end": "21:00", "hours": 3.0, "reason": "移行作業"}])
+    (ws / "notes").mkdir()
+    (ws / "notes" / "k.jsonl").write_text(json.dumps({"ts": "2026-12-07T19:00", "title": "サーバー移行", "text": "切り替え完了"},
+                                                     ensure_ascii=False) + "\n", encoding="utf-8")
+    mid = put("r", "Action required: 超過報告を行ってください", date="2026-12-08T11:15:00+09:00")
+    seen = {}
+    def ask(p, s):
+        if "勤怠の報告文" in s:
+            seen["material"] = p
+            return "12/7 実働 11h（超過 3h）。サーバー移行の切り替え作業のため。"
+        return json.dumps({"summary": "超過報告の依頼", "needs_reply": False, "action": "check", "todo": "報告する"}, ensure_ascii=False)
+    mt.triage(ask=ask)
+    assert "対象日 2026-12-07" in seen["material"] and "実働 11.0h" in seen["material"] and "移行作業" in seen["material"]
+    assert "切り替え完了" in seen["material"] and "週次確認" in seen["material"]
+    meta, _ = mt.read(mt.mail_path(mid))
+    assert (meta["status"], meta["report"], meta["report_day"]) == ("check", "超過報告", "2026-12-07")
+    assert mt.draft_text(mid).startswith("12/7 実働 11h")
+    assert "D-" in (ws / "action_items" / f"mail-{mid}.md").read_text(encoding="utf-8")
+    assert reportassist.target_day({"date": "2026-12-08T09:00:00+09:00"}, "対象日 2026/12/04 の件") == __import__("datetime").date(2026, 12, 4)

@@ -257,6 +257,10 @@ def triage_one(path: Path, ask=None) -> dict[str, Any]:
         raise_action(mid, ans["action"], ans["todo"] or ans["summary"], ans["due"], ans["priority"])
     if ans["needs_reply"]:
         _write_back(mid, meta, "reply")
+    try:
+        report_draft(mid, ask, meta=meta, body=body)  # notices asking for a report about one day (q202)
+    except Exception:  # noqa: BLE001 - the judgement above stands; the button can retry
+        pass
     return {"id": mid, **{k: ans[k] for k in ("needs_reply", "priority")}}
 
 
@@ -273,7 +277,7 @@ def raise_action(mid: str, action: str, todo: str, due: str = "", priority: str 
     meta, _ = read(mail_path(mid))
     ACTION_ITEMS.mkdir(parents=True, exist_ok=True)
     p = action_path(mid)
-    draft = f"workspace/mail/drafts/{draft_path(mid).name}" if action == "reply" and draft_path(mid).exists() else ""
+    draft = f"workspace/mail/drafts/{draft_path(mid).name}" if draft_path(mid).exists() else ""
     head = ["---", "status: open", f"owner_action: {'reply' if action == 'reply' else 'check'}",
             f"remind_on: {due or datetime.now().date().isoformat()}", "source: mailtriage", f"priority: {priority}",
             f"related: {mid} / workspace/mail/inbox/{mid}.md{' / ' + draft if draft else ''}", "---"]
@@ -286,6 +290,29 @@ def raise_action(mid: str, action: str, todo: str, due: str = "", priority: str 
     p.write_text("\n".join(head + body) + "\n", encoding="utf-8")
     update(mail_path(mid), action_item=p.name, todo=todo)
     return p
+
+
+def report_draft(mid: str, ask=None, meta: dict[str, str] | None = None, body: str | None = None) -> dict[str, Any] | None:
+    """If the mail is a notice that asks for a report (outlook.report_assist), draft that report from the day's
+    tasks / notes / timesheet and put it where the reply draft goes; it is on 要対応 as 要確認. None = not such a mail."""
+    from . import reportassist
+
+    path = mail_path(mid)
+    if meta is None or body is None:
+        meta, body = read(path)
+    rule = reportassist.rule_for(meta, body)
+    if not rule:
+        return None
+    rep = reportassist.draft(meta, body, rule, ask or _ask)
+    if not rep["text"]:
+        raise ValueError("文面案を作れませんでした")
+    write_draft(mid, meta, f"{rule['title']}（対象日 {rep['day']}）の文面案", rep["text"])
+    status = read(path)[0].get("status")
+    update(path, report=rule["title"], report_day=rep["day"],
+           todo=f"{rule['title']}（{rep['day']}）を出す（文面案あり）", **({} if status in ("reply", "done", "skipped", "read") else {"status": "check"}))
+    raise_action(mid, "reply" if status == "reply" else "check", f"{rule['title']}（{rep['day']}）を出す。文面案は受信の返信案欄",
+                 "", read(path)[0].get("priority") or "normal")
+    return {"day": rep["day"], "title": rule["title"], "text": rep["text"]}
 
 
 def close_action(mid: str) -> None:
