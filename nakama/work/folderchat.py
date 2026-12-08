@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from datetime import datetime
@@ -85,10 +86,18 @@ def _read(fid: str) -> dict[str, Any]:
 
 
 def _write(fid: str, data: dict[str, Any]) -> None:
+    """Atomic replace. On Windows the rename fails while another process (the page polling the state) has the file
+    open, so it is retried for a few seconds; the tmp name is per process so two writers never share one."""
     DIR.mkdir(parents=True, exist_ok=True)
-    tmp = _state_path(fid).with_suffix(".tmp")
+    tmp = _state_path(fid).with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(_state_path(fid))
+    for i in range(50):
+        try:
+            tmp.replace(_state_path(fid))
+            return
+        except PermissionError:
+            time.sleep(0.1 + 0.02 * i)
+    tmp.replace(_state_path(fid))  # last try: raise if it still fails
 
 
 def folder_of(fid: str) -> Path:
