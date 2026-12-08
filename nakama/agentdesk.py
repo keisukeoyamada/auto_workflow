@@ -195,23 +195,36 @@ def _agent_block(lines: list[str], name: str) -> tuple[int, int, int]:
     return -1, -1, child
 
 
-def _set_enabled_in_block(block: list[str], on: bool) -> list[str]:
-    value = "true" if on else "false"
+def _set_key_in_block(block: list[str], key: str, value: str, note: str = "") -> list[str]:
+    """Set one top-level key of an agent block (keeps the line's comment; adds the line after the header if missing)."""
     for k, ln in enumerate(block[1:], 1):
-        m = re.match(r"^(\s+enabled:\s*)(\S+)(.*)$", ln)
+        m = re.match(rf"^(\s+{key}:\s*)(\[[^\]]*\]|\S+)(.*)$", ln)
         if m and _indent(ln) > _indent(block[0]):
-            block[k] = f"{m.group(1)}{value}{m.group(3)}"
+            block[k] = f"{m.group(1)}{value}{m.group(3) if not note else '   # ' + note}"
             return block
     inner = next((_indent(ln) for ln in block[1:] if ln.strip()), _indent(block[0]) + 2)
-    return [block[0], " " * inner + f"enabled: {value}"] + block[1:]
+    return [block[0], " " * inner + f"{key}: {value}" + (f"   # {note}" if note else "")] + block[1:]
 
 
-def fleet_with_enabled(text: str, name: str, on: bool, example: str = "") -> str:
-    """fleet.yaml text with agents.<name>.enabled set; an agent not in it is copied in from the example (comments kept)."""
+def _set_enabled_in_block(block: list[str], on: bool) -> list[str]:
+    return _set_key_in_block(block, "enabled", "true" if on else "false")
+
+
+def _move_block(block: list[str], environment: str) -> list[str]:
+    """Run the agent in this machine's space: its own space is not served here (e.g. a Work agent on a Personal-only NAS).
+    Its schedule was made for the other space, so it is taken off (set it again in the settings if wanted)."""
+    block = _set_key_in_block(block, "environment", environment, "moved here from the screen (its space is not served here)")
+    return _set_key_in_block(block, "schedule", "[]", "the other space's schedule was taken off")
+
+
+def fleet_with_enabled(text: str, name: str, on: bool, example: str = "", move_to: str = "") -> str:
+    """fleet.yaml text with agents.<name>.enabled set; an agent not in it is copied in from the example (comments kept).
+    move_to ("private" / "work"): also set its environment there and take its schedule off."""
     lines = text.split("\n")
     head, stop, child = _agent_block(lines, name)
     if head >= 0:
-        lines[head:stop] = _set_enabled_in_block(lines[head:stop], on)
+        block = _set_enabled_in_block(lines[head:stop], on)
+        lines[head:stop] = _move_block(block, move_to) if on and move_to else block
         return "\n".join(lines)
     if not on:
         return text  # not there = already off
@@ -221,6 +234,8 @@ def fleet_with_enabled(text: str, name: str, on: bool, example: str = "") -> str
         raise ValueError(f"{name} の設定例が config/fleet.example.yaml にありません。設定タブで fleet.yaml に書いてください")
     block = [(" " * (child + _indent(ln) - ec) + ln.lstrip(" ")) if ln.strip() else ln for ln in ex[eh:es]]
     block = _set_enabled_in_block(block, True)
+    if move_to:
+        block = _move_block(block, move_to)
     start, _, _ = _agents_region(lines)
     if start < 0:
         return text.rstrip("\n") + "\n\nagents:\n" + "\n".join(block) + "\n"
@@ -228,15 +243,24 @@ def fleet_with_enabled(text: str, name: str, on: bool, example: str = "") -> str
     return "\n".join(lines)
 
 
-def enable_text(name: str, on: bool) -> str:
-    """The new fleet.yaml text (the caller saves it through the settings editor: validation + backup)."""
+def enable_text(name: str, on: bool, screen: str = "") -> str:
+    """The new fleet.yaml text (the caller saves it through the settings editor: validation + backup).
+
+    screen = the space the owner is looking at. When the agent's own space is not served on this machine (a Work agent
+    on a Personal-only NAS), turning it on there moves it to that space, otherwise it would stay greyed and run its
+    other-space schedule for nothing."""
+    from . import spaces
     if not (AGENTS_DIR / name / "AGENT.md").exists():
         raise AgentError("そのエージェントはいません")
     fleet = CONFIG_DIR / "fleet.yaml"
     if not fleet.exists():
         raise ValueError("config/fleet.yaml がありません（python -m nakama init で作ってください）")
     example = EXAMPLE_FLEET.read_text(encoding="utf-8") if EXAMPLE_FLEET.exists() else ""
-    return fleet_with_enabled(fleet.read_text(encoding="utf-8"), name, on, example)
+    known = {s.name: s for s, _ in _known()}
+    move_to = ""
+    if on and name in known and screen in ("work", "personal") and not spaces.has(_space(known[name])) and spaces.has(screen):
+        move_to = "private" if screen == "personal" else "work"
+    return fleet_with_enabled(fleet.read_text(encoding="utf-8"), name, on, example, move_to)
 
 
 def coordinator_can_edit(name: str) -> bool:

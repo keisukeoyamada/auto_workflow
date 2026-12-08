@@ -4101,7 +4101,7 @@ class _Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/agents/enable":  # writes enabled: into fleet.yaml (validated, old version backed up)
                 def enable():
                     name, on = str(body.get("name", "")), bool(body.get("enabled"))
-                    save_setting("config/fleet.yaml", agentdesk.enable_text(name, on))
+                    save_setting("config/fleet.yaml", agentdesk.enable_text(name, on, str(body.get("space", ""))))
                     return {"message": f"{name} を{'有効' if on else '停止'}にしました（スケジュールは 1 分以内に反映）"}
                 self._dispatch(enable)
             elif url.path == "/api/agents/note":
