@@ -31,6 +31,9 @@ services:
       # NAKAMA_USERKEY_DIR (in .env) at a NAS folder that is NOT in your backup / sync jobs, outside this repo
       # (e.g. /volume1/docker/nakama-userkey). The default ./userkey is git-ignored but sits next to the repo.
       - ${NAKAMA_USERKEY_DIR:-./userkey}:/app/userkey
+      # 家の計画 (fleet.yaml house): the couple's papers folder, READ-ONLY. Set NAKAMA_HOUSE_DOCS_DIR in .env
+      # (e.g. "/volume1/share_drive/<shared folder>/<house>"); unset = ./house-docs (git-ignored, empty).
+      - ${NAKAMA_HOUSE_DOCS_DIR:-./house-docs}:/app/house-docs:ro
     # Dashboard at http://localhost:8765 . Inside the container it must bind 0.0.0.0;
     # the port mapping below keeps it reachable from this host only.
     command: ["serve", "--ui", "--host", "0.0.0.0"]

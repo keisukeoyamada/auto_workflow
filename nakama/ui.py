@@ -419,7 +419,8 @@ def overview(samples: bool = True) -> dict:
                      "rongo": spaces.feature_on("rongo", fleet.rongo),
                      "kaji": spaces.feature_on("kaji", fleet.kaji),
                      "sysmon": spaces.feature_on("sysmon", fleet.sysmon),
-                     "mtg": spaces.feature_on("mtg", fleet.mtg)},
+                     "mtg": spaces.feature_on("mtg", fleet.mtg),
+                     "house": spaces.feature_on("house", fleet.house)},
         **spaces.info(),
         "family_devreq": family_devreq(),
         "queues": _queues(fleet, samples),
@@ -2710,6 +2711,7 @@ GUEST_TAB_APIS: dict[str, tuple[str, ...]] = {
     "rongo": ("/api/rongo",),
     "devreq": ("/api/devreq",),  # family requests only (devreq.for_family / update(guest=True))
     "kaji": ("/api/kaji",),  # chore whiteboard: the family uploads the photo and edits the board too
+    "house": ("/api/house",),  # 家の計画: both of them read the papers and edit the ToDo / notes
     "askai": ("/api/askai",),  # 調べ物: shared Family threads, read-only (POST is refused for guests)
     "fhome": ("/api/askai",),  # Family home: the same shared threads
 }
@@ -3545,6 +3547,19 @@ class _Handler(BaseHTTPRequestHandler):
             from .helpers import slides
             self._dispatch(lambda: {"slides": [dict(zip(("no", "layout", "title"), line.split("\t", 2)))
                                                for line in slides.list_slides(q.get("deck", "")).splitlines()]})
+        elif url.path == "/api/house":
+            from .family import house
+            self._dispatch(house.view)
+        elif url.path == "/api/house/file":  # a paper from the read-only folder; fetched with the token (blob URL)
+            from .family import house
+            try:
+                raw, mime, name, inline = house.doc_bytes(q.get("path", ""))
+            except (ValueError, PermissionError, FileNotFoundError) as exc:
+                self._send(404, {"error": str(exc)})
+                return
+            from urllib.parse import quote
+            disp = "inline" if inline else "attachment"  # PDF / images are shown in the page; the rest downloads
+            self._send(200, raw, mime, {"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(name)}"})
         elif url.path == "/api/kaji/photo":
             from .family import kaji
             try:
@@ -4136,6 +4151,19 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/rongo/generate":
             from .personal import rongo
             self._dispatch(lambda: rongo.start_generation(str(body.get("id", ""))))
+        elif url.path.startswith("/api/house/"):
+            from .family import house
+            me = self._me()
+            if url.path == "/api/house/todo":
+                self._dispatch(lambda: house.save_todo(body, me))
+            elif url.path == "/api/house/todo/delete":
+                self._dispatch(lambda: house.delete_todo(str(body.get("id", "")), me))
+            elif url.path == "/api/house/note":
+                self._dispatch(lambda: house.add_note(str(body.get("text", "")), str(body.get("doc", "")), me))
+            elif url.path == "/api/house/note/delete":
+                self._dispatch(lambda: house.delete_note(str(body.get("id", "")), me))
+            else:
+                self._send(404, {"error": "not found"})
         elif url.path.startswith("/api/kaji/"):
             self._kaji_post(url.path, body)
         elif url.path == "/api/credit/import":
