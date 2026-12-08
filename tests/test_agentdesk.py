@@ -384,3 +384,16 @@ def test_listing_greys_agents_this_machine_does_not_run_and_shows_relations(tmp_
     assert agentdesk.detail("research")["called_by"] == ["gurume"]
     with pytest.raises(agentdesk.AgentError):
         agentdesk.ask("kabu", "x")                                        # not set up: no questions yet
+
+
+def test_turning_on_an_agent_whose_space_is_not_served_moves_it_here():
+    """asa (a Work agent) turned on from Personal on a Personal-only NAS: it must run as a Personal agent, without the
+    Work brief schedule (regression: it stayed greyed and would have run the Work brief every weekday)."""
+    import yaml
+    text = "agents:\n  asa:\n    enabled: false\n    model: m\n    schedule: [\"30 8 * * mon-fri\"]   # work brief\n"
+    out = agentdesk.fleet_with_enabled(text, "asa", True, move_to="private")
+    a = yaml.safe_load(out)["agents"]["asa"]
+    assert a == {"enabled": True, "model": "m", "schedule": [], "environment": "private"}
+    assert "taken off" in out                                         # the reason is left as a comment
+    same = agentdesk.fleet_with_enabled(text, "asa", True)               # its space is served: nothing moves
+    assert yaml.safe_load(same)["agents"]["asa"]["schedule"] == ["30 8 * * mon-fri"]
