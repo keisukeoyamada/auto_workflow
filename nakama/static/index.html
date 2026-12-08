@@ -12,14 +12,14 @@ __NAKAMA_ICON_HEAD__
     --bg: #f5f5f7; --panel: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --line: #e5e5ea;
     --accent: #0071e3; --accent-soft: #e8f1fc; --ok: #248a3d; --warn: #b25000; --bad: #d70015;
     --code: #f5f5f7; --radius: 12px;
-    --off: rgba(196, 53, 43, .22); --partial: rgba(178, 107, 0, .20);
+    --off: rgba(196, 53, 43, .22); --partial: rgba(178, 107, 0, .20); --remote: rgba(0, 113, 227, .14);
     --mon0: #e9ecf1; --mon1: #fbd9a5; --mon2: #f3a64a; --mon3: #d9731a; --mon4: #9a4a0c;
   }
   :root[data-theme="dark"] {
       --bg: #12151b; --panel: #1a1e26; --text: #e6e9ef; --muted: #98a1b3; --line: #2a303c;
       --accent: #6b9cff; --accent-soft: #1e2a42; --ok: #4cc583; --warn: #f0a63a; --bad: #ff6b60;
       --code: #222733;
-      --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26);
+      --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26); --remote: rgba(107, 156, 255, .22);
       --mon0: #2c323e; --mon1: #6b4a1f; --mon2: #b06f22; --mon3: #ec962f; --mon4: #ffd08a;
   }
   @media (prefers-color-scheme: dark) {
@@ -27,7 +27,7 @@ __NAKAMA_ICON_HEAD__
       --bg: #12151b; --panel: #1a1e26; --text: #e6e9ef; --muted: #98a1b3; --line: #2a303c;
       --accent: #6b9cff; --accent-soft: #1e2a42; --ok: #4cc583; --warn: #f0a63a; --bad: #ff6b60;
       --code: #222733;
-      --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26);
+      --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26); --remote: rgba(107, 156, 255, .22);
       --mon0: #2c323e; --mon1: #6b4a1f; --mon2: #b06f22; --mon3: #ec962f; --mon4: #ffd08a;
     }
   }
@@ -176,7 +176,8 @@ __NAKAMA_ICON_HEAD__
   .cal .past { opacity: .55; }
   textarea.editor { min-height: 60vh; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
   .cal .we { background: var(--code); color: var(--muted); }
-  .cal .off { background: var(--off); font-weight: 600; } .cal .partial { background: var(--partial); }
+  table.tasks tr.just-added td { background: var(--accent-soft); } table.tasks tr.just-added td:nth-child(3)::before { content: "🆕 "; }
+  .cal .off { background: var(--off); font-weight: 600; } .cal .partial { background: var(--partial); } .cal .remote { background: var(--remote); }
   .cal .today { outline: 2px solid var(--accent); outline-offset: -2px; }
   .cal-legend { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; gap: 12px; flex-wrap: wrap; }
   .cal-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
@@ -1268,7 +1269,7 @@ function sendableBody(text) {
 const todayIso = () => state.overview ? state.overview.now.slice(0, 10) : "";
 const dayHead = d => `<th class="${d.weekend ? "we" : ""} ${d.date === todayIso() ? "today" : ""} ${d.date < todayIso() ? "past" : ""}">${esc(d.label)}<br>${esc(d.wd)}</th>`;
 const LEGEND = `<div class="cal-legend"><span><i style="background:var(--off)"></i>終日不在</span>
-  <span><i style="background:var(--partial)"></i>一部不在（半休・時間変更・早退）</span><span>枠線 = 今日</span></div>`;
+  <span><i style="background:var(--partial)"></i>一部不在（半休・時間変更・早退）</span><span><i style="background:var(--remote)"></i>在宅（不在には数えない）</span><span>枠線 = 今日</span></div>`;
 
 // Full grid for the attendance tab: one row per member, one column per day.
 function calendarGrid(cal) {
@@ -1278,9 +1279,10 @@ function calendarGrid(cal) {
   const rows = cal.members.map(m => "<tr>" + `<td class="name">${esc(m.name)}${m.group ? ` <span class="pill">${esc(m.group)}</span>` : ""}</td>` +
     cal.days.map(d => {
       const es = byKey[m.name + "|" + d.date] || [];
-      const level = es.some(e => e.level === "off") ? "off" : es.length ? "partial" : "";
+      const level = es.some(e => e.level === "off") ? "off" : es.some(e => e.level !== "remote") ? "partial" : es.length ? "remote" : "";
       const tip = es.map(e => `${e.kind} ${e.hours}`.trim()).join(" / ");
-      return `<td class="${level} ${d.weekend ? "we" : ""} ${d.date < todayIso() ? "past" : ""}" title="${esc(tip)}">${es.length ? esc(es[0].kind.slice(0, 2)) : ""}</td>`;
+      const lead = es.find(e => e.level === level) || es[0];
+      return `<td class="${level} ${d.weekend ? "we" : ""} ${d.date < todayIso() ? "past" : ""}" title="${esc(tip)}">${lead ? esc(lead.kind.slice(0, 2)) : ""}</td>`;
     }).join("") + "</tr>").join("");
   return `<div class="tablewrap"><table class="cal"><tr><th class="name">メンバー</th>${cal.days.map(dayHead).join("")}</tr>${rows}</table></div>
     ${LEGEND}<div class="cal-legend">Kintai 更新: ${esc((cal.generated || "—").replace("T", " ").slice(0, 16))}（マスにカーソルで詳細）</div>`;
@@ -1292,22 +1294,65 @@ function calendarStrip(cal) {
   { // one-line summary for the phone home: how many are away today (first day of the strip)
     const d0 = cal.days[0], es = d0 ? cal.entries.filter(e => e.date === d0.date) : [];
     const off = new Set(es.filter(e => e.level === "off").map(e => e.member));
-    const part = new Set(es.filter(e => e.level !== "off" && !off.has(e.member)).map(e => e.member));
-    state.calSummary = off.size || part.size ? `今日 ${off.size} 人不在${part.size ? `（一部 ${part.size}）` : ""}` : "今日の不在なし";
+    const part = new Set(es.filter(e => e.level !== "off" && e.level !== "remote" && !off.has(e.member)).map(e => e.member));
+    const home = new Set(es.filter(e => e.level === "remote").map(e => e.member));
+    state.calSummary = (off.size || part.size ? `今日 ${off.size} 人不在${part.size ? `（一部 ${part.size}）` : ""}` : "今日の不在なし") + (home.size ? `・在宅 ${home.size}` : "");
   }
   const cells = cal.days.map(d => {
     const es = cal.entries.filter(e => e.date === d.date);
     const off = new Set(es.filter(e => e.level === "off").map(e => e.member));
-    const part = new Set(es.filter(e => e.level !== "off" && !off.has(e.member)).map(e => e.member));
-    const cls = off.size ? "off" : part.size ? "partial" : "";
-    const tip = [...off].map(n => n + " 終日").concat([...part].map(n => n + " 一部")).join(" / ");
+    const part = new Set(es.filter(e => e.level !== "off" && e.level !== "remote" && !off.has(e.member)).map(e => e.member));
+    const home = new Set(es.filter(e => e.level === "remote").map(e => e.member));
+    const cls = off.size ? "off" : part.size ? "partial" : home.size ? "remote" : "";
+    const tip = [...off].map(n => n + " 終日").concat([...part].map(n => n + " 一部"), [...home].map(n => n + " 在宅")).join(" / ");
     return `<td class="${cls} ${d.weekend ? "we" : ""}" title="${esc(tip)}">${off.size || part.size ? `${off.size}${part.size ? `<small>+${part.size}</small>` : ""}` : ""}</td>`;
   }).join("");
   return `<div class="tablewrap"><table class="cal"><tr>${cal.days.map(dayHead).join("")}</tr><tr>${cells}</tr></table></div>
     <div class="cal-legend"><span>数字 = 終日不在の人数（+一部不在）</span><span><i style="background:var(--off)"></i>終日あり</span>
-    <span><i style="background:var(--partial)"></i>一部のみ</span><span>マスにカーソルで名前</span></div>`;
+    <span><i style="background:var(--partial)"></i>一部のみ</span><span><i style="background:var(--remote)"></i>在宅のみ</span><span>マスにカーソルで名前</span></div>`;
 }
 
+// q196: 勤怠の提出物 (休暇予定の記入など): reminders with category "勤怠", so they also show in the escalation feed
+async function attSubs() {
+  const box = document.getElementById("att-subs"); if (!box) return;
+  let rows;
+  try { rows = (await api("/api/reminders")).reminders.filter(r => r.category === "勤怠"); }
+  catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const today = todayIso(), md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}(${"日月火水木金土"[new Date(d + "T00:00").getDay()]})`;
+  const left = d => { const n = Math.round((new Date(d + "T00:00") - new Date(today + "T00:00")) / 864e5);
+    return n < 0 ? `<b style="color:var(--bad)">${-n} 日過ぎ</b>` : n === 0 ? `<b style="color:var(--bad)">今日まで</b>` : n <= 3 ? `<b style="color:var(--warn)">あと ${n} 日</b>` : `あと ${n} 日`; };
+  const open = rows.filter(r => !r.done).sort((a, b) => a.date.localeCompare(b.date));
+  const done = rows.filter(r => r.done).sort((a, b) => (b.done_at || "").localeCompare(a.done_at || "")).slice(0, 5);
+  const line = r => `<tr${r.done ? ' class="muted"' : ""}><td style="white-space:nowrap">${md(r.date)}</td><td style="white-space:nowrap">${r.done ? "済" : left(r.date)}</td>
+      <td>${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.title)} ↗</a>` : esc(r.title)}${r.note ? `<div class="cal-legend" style="margin:0">${esc(r.note)}</div>` : ""}</td>
+      <td style="white-space:nowrap"><button class="ok-btn" data-subdone="${esc(r.id)}" data-done="${r.done ? "0" : "1"}" title="${r.done ? "未完了に戻す" : "済んだ"}">${r.done ? "↩" : "✓"}</button>
+        <button class="ok-btn" data-sublink="${esc(r.id)}" title="リンクを${r.link ? "変える" : "付ける"}">🔗</button></td></tr>`;
+  box.innerHTML = `<h2>勤怠の提出物 ${tipi("休暇予定の記入など、期限のある勤怠の作業。期限の 3 日前からダッシュボードのエスカレ欄にも出ます")}</h2>
+    ${open.length || done.length ? `<div class="tablewrap"><table><tr><th>期限</th><th>残り</th><th>内容</th><th></th></tr>${open.map(line).join("")}${done.map(line).join("")}</table></div>`
+      : '<div class="empty" style="text-align:left">ありません</div>'}
+    <div class="row" style="margin-top:8px"><input id="sub-title" placeholder="内容（例: 冬期休暇予定を記入）" style="flex:1;min-width:180px">
+      <input type="date" id="sub-date" aria-label="期限"><input id="sub-link" placeholder="リンク（SharePoint など・任意）" style="min-width:180px">
+      <button class="btn primary" id="sub-add">追加</button></div>`;
+  box.onclick = async e => {
+    const b = e.target.closest("[data-subdone],[data-sublink],#sub-add"); if (!b) return;
+    try {
+      if (b.id === "sub-add") {
+        await api("/api/reminders/add", { title: box.querySelector("#sub-title").value, date: box.querySelector("#sub-date").value,
+                                          link: box.querySelector("#sub-link").value, lead_days: 3, category: "勤怠" });
+        toast("勤怠の提出物に追加しました");
+      } else if (b.dataset.subdone) {
+        await api("/api/reminders/done", { id: b.dataset.subdone, done: b.dataset.done === "1" });
+        toast(b.dataset.done === "1" ? "済みにしました" : "未完了に戻しました");
+      } else {
+        const r = rows.find(x => x.id === b.dataset.sublink); if (!r) return;
+        const link = prompt("リンク（http(s):// で始まる URL。空にすると外します）", r.link || ""); if (link === null) return;
+        await api("/api/reminders/update", { id: r.id, link: link.trim() });
+        toast("リンクを保存しました");
+      }
+      attSubs();
+    } catch (er) { toast(er.message); }
+  };
+}
 async function fillCalendar(elId, draw, query = "") {
   const el = document.getElementById(elId); if (!el) return;
   try {
@@ -1648,7 +1693,7 @@ async function quickMemo(asTask) {
   const where = (TABS.find(t => t.id === state.tab) || {}).label || state.tab;
   try {
     if (asTask === "req") { const r = await api("/api/devreq/add", { text: `[${where}] ${text}`, attachments: [] }); toast(`要望に追加しました${r && r.id ? `（${r.id}）` : ""}`); }
-    else if (asTask) { const r = await api("/api/note/add", { text: `${text}（${where}から）`, star: false }); toast(`ノートの「${r.section || "先頭"}」にタスクとして追加しました`); }
+    else if (asTask) { const r = await api("/api/note/add", { text: `${text}（${where}から）`, star: false }); markJustAdded(r, `${text}（${where}から）`); refreshAfterTaskChange(); toast(`ノートの「${r.section || "先頭"}」にタスクとして追加しました`); }
     else { await api("/api/memo", { text: `[${where}] ${text}` }); toast("メモを保存しました（Kikitori が振り分けます）"); }
     el.value = ""; loadMemos();
   } catch (e) { toast(e.message); }
@@ -1937,6 +1982,7 @@ async function renderKind(tab) {
       ${tipi("次回の Coordinator 実行（最大15分後）で反映されます")}</div></div>` : ""}
     ${tab.id === "attendance" ? `<div class="card"><h2>不在カレンダー ${tipi("記録のある過去すべて〜 2 か月先。横にスクロールできます")}
         <a class="btn right" href="?only=attendance#attendance" target="_blank" rel="noopener" title="不在カレンダーだけを開く（入力欄なし）">↗ 別タブで開く</a></h2><div id="calgrid"><div class="empty">読み込み中…</div></div></div>
+      ${GUEST_TABS.length ? "" : `<div class="card" id="att-subs"><div class="empty">読み込み中…</div></div>`}
       <div class="card"><h2>予定を追加 ${tipi("自分の予定を追加します（mine.md がマスター）")}</h2>
       <div class="row">
         <input type="date" id="att-date">
@@ -1955,7 +2001,7 @@ async function renderKind(tab) {
     ${tab.id === "teams" ? '<div class="card" id="teams-card"><div class="empty">読み込み中…</div></div>' : ""}
     <div class="split"><div class="list" id="list"><div class="empty">読み込み中…</div></div>
     <div class="viewer" id="viewer"><div class="empty">左の一覧から選んでください</div></div></div>`;
-  if (tab.id === "attendance") fillCalendar("calgrid", calendarGrid, "?past=all&ahead=61");
+  if (tab.id === "attendance") { fillCalendar("calgrid", calendarGrid, "?past=all&ahead=61"); attSubs(); }
   if (tab.id === "inbox") olkCard();
   if (tab.id === "teams") teamsCard();
   const isInbox = tab.kind === "inbox";
@@ -2897,7 +2943,19 @@ document.addEventListener("click", ev => {
 const R_STATUS = { todo: ["未着手", "open"], urgent: ["🔥 優先対応", "urgent"], doing: ["作業中", "running"], review: ["レビュー中", "waiting"], pending: ["保留", "waiting"],
                    done: ["完了", "done"], skip: ["今月なし", "off"] };
 const SRC_ICON = { planner: ["🗂", "Planner（起票履歴）"], routine: ["🔁", "ルーティン"], note: ["📓", "手書きノート"], wbs: ["🧩", "WBS（Excel）"] };
+// q197: a task just added stays on top (highlighted) for 10 minutes instead of jumping to its sorted place
+const JUST_ADDED_MS = 10 * 60 * 1000;
+// the server stores the text with runs of whitespace collapsed (todo_note.add_item), so match it the same way
+function markJustAdded(r, text) { state.justAdded = { at: Date.now(), line: r && r.line, text: String(text || "").split(/\s+/).filter(Boolean).join(" ") }; }
+function pinJustAdded(tasks) {
+  const j = state.justAdded;
+  if (!j || Date.now() - j.at > JUST_ADDED_MS) return tasks;
+  const i = tasks.findIndex(r => r.source === "note" && (r.title === j.text || (j.line != null && r.line === j.line)));
+  if (i < 0) return tasks;
+  return [{ ...tasks[i], justAdded: true }, ...tasks.slice(0, i), ...tasks.slice(i + 1)];
+}
 function unifiedTable(d, compact = false) {
+  d = { ...d, tasks: pinJustAdded(d.tasks || []) };
   if (!d.tasks.length) return `<div class="empty">${d.current === false ? "この月の未完了タスクはありません" : "未完了のタスクはありません 🎉（すべて対応済み）"}</div>`;
   const today = d.today;
   const md = x => x ? x.slice(5).replace("-", "/").replace(/^0/, "").replace("/0", "/") : "—";
@@ -2926,7 +2984,7 @@ function unifiedTable(d, compact = false) {
       const bd = r.source === "routine" ? `${esc(r.window)}${r.bd ? `（期日 ${r.bd}営）` : ""}` : (r.bd ? `${r.bd}営` : r.source === "note" ? esc(r.section || "") : "");
       const rel = (r.related || []).map(w => ` <a href="#wbs" data-gowbs="${esc(w.id)}" data-wbsrow="0" title="関連する WBS: ${esc(w.name)}">🧩</a>`).join("");
       const tint = { urgent: "trow-urgent", doing: "trow-doing", review: "trow-review", pending: "trow-pending" }[r.status] || (done ? "trow-done" : "");
-      return `<tr class="${r.star ? "star" : ""} ${tint}"${r.source === "note" && r.depth ? " data-attach" : ""} data-note="${esc(r.key)}" data-notetitle="${esc(r.title)}" title="${esc(src)}${r.memo ? " / " + esc(r.memo) : ""}" style="cursor:pointer">
+      return `<tr class="${r.star ? "star" : ""} ${tint}${r.justAdded ? " just-added" : ""}"${r.source === "note" && r.depth ? " data-attach" : ""} data-note="${esc(r.key)}" data-notetitle="${esc(r.title)}" title="${esc(src)}${r.memo ? " / " + esc(r.memo) : ""}" style="cursor:pointer">
         <td class="src"><button class="ok-btn" data-taskstar="${i}" title="${r.star ? "★ を外す" : "★ で一番上に"}" style="border:0;padding:0 2px">${r.star ? "★" : "☆"}</button>${icon}</td>
         <td><button class="ok-btn task-st" data-taskst="${i}" title="押すと状態を変える（未着手・優先対応・作業中・レビュー中・保留）${r.source !== "routine" ? "。このアプリ上だけの記録" : ""}" style="border:0;padding:0;background:none">${pill(label, cls)}</button></td><td>${name}${rel}${compact && r.notes ? ` <span class="muted">📝${r.notes}</span>` : ""}</td>
         <td class="due pick" data-duecell="${i}" title="${r.source === "planner" ? "押すと期日を変更（このアプリ上のみ。Planner 側も直すこと！）" : r.source === "wbs" ? "押すと終了予定を変更（WBS タブの転記で Excel へ）" : "押すとカレンダーで期日を変更"}" style="${overdue ? "color:var(--bad);font-weight:600" : ""}">${esc(md(r.due))}${overdue ? " ⚠" : ""}${r.planner_due !== undefined && r.planner_due !== r.due ? `<span title="Planner 上は ${esc(r.planner_due || "期日なし")}。Planner 側も直すこと！" style="color:var(--warn,#b7791f)"> ✎</span>` : ""}${compact && r.bd ? `<span class="muted"> ${r.bd}営</span>` : ""}</td>
@@ -6303,6 +6361,22 @@ async function renderDeckprep() {
     try { await navigator.clipboard.writeText(m.teams_text); toast("投稿の文面をコピーしました"); } catch { toast("コピーできませんでした（選択してコピーしてください）"); }
   }));
 }
+// Claude Code used directly (this chat, VS Code, desktop): tokens from its own logs; money only with prices set
+function ccCard(cc, when) {
+  if (!cc || !cc.enabled) return "";
+  const n = v => v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e3 ? Math.round(v / 1e3) + "k" : String(v);
+  const rows = cc.models.map(m => `<tr><td>${esc(m.model)}</td><td class="num">${m.messages}</td><td class="num">${n(m.input)}</td>
+      <td class="num">${n(m.output)}</td><td class="num">${n(m.cache_write)}</td><td class="num">${n(m.cache_read)}</td>
+      <td class="num">${m.usd === null ? '<span class="muted">単価なし</span>' : usd(m.usd)}</td></tr>`).join("");
+  const state_ = cc.running && !cc.models.length ? "集計中…（初回は 1 分ほど）" : cc.at ? `集計 ${esc(cc.at.slice(5, 16).replace("T", " "))}` : "";
+  return `<div class="card"><h2>🧑‍💻 Claude Code を直接使った分（${when}・推定）
+      ${cc.usd !== null ? `<span class="pill">${usd(cc.usd)}</span>` : ""}</h2>
+    <div class="cal-legend" style="margin:0 0 6px">VS Code・デスクトップ・ターミナルで直接使った会話（このアプリのエージェント実行は ① に含まれるので除外）。
+      ~/.claude/projects の会話ログからトークン数を数えます。${state_}${cc.error ? `・<span style="color:var(--bad)">${esc(cc.error)}</span>` : ""}</div>
+    ${rows ? `<div class="tablewrap"><table><tr><th>モデル</th><th>回数</th><th>入力</th><th>出力</th><th>キャッシュ書込</th><th>キャッシュ読込</th><th>API 換算</th></tr>${rows}</table></div>` : '<div class="empty">記録なし</div>'}
+    ${cc.models.some(m => m.usd === null) ? `<div class="cal-legend">金額は単価を書いたモデルだけ出します（単価は改定されるので推測では入れません）。
+      config/fleet.yaml に <code>claude_code: {prices: {モデル名: {input: 入力, output: 出力, cache_write: キャッシュ書込, cache_read: キャッシュ読込}}}</code>（100 万トークンあたりの USD。公式の料金表の値）。</div>` : ""}</div>`;
+}
 async function renderCosts() {
   const main = document.getElementById("main");
   main.innerHTML = '<div class="empty">読み込み中…</div>';
@@ -6328,8 +6402,10 @@ async function renderCosts() {
     <div class="card"><h2>日別（${when}・このアプリの実行分）</h2><div style="display:flex;gap:2px;height:140px;align-items:flex-end">${bars || '<div class="empty">記録なし</div>'}</div>
       <div class="cal-legend">API 換算 = 各実行で CLI が報告する推定額（従量課金 API だったらいくらか）。サブスク利用では実際には請求されません。入力が無くスキップした回は 0 円です。この会話など このアプリ以外の Claude 利用は含みません。</div></div>
     <div class="split"><div class="card"><h2>エージェント別（${when}）</h2><div class='tablewrap'><table><tr><th>エージェント</th><th>API 換算</th><th>回数</th></tr>${agents}</table></div></div>
-      <div class="card"><h2>ライセンスの前提</h2><div class="md">${renderMarkdown(c.plans_help)}</div></div></div>`;
+      <div class="card"><h2>ライセンスの前提</h2><div class="md">${renderMarkdown(c.plans_help)}</div></div></div>
+    ${ccCard(c.claude_code, when)}`;
   document.getElementById("cost-month").addEventListener("change", e => { state.costMonth = e.target.value; renderCosts(); });
+  if (c.claude_code && c.claude_code.running && !c.claude_code.models.length) setTimeout(() => { if (state.tab === "costs") renderCosts(); }, 15000);
 }
 
 // ---------- app icon (presets drawn on canvas -> PNG 180 / 32, sent to the server) ----------
@@ -7408,7 +7484,8 @@ document.addEventListener("click", async ev => {
   }
   if (t.id === "nt-add") {
     const text = document.getElementById("nt-text").value, star = document.getElementById("nt-star").checked;
-    try { const r = await api("/api/note/add", { text, star }); toast(`ノートの「${r.section || "先頭"}」に追加しました`); refreshAfterTaskChange(); }
+    try { const r = await api("/api/note/add", { text, star }); markJustAdded(r, text); toast(`ノートの「${r.section || "先頭"}」に追加しました（一覧の一番上に表示）`);
+          document.getElementById("nt-text").value = ""; refreshAfterTaskChange(); }
     catch (e) { toast(e.message); }
     return;
   }

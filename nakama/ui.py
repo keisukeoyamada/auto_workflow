@@ -1360,7 +1360,8 @@ def assist_prompt(kind: str, ref: dict) -> dict:
     head.append("今後 45 日の祝日: " + (", ".join(f"{d} {n}" for d, n in ups) or "なし"))
     cal = _cached_json(CALENDAR_JSON) if CALENDAR_JSON.exists() else None
     if isinstance(cal, dict):
-        future = [e for e in cal.get("entries") or [] if isinstance(e, dict) and str(e.get("date", "")) >= today.isoformat()]
+        future = [e for e in cal.get("entries") or [] if isinstance(e, dict) and str(e.get("date", "")) >= today.isoformat()
+                  and e.get("level") != "remote"]  # working from home is not an absence
         head.append("チームの不在予定（Kintai）: " + ("; ".join(f"{e.get('date')} {e.get('member')} {e.get('kind')}" for e in future[:40]) or "なし"))
     mine = MINE_MD.read_text(encoding="utf-8")[-3000:] if MINE_MD.exists() else "（未登録）"
     head.append("自分の勤怠予定（mine.md）:\n" + mine)
@@ -2412,7 +2413,7 @@ def date_today() -> str:
 # ---------- costs page ----------
 PLANS_HELP = """\
 - **① 実際の利用（API 換算）**: このダッシュボード経由のすべての Claude 利用（エージェントの定期・手動実行、右のチャット、🤖 相談・アシスト）で
-  Claude CLI が報告する推定額の合計。従量課金の API で動かした場合の目安。Claude Code を直接使った分（このリポジトリの開発など）は含まない。
+  Claude CLI が報告する推定額の合計。従量課金の API で動かした場合の目安。Claude Code を直接使った分（このリポジトリの開発など）は含まず、下の「Claude Code を直接使った分」に会話ログのトークン数で別に出す（単価を書けば金額も）。
 - **ライセンス**: `config/fleet.yaml` の `cost_plans` で定義（設定タブで編集）。月額 =
   `基本料 + 追加利用 − 会社負担`（会社負担は基本料＋追加利用を上限）。
   - `included`: 基本料に含まれる利用額（API 換算、ドル）。空なら「基本料内で賄われる」とみなし追加利用 0。
@@ -2483,7 +2484,10 @@ def costs_summary(month: str = "") -> dict:
                           "note": str(plan.get("note") or "")})
     last_day = days_in_month if past else today.day
     days = [{"date": f"{month}-{d:02d}", "total": round(per_day.get(f"{month}-{d:02d}", 0.0), 4)} for d in range(1, last_day + 1)]
-    return {"month": month, "past": past, "months": sorted(seen, reverse=True),
+    from . import ccusage
+
+    ccusage.refresh_async()  # direct Claude Code use: rescanned in the background, the page shows the last count
+    return {"month": month, "past": past, "months": sorted(seen, reverse=True), "claude_code": ccusage.month_summary(month),
             "month_total": round(total, 4), "month_forecast": round(forecast, 2),
             "today": round(per_day.get(today.isoformat(), 0.0), 4), "month_runs": sum(runs_by_agent.values()),
             "days": days, "by_agent": {k: round(v, 4) for k, v in by_agent.items()}, "runs_by_agent": runs_by_agent,
@@ -3908,7 +3912,11 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/reminders/add":
             from . import reminders
             self._dispatch(lambda: reminders.add(str(body.get("date", "")), str(body.get("title", "")), str(body.get("link", "")),
-                                                 str(body.get("note", "")), int(body.get("lead_days", 1))))
+                                                 str(body.get("note", "")), int(body.get("lead_days", 1)), str(body.get("category") or "")))
+        elif url.path == "/api/reminders/update":
+            from . import reminders
+            self._dispatch(lambda: reminders.update(str(body.get("id", "")),
+                                                    *(None if body.get(k) is None else str(body[k]) for k in ("title", "date", "link"))))
         elif url.path == "/api/reminders/snooze":
             from . import reminders
             self._dispatch(lambda: reminders.snooze(str(body.get("id", "")), datetime.now(ZoneInfo(load_fleet().timezone)).date()))
