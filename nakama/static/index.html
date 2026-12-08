@@ -2528,9 +2528,11 @@ function wpPaintPlan() {
     ${p.rows.map((r, i) => `<tr><td>${esc(r.task)}<div class="cal-legend" style="margin:0">${esc(r.kind)} / ${esc(r.menu)}</div></td>
       <td><input class="wp-pc" data-i="${i}" value="${esc(r.content)}" style="width:100%;min-width:200px"></td>
       <td><input class="num wp-ph" data-i="${i}" value="${wpH(r.plan)}" inputmode="decimal"></td>
-      <td><button class="btn" data-wpdrop="${i}" title="この行を外す">✕</button></td></tr>`).join("")}
+      <td style="white-space:nowrap"><button class="btn btn-xs" data-wpmove="${i}:-1" title="上へ">↑</button><button class="btn btn-xs" data-wpmove="${i}:1" title="下へ">↓</button>
+        <button class="btn btn-xs" data-wpdup="${i}" title="この行をコピーして下に足す">⧉</button><button class="btn btn-xs" data-wpdrop="${i}" title="この行を外す">✕</button></td></tr>`).join("")}
     <tr class="wp-sumrow"><td colspan="2">合計（SUM）</td><td class="num" id="wp-psum-cell"></td><td></td></tr></table></div>
     <div class="row" style="gap:6px;margin-top:6px"><span class="cal-legend" style="margin:0" id="wp-psum"></span>
+      <button class="btn" id="wp-psort" title="作業分類 → 大分類 → 小分類 → 作業概要 → 作業名 の順に一度で並べ替え（同じカテゴリがまとまる）">↕ カテゴリ順に並べる</button>
       <button class="btn" id="wp-pcopy">📋 貼り付け用をコピー</button><button class="btn primary" id="wp-pwrite">✍ Excel に書き込む</button></div>`;
   wpPlanSum();
 }
@@ -2586,6 +2588,22 @@ function wpPlanRows() {
     content: document.querySelector(`.wp-pc[data-i="${i}"]`)?.value ?? r.content,
     plan: parseFloat(document.querySelector(`.wp-ph[data-i="${i}"]`)?.value) || 0 }));
   return rows.filter((r, i) => !(state.wpDrop || []).includes(i));
+}
+// q196: reorder / copy the proposal rows (what is typed so far is kept; removed rows stay removed)
+function wpEditedRows() {
+  return state.wpPlan.rows.map((r, i) => ({ i, row: { ...r,
+    content: document.querySelector(`.wp-pc[data-i="${i}"]`)?.value ?? r.content,
+    plan: parseFloat(document.querySelector(`.wp-ph[data-i="${i}"]`)?.value) || 0 } })).filter(x => !(state.wpDrop || []).includes(x.i));
+}
+function wpReorder(fn) {
+  state.wpPlan.rows = fn(wpEditedRows()).map(x => x.row); state.wpDrop = []; wpPaintPlan();
+}
+const WP_KIND_ORDER = ["運用", "CR", "その他"];
+function wpSortByCategory(list) {
+  const kind = r => { const k = WP_KIND_ORDER.indexOf(r.kind); return k < 0 ? WP_KIND_ORDER.length : k; };
+  const cmp = (a, b) => String(a || "").localeCompare(String(b || ""), "ja");
+  return list.slice().sort((x, y) => kind(x.row) - kind(y.row) || cmp(x.row.major, y.row.major) || cmp(x.row.minor, y.row.minor)
+    || cmp(x.row.menu, y.row.menu) || cmp(x.row.task, y.row.task) || x.i - y.i);  // stable: equal rows keep their order
 }
 function wpPlanSum() {  // q172: live like an Excel SUM row, plus the line under the table
   const sum = wpPlanRows().reduce((a, r) => a + r.plan, 0);
@@ -2659,6 +2677,13 @@ function wpWire(main) {
     if (b.dataset.wpact) { state.wpActDate = b.dataset.wpact; document.getElementById("wp-adate").value = b.dataset.wpact; wpLoadAct();
       document.getElementById("wp-act").scrollIntoView({ block: "nearest" }); }
     else if (b.dataset.wpdrop) { state.wpDrop = [...(state.wpDrop || []), Number(b.dataset.wpdrop)]; b.closest("tr").remove(); wpPlanSum(); }
+    else if (b.dataset.wpmove) { const [i, d] = b.dataset.wpmove.split(":").map(Number);
+      wpReorder(list => { const k = list.findIndex(x => x.i === i), j = k + d; if (k < 0 || j < 0 || j >= list.length) return list;
+        const out = list.slice(); [out[k], out[j]] = [out[j], out[k]]; return out; }); }
+    else if (b.dataset.wpdup) { const i = Number(b.dataset.wpdup);
+      wpReorder(list => { const k = list.findIndex(x => x.i === i); if (k < 0) return list;
+        const out = list.slice(); out.splice(k + 1, 0, { i: -1, row: { ...list[k].row } }); return out; }); toast("行をコピーしました（内容・見込を直してください）"); }
+    else if (b.id === "wp-psort") { wpReorder(wpSortByCategory); toast("カテゴリ順に並べ替えました"); }
     else if (b.id === "wp-pcopy") { await navigator.clipboard.writeText(wpTsv(wpPlanRows())); toast(`コピーしました（Excel の B 列の空いた行に貼り付け、${wpWhoCol()} 列に作業者名）`); }
     else if (b.id === "wp-pwrite") {
       const rows = wpPlanRows();
