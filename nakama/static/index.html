@@ -1652,7 +1652,7 @@ async function quickMemo(asTask) {
   const where = (TABS.find(t => t.id === state.tab) || {}).label || state.tab;
   try {
     if (asTask === "req") { const r = await api("/api/devreq/add", { text: `[${where}] ${text}`, attachments: [] }); toast(`要望に追加しました${r && r.id ? `（${r.id}）` : ""}`); }
-    else if (asTask) { const r = await api("/api/note/add", { text: `${text}（${where}から）`, star: false }); toast(`ノートの「${r.section || "先頭"}」にタスクとして追加しました`); }
+    else if (asTask) { const r = await api("/api/note/add", { text: `${text}（${where}から）`, star: false }); markJustAdded(r, `${text}（${where}から）`); refreshAfterTaskChange(); toast(`ノートの「${r.section || "先頭"}」にタスクとして追加しました`); }
     else { await api("/api/memo", { text: `[${where}] ${text}` }); toast("メモを保存しました（Kikitori が振り分けます）"); }
     el.value = ""; loadMemos();
   } catch (e) { toast(e.message); }
@@ -2902,7 +2902,19 @@ document.addEventListener("click", ev => {
 const R_STATUS = { todo: ["未着手", "open"], urgent: ["🔥 優先対応", "urgent"], doing: ["作業中", "running"], review: ["レビュー中", "waiting"], pending: ["保留", "waiting"],
                    done: ["完了", "done"], skip: ["今月なし", "off"] };
 const SRC_ICON = { planner: ["🗂", "Planner（起票履歴）"], routine: ["🔁", "ルーティン"], note: ["📓", "手書きノート"], wbs: ["🧩", "WBS（Excel）"] };
+// q197: a task just added stays on top (highlighted) for 10 minutes instead of jumping to its sorted place
+const JUST_ADDED_MS = 10 * 60 * 1000;
+// the server stores the text with runs of whitespace collapsed (todo_note.add_item), so match it the same way
+function markJustAdded(r, text) { state.justAdded = { at: Date.now(), line: r && r.line, text: String(text || "").split(/\s+/).filter(Boolean).join(" ") }; }
+function pinJustAdded(tasks) {
+  const j = state.justAdded;
+  if (!j || Date.now() - j.at > JUST_ADDED_MS) return tasks;
+  const i = tasks.findIndex(r => r.source === "note" && (r.title === j.text || (j.line != null && r.line === j.line)));
+  if (i < 0) return tasks;
+  return [{ ...tasks[i], justAdded: true }, ...tasks.slice(0, i), ...tasks.slice(i + 1)];
+}
 function unifiedTable(d, compact = false) {
+  d = { ...d, tasks: pinJustAdded(d.tasks || []) };
   if (!d.tasks.length) return `<div class="empty">${d.current === false ? "この月の未完了タスクはありません" : "未完了のタスクはありません 🎉（すべて対応済み）"}</div>`;
   const today = d.today;
   const md = x => x ? x.slice(5).replace("-", "/").replace(/^0/, "").replace("/0", "/") : "—";
@@ -2931,7 +2943,7 @@ function unifiedTable(d, compact = false) {
       const bd = r.source === "routine" ? `${esc(r.window)}${r.bd ? `（期日 ${r.bd}営）` : ""}` : (r.bd ? `${r.bd}営` : r.source === "note" ? esc(r.section || "") : "");
       const rel = (r.related || []).map(w => ` <a href="#wbs" data-gowbs="${esc(w.id)}" data-wbsrow="0" title="関連する WBS: ${esc(w.name)}">🧩</a>`).join("");
       const tint = { urgent: "trow-urgent", doing: "trow-doing", review: "trow-review", pending: "trow-pending" }[r.status] || (done ? "trow-done" : "");
-      return `<tr class="${r.star ? "star" : ""} ${tint}"${r.source === "note" && r.depth ? " data-attach" : ""} data-note="${esc(r.key)}" data-notetitle="${esc(r.title)}" title="${esc(src)}${r.memo ? " / " + esc(r.memo) : ""}" style="cursor:pointer">
+      return `<tr class="${r.star ? "star" : ""} ${tint}${r.justAdded ? " just-added" : ""}"${r.source === "note" && r.depth ? " data-attach" : ""} data-note="${esc(r.key)}" data-notetitle="${esc(r.title)}" title="${esc(src)}${r.memo ? " / " + esc(r.memo) : ""}" style="cursor:pointer">
         <td class="src"><button class="ok-btn" data-taskstar="${i}" title="${r.star ? "★ を外す" : "★ で一番上に"}" style="border:0;padding:0 2px">${r.star ? "★" : "☆"}</button>${icon}</td>
         <td><button class="ok-btn task-st" data-taskst="${i}" title="押すと状態を変える（未着手・優先対応・作業中・レビュー中・保留）${r.source !== "routine" ? "。このアプリ上だけの記録" : ""}" style="border:0;padding:0;background:none">${pill(label, cls)}</button></td><td>${name}${rel}${compact && r.notes ? ` <span class="muted">📝${r.notes}</span>` : ""}</td>
         <td class="due pick" data-duecell="${i}" title="${r.source === "planner" ? "押すと期日を変更（このアプリ上のみ。Planner 側も直すこと！）" : r.source === "wbs" ? "押すと終了予定を変更（WBS タブの転記で Excel へ）" : "押すとカレンダーで期日を変更"}" style="${overdue ? "color:var(--bad);font-weight:600" : ""}">${esc(md(r.due))}${overdue ? " ⚠" : ""}${r.planner_due !== undefined && r.planner_due !== r.due ? `<span title="Planner 上は ${esc(r.planner_due || "期日なし")}。Planner 側も直すこと！" style="color:var(--warn,#b7791f)"> ✎</span>` : ""}${compact && r.bd ? `<span class="muted"> ${r.bd}営</span>` : ""}</td>
@@ -7431,7 +7443,8 @@ document.addEventListener("click", async ev => {
   }
   if (t.id === "nt-add") {
     const text = document.getElementById("nt-text").value, star = document.getElementById("nt-star").checked;
-    try { const r = await api("/api/note/add", { text, star }); toast(`ノートの「${r.section || "先頭"}」に追加しました`); refreshAfterTaskChange(); }
+    try { const r = await api("/api/note/add", { text, star }); markJustAdded(r, text); toast(`ノートの「${r.section || "先頭"}」に追加しました（一覧の一番上に表示）`);
+          document.getElementById("nt-text").value = ""; refreshAfterTaskChange(); }
     catch (e) { toast(e.message); }
     return;
   }
