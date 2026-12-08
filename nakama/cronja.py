@@ -28,6 +28,19 @@ def _days(dow: str) -> str:
 
 
 def describe(expr: str) -> str:
+    """Never raises: an expression it cannot read is shown as it is (the dashboard must not break on it)."""
+    try:
+        return _describe(expr)
+    except (ValueError, TypeError):
+        return expr
+
+
+def _mins(minute: str) -> str:
+    """'5' -> '05 分', '20,50' -> '20・50 分' (a list of minutes, e.g. staggered agents)."""
+    return "・".join(f"{int(m):02d}" for m in minute.split(",")) + " 分"
+
+
+def _describe(expr: str) -> str:
     try:
         minute, hour, dom, month, dow = expr.split()
     except ValueError:
@@ -38,8 +51,8 @@ def describe(expr: str) -> str:
         return f"{when} {rng}{minute[2:]} 分ごと"
     if "-" in hour and "," not in hour:
         a, b = hour.split("-")
-        return f"{when} {a}〜{b} 時の毎時 {int(minute):02d} 分"
+        return f"{when} {a}〜{b} 時の毎時 {_mins(minute)}"
     if hour == "*":
-        return f"{when} 毎時 {int(minute):02d} 分"
-    times = [f"{int(h)}:{int(minute):02d}" for h in hour.split(",")]
+        return f"{when} 毎時 {_mins(minute)}"
+    times = [f"{int(h)}:{int(m):02d}" for h in hour.split(",") for m in minute.split(",")]
     return f"{when} {' / '.join(times)}"

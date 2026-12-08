@@ -3680,13 +3680,17 @@ function pickDate(cell, value, onPick) {
   document.querySelectorAll("input.datepick").forEach(x => x.remove());
   const r = cell.getBoundingClientRect();
   const inp = document.createElement("input");
-  inp.type = "date"; inp.className = "datepick"; inp.value = value || todayIso();
+  // empty cell: start empty (the calendar still opens on today), so picking today is a change too
+  inp.type = "date"; inp.className = "datepick"; inp.value = value || "";
   Object.assign(inp.style, { position: "fixed", left: r.left + "px", top: r.top + "px", width: Math.max(r.width, 150) + "px",
                              height: r.height + "px", zIndex: 50, opacity: "0.01" });
   document.body.appendChild(inp);
-  const done = () => setTimeout(() => inp.remove(), 0);
-  inp.addEventListener("change", () => { if (inp.value) onPick(inp.value); done(); });
-  inp.addEventListener("blur", done);
+  let picked = false;
+  const pick = () => { if (picked || !inp.value || inp.value === value) return; picked = true; onPick(inp.value); setTimeout(() => inp.remove(), 0); };
+  inp.addEventListener("change", pick);
+  inp.addEventListener("input", pick);
+  // opening the calendar can blur the field: keep it a while so the choice still arrives, then tidy up
+  inp.addEventListener("blur", () => setTimeout(() => { pick(); if (document.activeElement !== inp) inp.remove(); }, 400));
   inp.focus();
   try { inp.showPicker(); } catch { inp.style.opacity = "1"; }  // older browsers: show the field itself
 }
