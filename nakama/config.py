@@ -99,6 +99,7 @@ class Fleet:
     claude_code: dict[str, Any] = field(default_factory=dict)  # direct Claude Code use on the costs page (ccusage.py)
     teams_inbox: dict[str, Any] = field(default_factory=dict)  # Teams messages via Power Automate -> 受信 (work/teamsmsg.py)
     outlook: dict[str, Any] = field(default_factory=dict)  # classic Outlook -> mail inbox (work/outlookmail.py; off by default)
+    mtg: dict[str, Any] = field(default_factory=dict)  # MTG Tracker shown in a Personal tab (off by default; nakama/personal/mtg.py)
     sysmon: dict[str, Any] = field(default_factory=dict)  # NAS metrics + service list card on the Personal home (off by default; nakama/sysmon.py)
     devreq: dict[str, Any] = field(default_factory=dict)  # 要望 tab: triage (requirements by Claude, off by default)
     private_mcp: dict[str, Any] = field(default_factory=dict)  # private Gmail/Calendar cards (off by default; nakama/personal/private_mcp.py)
@@ -183,6 +184,7 @@ def load_fleet(path: Path | None = None) -> Fleet:
         rongo=raw.get("rongo") or {},
         kaji=raw.get("kaji") or {},
         sysmon=raw.get("sysmon") or {},
+        mtg=raw.get("mtg") or {},
         devreq=raw.get("devreq") or {},
         improve=raw.get("improve") or {},
         intake=raw.get("intake") or {},

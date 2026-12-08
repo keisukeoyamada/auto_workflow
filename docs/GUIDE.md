@@ -369,6 +369,21 @@ Personal スペースのホーム（「概要」タブ）には、使う人ご�
 - 個人データは `workspace/` の下（Git 対象外）に置かれます。設定ファイル `config/fleet.yaml` もコミットされません。
 - 新しい機能を足すときは、コードを `nakama/<スペース>/` に置き、画面の `TABS` に `feature: "<機能名>"` を付けたタブを追加して、そのスペースのグループ（`g-personal` / `g-family` など）に並べます。サーバー側は `nakama/spaces.py` の `FEATURE_SPACE` に機能名とスペースを足します。
 
+#### MTG Tracker（`mtg`）
+
+Personal の「ホーム」に **MTG** タブを足し、NAS で別に動かしている MTG Tracker をこの画面の中（iframe）で開きます。オーナーだけに出ます（家族のログインにはタブも URL も出ません。`/api/mtg` は 403）。nakama は中身を中継せず、ブラウザが直接 MTG Tracker を読みます。
+
+```yaml
+# config/fleet.yaml
+mtg:
+  enabled: true
+  url: "https://<NAS名>.<tailnet名>.ts.net:8443/"
+```
+
+- URL は **https** にしてください。https で開いた nakama の中に http のページは表示できません（ブラウザが mixed content として止めます。そのときは「新しいタブで開く」だけ出ます）。
+- MTG Tracker を https で出すには、NAS で `sudo /var/packages/Tailscale/target/bin/tailscale serve --bg --https=8443 http://127.0.0.1:8088`（443 は DSM が使っているので 8443）。自分の端末（NAS 本体の Tailscale）からだけ届き、家族用の `family` 端末からは届きません。
+- MTG Tracker にはログインがありません。守っているのは Tailscale だけなので、家族用の入口（home-gateway）には足さないでください。
+
 #### NAS の状態（`sysmon`）
 
 Personal の「概要」に、NAS の CPU・メモリ・ディスク・LAN（上り/下り）のグラフと、NAS で動かしているサービスのリンク一覧を出します（オーナーだけ。家族のログインには出ません）。`fleet.yaml` に `sysmon: {enabled: true}` を書くと有効になり、`interval`（採取間隔の秒）・`disks`・`net_interface`・`proc_root` で調整できます（`config/fleet.example.yaml` 参照）。値は標準ライブラリで `/proc` から取り、メモリ上に直近の履歴だけ保持します。Docker のままではコンテナ自身の値になるため、`compose.override.example.yaml` のとおり `/proc` と `/` を読み取り専用でマウントして `proc_root` / `disks` を指定してください。サービスは `config/services.json`（Git 対象外。`config/services.example.json` が見本）に `name` / `description` / `url` / `check`（`host:port`。入れると稼働中/停止を表示）を書きます。登録に誤りがある行は「不明」になり、画面全体は壊れません。docker.sock は使いません。

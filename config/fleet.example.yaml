@@ -338,6 +338,12 @@ agents:
 #       color: pink
 #   model: claude-opus-5-5     # 写真の読み取りに使うモデル（手書きなので既定は Opus）
 
+# MTG タブ（Personal のホーム）: NAS で動かす MTG Tracker をこの画面の中で開く。オーナーだけに表示
+# url は https に（http は https で開いた画面の中に表示できない）。docs/GUIDE.md「MTG Tracker」
+# mtg:
+#   enabled: true
+#   url: "https://<NAS名>.<tailnet名>.ts.net:8443/"
+
 # NAS の状態（Personal の概要）: CPU・メモリ・ディスク・LAN のグラフと、NAS で動かすサービス一覧。オーナーだけに表示
 # サービスは config/services.json に書く（Git 対象外。config/services.example.json を参照）
 # sysmon:
