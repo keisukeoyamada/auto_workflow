@@ -380,6 +380,7 @@ def overview(samples: bool = True) -> dict:
         agents.append({
             "name": spec.name, "model": spec.model, "effort": spec.effort,
             "schedule": spec.schedule, "enabled": spec.enabled,
+            "space": "personal" if spec.environment == "private" else "work",
             "schedule_ja": [cronja.describe(e) for e in spec.schedule],
             "advisor": bool(spec.advisor),
             "last_success": last.astimezone(tz).isoformat(timespec="minutes") if last else None,
@@ -4209,6 +4210,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/morning/run":  # owner only: make today's summary now (background)
             from .personal import morning
             self._dispatch(morning.start)
+        elif url.path == "/api/morning/check":  # owner only: one agent's 毎朝のチェック now, as a question thread
+            from .personal import morning
+            self._dispatch(lambda: morning.check_now(str(body.get("name", ""))))
         elif url.path.startswith("/api/house/"):
             from .family import house
             me = self._me()

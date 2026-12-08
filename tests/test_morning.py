@@ -124,3 +124,20 @@ def test_mtg_digest_picks_the_facts(tracker):
 
 def test_mtg_digest_without_the_tracker(tmp_path):
     assert "NAKAMA_MTG_DIR" in mtgdigest.digest(date(2026, 12, 9), tmp_path / "nope")["error"]
+
+
+def test_check_now_asks_the_agent_its_morning_check(box, monkeypatch):
+    from nakama import agentdesk
+    seen = {}
+    monkeypatch.setattr(agentdesk, "ask", lambda name, text: seen.update(name=name, text=text) or {"id": "a1"})
+    assert morning.check_now("kabu") == {"id": "a1"}
+    assert seen["name"] == "kabu" and "毎朝のチェック" in seen["text"] and "決算" in seen["text"]
+
+
+def test_personal_diagram_draws_only_personal_agents():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "nakama" / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'const mine = o.agents.filter(a => (a.space || "work") === space)' in html
+    assert 'flowSvg(o, { space: "personal", flow: PFLOW' in html and 'runAttr: "data-prun"' in html
+    from nakama import ui
+    assert all(a["space"] in ("work", "personal") for a in ui.overview()["agents"])

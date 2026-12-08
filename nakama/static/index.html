@@ -1599,9 +1599,21 @@ const FLOW = [
   { name: "kihyo", src: "議事メモ", to: "planner" },
   { name: "coordinator", src: "変更依頼", q: "coordinator", to: "agents" },
 ];
-function flowSvg(o) {
-  const byName = Object.fromEntries(o.agents.map(a => [a.name, a]));
-  const flow = FLOW.filter(f => byName[f.name]).concat(o.agents.filter(a => !FLOW.some(f => f.name === a.name)).map(a => ({ name: a.name, src: "", to: "you" })));
+// Personal: the morning summary (kabu / kakei / gakusha -> asa -> the Personal home) and the on-demand agents.
+const PFLOW = [
+  { name: "kabu", src: "朝・質問", to: "asa" },
+  { name: "kakei", src: "朝・質問", to: "asa" },
+  { name: "gakusha", src: "朝・質問", to: "asa" },
+  { name: "asa", src: "毎朝", to: "phome" },
+  { name: "gurume", src: "質問", to: "you" },
+  { name: "research", src: "依頼", to: "web" },
+];
+const PSINKS = { phome: { label: "ホーム", sub: "今朝のサマリー" }, you: { label: "あなた", sub: "回答" }, web: { label: "Web", sub: "検索・出典" } };
+function flowSvg(o, opt = {}) {
+  const space = opt.space || "work", FL = opt.flow || FLOW;
+  const mine = o.agents.filter(a => (a.space || "work") === space);   // each space draws its own agents
+  const byName = Object.fromEntries(mine.map(a => [a.name, a]));
+  const flow = FL.filter(f => byName[f.name]).concat(mine.filter(a => !FL.some(f => f.name === a.name)).map(a => ({ name: a.name, src: "", to: "you" })));
   const W = 420, rowH = 46, top = 14, H = top * 2 + rowH * flow.length;
   const ax = 128, aw = 150, sx = 318, sw = 96;  // agent column / sink column
   const q = o.queues || {};
@@ -1609,7 +1621,7 @@ function flowSvg(o) {
   const sinks = {
     you: { label: "あなた", sub: `下書き ${q.you_drafts || 0}・要対応 ${q.you_actions || 0}`, wait: youWait > 0 },
     crm: { label: "CRM", sub: "商談の更新" }, planner: { label: "Planner", sub: "PA 経由" },
-    agents: { label: "全エージェント", sub: "指示を更新" },
+    agents: { label: "全エージェント", sub: "指示を更新" }, ...(opt.sinks || {}),
   };
   const rowOf = Object.fromEntries(flow.map((f, i) => [f.name, i]));
   const used = [...new Set(flow.map(f => f.to).filter(k => !(k in rowOf)))];  // agent->agent edges need no sink
@@ -1631,7 +1643,8 @@ function flowSvg(o) {
     const wait = f.q ? (q[f.q] || 0) : 0;
     const err = a.last_run && a.last_run.error;
     const cls = a.running ? "run" : err ? "err" : a.enabled ? "" : "off";
-    const status = a.running ? "実行中" : err ? "前回エラー" : !a.enabled ? "無効" : a.last_success ? "最終 " + a.last_success.slice(11, 16) : "未実行";
+    const status = a.running ? "実行中" : err ? "前回エラー" : !a.enabled ? "無効" : opt.status ? opt.status(a, f)
+      : a.last_success ? "最終 " + a.last_success.slice(11, 16) : "未実行";
     // input label + edge into the agent (amber when work is waiting)
     if (f.src) {
       srcs += `<text x="4" y="${y + 4}" class="sub">${esc(f.src)}</text>`;
@@ -1649,7 +1662,7 @@ function flowSvg(o) {
       <rect x="${ax}" y="${y - 18}" width="${aw}" height="36" rx="9"/>
       <circle cx="${ax + 12}" cy="${y}" r="4.5" fill="${cls === "err" ? "var(--bad)" : cls === "run" ? "var(--accent)" : cls === "off" ? "var(--muted)" : "var(--ok)"}"/>
       <text x="${ax + 22}" y="${y - 2}">${esc(f.name)}</text><text x="${ax + 22}" y="${y + 12}" class="sub">${esc(status)}</text>
-      <g class="play" data-run="${esc(f.name)}"><title>${esc(f.name)} を今すぐ実行</title>
+      <g class="play" ${opt.runAttr || "data-run"}="${esc(f.name)}"><title>${esc(f.name)} を今すぐ実行</title>
         <circle cx="${ax + aw - 16}" cy="${y}" r="11"/><path d="M${ax + aw - 20} ${y - 6} L${ax + aw - 10} ${y} L${ax + aw - 20} ${y + 6} Z"/></g></g>`;
   });
   const sinkSvg = used.map(k => { const sk = sinks[k] || { label: k, sub: "" }, y = sinkY[k];
@@ -2893,7 +2906,12 @@ function renderPersonal() {
   const o = state.overview || {}, f = o.features || {};
   const on = TABS.filter(t => t.feature && f[t.feature]);
   askPark();
+  const pAgents = (o.agents || []).filter(a => a.space === "personal");
   document.getElementById("main").innerHTML = (f.morning && !GUEST_TABS.length ? '<div id="morning-card"></div>' : "")
+    + (pAgents.length && !GUEST_TABS.length ? `<div class="card pflow"><h2>🤖 エージェント <button class="btn right" data-tab="agents">一覧・質問</button></h2>
+      ${flowSvg(o, { space: "personal", flow: PFLOW, sinks: PSINKS, runAttr: "data-prun",
+        status: a => a.name === "asa" ? "毎朝のサマリー" : a.schedule_ja.length ? a.schedule_ja[0] : a.name === "research" ? "依頼で動く" : "朝のチェック・質問" })}
+      <div class="cal-legend" id="pflow-when">${f.morning ? "asa は毎朝のサマリーで kabu・kakei・gakusha に朝のチェックを頼みます（▶ でいつでも）" : "fleet.yaml の morning を有効にすると、毎朝 asa がまとめます"}</div></div>` : "")
     + (GUEST_TABS.length ? "" : homeCoreHtml(o, true)) + `<div class="card"><h2>Personal</h2>
     <div class="md">Personal スペースのホームです。config/fleet.yaml で機能を有効にすると、ここにタブが増えます（家事・クレジット精算は Family スペース）。</div>
     ${on.length ? `<div class="row" style="margin-top:10px">${on.map(t => `<button class="btn" data-tab="${t.id}">${esc(t.label)}</button>`).join("")}</div>`
@@ -2907,6 +2925,18 @@ function renderPersonal() {
   loadPrivateMcp();
   if (f.sysmon && !GUEST_TABS.length) loadSysmon(); else smStop();
   if (f.morning && !GUEST_TABS.length) loadMorning();
+  const pf = document.querySelector("#main .pflow");
+  if (pf) pf.onclick = async e => {   // ▶: asa = make the summary now; the others = their morning check as a question
+    const g = e.target.closest("[data-prun]"); if (!g) return;
+    const name = g.getAttribute("data-prun");
+    if (name === "research" || name === "gurume") { state.agentSel = name; location.hash = "agents"; return; }  // no morning check: ask them
+    if (!confirm(`${name} を今すぐ実行しますか？（API 利用 / サブスク枠を消費します）`)) return;
+    try {
+      if (name === "asa") { await api("/api/morning/run", {}); toast("asa がまとめ始めました（1〜3 分）"); loadMorning(); return; }
+      const t = await api("/api/morning/check", { name });
+      state.agentSel = name; state.agentAsk[name] = t.id; location.hash = "agents"; toast(`${name} の朝のチェックを始めました`);
+    } catch (er) { toast(er.message); }
+  };
 }
 
 // ---------- 今朝のサマリー (asa, Personal home top): the curated summary; each agent's own answer folded below ----------

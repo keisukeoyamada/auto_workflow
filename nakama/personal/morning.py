@@ -201,6 +201,14 @@ def start() -> dict[str, Any]:
     return view()
 
 
+def check_now(name: str) -> dict[str, Any]:
+    """One agent's morning check right away (the ▶ on the Personal diagram): a normal question thread on the エージェント tab."""
+    from .. import agentdesk
+    fleet = load_fleet()
+    today = datetime.now(ZoneInfo(fleet.timezone)).date()
+    return agentdesk.ask(name, daily_prompt(name, today))
+
+
 def latest() -> dict[str, Any]:
     files = sorted(DIR.glob("[0-9]*.json")) if DIR.is_dir() else []
     for f in reversed(files):
