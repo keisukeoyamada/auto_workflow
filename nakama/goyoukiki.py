@@ -23,7 +23,7 @@ DIR = WORKSPACE_DIR / "goyoukiki"
 NOTES = DIR / "notes.jsonl"   # every memo heard + what was done with it
 SHARED = DIR / "shared.md"    # what every agent reads
 SHARED_LINES = 60             # newest lines given to the agents
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-opus-5-5"  # Work: Opus by default
 _lock = threading.Lock()
 
 SYSTEM_PROMPT = """あなたは「御用聞き」です。オーナーが書いたメモを読み、システム（複数の AI エージェントと業務アプリ）に

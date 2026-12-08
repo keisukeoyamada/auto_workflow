@@ -34,7 +34,7 @@ LEARN_STATE = MAIL_DIR / "learned_state.json"  # how many feedback events the ru
 MONITOR = MAIL_DIR / "monitor_kinds.json"      # alert kind -> summary, occurrences, memos
 BURST = 5            # this many of one kind within an hour = a burst (highlighted)
 KIND_SUMMARIES = 15  # Claude summaries of new alert kinds per run (the first import can bring dozens of kinds)
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = "claude-opus-5-5"  # Work: Opus by default
 LEARN_EVERY = 5      # rewrite the learned rules after this many new feedback events
 EXAMPLES = 8         # latest raw feedback events shown to Claude next to the rules
 BODY_MAX = 8000
