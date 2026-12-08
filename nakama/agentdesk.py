@@ -7,10 +7,11 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from . import cronja
-from .config import AGENTS_DIR, KNOWLEDGE_DIR, WORKSPACE_DIR, load_fleet
+from .config import AGENTS_DIR, CONFIG_DIR, KNOWLEDGE_DIR, WORKSPACE_DIR, AgentSpec, _load_yaml, load_fleet
 from .state import last_success
 
 GOURMET = "gurume"
@@ -101,12 +102,57 @@ def _head(spec) -> dict[str, Any]:
             "role": _role(_read(AGENTS_DIR / spec.name / "AGENT.md")), "model": spec.model}
 
 
+EXAMPLE_FLEET = CONFIG_DIR / "fleet.example.yaml"
+
+
+def _example_agents() -> dict[str, dict]:
+    try:
+        return _load_yaml(EXAMPLE_FLEET).get("agents") or {}
+    except Exception:  # noqa: BLE001 - no example: only the fleet's own agents are shown
+        return {}
+
+
+def _stub(name: str) -> AgentSpec:
+    """An agent that exists in agents/ but not in this machine's fleet.yaml (shown greyed; the example gives its defaults)."""
+    raw = {k: v for k, v in (_example_agents().get(name) or {}).items() if k in AgentSpec.__dataclass_fields__ and k != "name"}
+    raw.setdefault("model", "claude-sonnet-5-5")
+    return AgentSpec(name=name, **{**raw, "enabled": False})
+
+
+def _known() -> list[tuple[AgentSpec, bool]]:
+    """Every agent: the fleet's own (in its order), then the ones with instructions here that this machine does not run."""
+    fleet = load_fleet().agents
+    rows = [(s, True) for s in fleet.values()]
+    names = list(_example_agents()) + sorted(p.parent.name for p in AGENTS_DIR.glob("*/AGENT.md"))
+    for n in dict.fromkeys(names):
+        if n not in fleet and not n.startswith("_") and (AGENTS_DIR / n / "AGENT.md").exists():
+            rows.append((_stub(n), False))
+    return rows
+
+
+def relations() -> list[dict[str, str]]:
+    """Who works with whom: hand-offs (can_call) and Coordinator tuning another agent's LOCAL.md."""
+    fleet = load_fleet().agents
+    edges = [{"from": n, "to": c, "kind": "call"} for n, s in fleet.items() for c in s.can_call if c in fleet]
+    if COORDINATOR in fleet:
+        edges += [{"from": COORDINATOR, "to": n, "kind": "tune"} for n in fleet if n != COORDINATOR and coordinator_can_edit(n)]
+    return edges
+
+
 def listing() -> dict[str, Any]:
-    return {"agents": [_head(s) for s in load_fleet().agents.values()]}
+    return {"agents": [_head(s) | {"in_fleet": ok} for s, ok in _known()], "relations": relations()}
 
 
 def detail(name: str) -> dict[str, Any]:
-    spec = _spec(name)
+    known = {s.name: (s, ok) for s, ok in _known()}
+    if name not in known:
+        raise AgentError("そのエージェントはいません")
+    spec, in_fleet = known[name]
+    if not in_fleet:  # not set up on this machine: what it would be, and how to turn it on
+        return _head(spec) | {"in_fleet": False, "schedule": spec.schedule, "schedule_ja": [cronja.describe(e) for e in spec.schedule],
+                              "last_success": "", "instructions": _read(AGENTS_DIR / name / "AGENT.md"),
+                              "local": _read(AGENTS_DIR / name / "LOCAL.md"), "reports": [], "shops": False,
+                              "can_call": list(spec.can_call), "called_by": [], "web": spec.web, "coordinator_ok": False}
     last = last_success(name)
     rdir = WORKSPACE_DIR / "reports"
     reports = sorted((p.name for p in rdir.glob(f"*-{name}.md")), reverse=True)[:5] if rdir.is_dir() else []
@@ -115,7 +161,82 @@ def detail(name: str) -> dict[str, Any]:
         "last_success": last.isoformat(timespec="minutes") if last else "",
         "instructions": _read(AGENTS_DIR / name / "AGENT.md"), "local": _read(AGENTS_DIR / name / "LOCAL.md"),
         "reports": reports, "shops": name == GOURMET,
-        "can_call": callable_agents(name), "web": spec.web, "coordinator_ok": coordinator_can_edit(name)}
+        "can_call": callable_agents(name), "web": spec.web, "coordinator_ok": coordinator_can_edit(name), "in_fleet": True,
+        "called_by": [n for n, s in load_fleet().agents.items() if name in s.can_call]}
+
+
+# ---------- turning an agent on / off from the screen (a line edit of fleet.yaml that keeps its comments) ----------
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _agents_region(lines: list[str]) -> tuple[int, int, int]:
+    """(index of `agents:`, end of its block, indent of its children); -1 when there is no agents: block."""
+    start = next((i for i, ln in enumerate(lines) if re.match(r"^agents:\s*(#.*)?$", ln)), -1)
+    if start < 0:
+        return -1, len(lines), 2
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip() and _indent(lines[i]) == 0), len(lines))
+    child = next((_indent(ln) for ln in lines[start + 1:end] if ln.strip() and not ln.lstrip().startswith("#")), 2)
+    return start, end, child
+
+
+def _agent_block(lines: list[str], name: str) -> tuple[int, int, int]:
+    """(header index, end index, child indent) of one agent's block, or (-1, -1, child) when it is not there."""
+    start, end, child = _agents_region(lines)
+    for i in range(start + 1, end):
+        if _indent(lines[i]) == child and re.match(rf"^\s*{re.escape(name)}:", lines[i]):
+            if "{" in lines[i]:
+                raise ValueError(f"{name} は 1 行の書き方（{{...}}）なので、設定タブで手で書き換えてください")
+            stop = next((j for j in range(i + 1, end) if lines[j].strip() and _indent(lines[j]) <= child), end)
+            while stop > i + 1 and not lines[stop - 1].strip():
+                stop -= 1
+            return i, stop, child
+    return -1, -1, child
+
+
+def _set_enabled_in_block(block: list[str], on: bool) -> list[str]:
+    value = "true" if on else "false"
+    for k, ln in enumerate(block[1:], 1):
+        m = re.match(r"^(\s+enabled:\s*)(\S+)(.*)$", ln)
+        if m and _indent(ln) > _indent(block[0]):
+            block[k] = f"{m.group(1)}{value}{m.group(3)}"
+            return block
+    inner = next((_indent(ln) for ln in block[1:] if ln.strip()), _indent(block[0]) + 2)
+    return [block[0], " " * inner + f"enabled: {value}"] + block[1:]
+
+
+def fleet_with_enabled(text: str, name: str, on: bool, example: str = "") -> str:
+    """fleet.yaml text with agents.<name>.enabled set; an agent not in it is copied in from the example (comments kept)."""
+    lines = text.split("\n")
+    head, stop, child = _agent_block(lines, name)
+    if head >= 0:
+        lines[head:stop] = _set_enabled_in_block(lines[head:stop], on)
+        return "\n".join(lines)
+    if not on:
+        return text  # not there = already off
+    ex = example.split("\n")
+    eh, es, ec = _agent_block(ex, name)
+    if eh < 0:
+        raise ValueError(f"{name} の設定例が config/fleet.example.yaml にありません。設定タブで fleet.yaml に書いてください")
+    block = [(" " * (child + _indent(ln) - ec) + ln.lstrip(" ")) if ln.strip() else ln for ln in ex[eh:es]]
+    block = _set_enabled_in_block(block, True)
+    start, _, _ = _agents_region(lines)
+    if start < 0:
+        return text.rstrip("\n") + "\n\nagents:\n" + "\n".join(block) + "\n"
+    lines[start + 1:start + 1] = block
+    return "\n".join(lines)
+
+
+def enable_text(name: str, on: bool) -> str:
+    """The new fleet.yaml text (the caller saves it through the settings editor: validation + backup)."""
+    if not (AGENTS_DIR / name / "AGENT.md").exists():
+        raise AgentError("そのエージェントはいません")
+    fleet = CONFIG_DIR / "fleet.yaml"
+    if not fleet.exists():
+        raise ValueError("config/fleet.yaml がありません（python -m nakama init で作ってください）")
+    example = EXAMPLE_FLEET.read_text(encoding="utf-8") if EXAMPLE_FLEET.exists() else ""
+    return fleet_with_enabled(fleet.read_text(encoding="utf-8"), name, on, example)
 
 
 def coordinator_can_edit(name: str) -> bool:

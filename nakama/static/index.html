@@ -540,7 +540,11 @@ __NAKAMA_ICON_HEAD__
   .agface { width: 30px; height: 30px; flex: none; }
   .ag-grid { display: flex; flex-wrap: wrap; gap: 8px; }
   .ag-btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; }
-  .ag-btn.sel { outline: 2px solid var(--accent); } .ag-btn.off { opacity: .55; }
+  .ag-btn.sel { outline: 2px solid var(--accent); } .ag-btn.off { opacity: .5; filter: grayscale(1); } .ag-btn.off.sel { opacity: .8; }
+  .ag-why { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 0 5px; }
+  .ag-rel { margin-top: 10px; } .ag-rel summary { cursor: pointer; }
+  .ag-edge { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 6px; font-size: 13px; }
+  .ag-mini svg { width: 20px; height: 20px; vertical-align: middle; } .ag-arrow { color: var(--muted); font-size: 12px; }
   .ag-pre { white-space: pre-wrap; max-height: 320px; overflow: auto; font-size: 12px; background: var(--panel2, rgba(127,127,127,.12)); padding: 8px; border-radius: 8px; }
   .ask-list button.linkish { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 2px 0; text-align: left; font: inherit; }
   /* kaji: the chore whiteboard (rows = chores, columns = Mon..Sun + Done), drawn like the real board */
@@ -1155,7 +1159,7 @@ const TABS = [
   { id: "workplan", label: "稼働予定/実績", desc: "共有の作業実績 Excel の自分の行: 今日の予定（前日をもとに）・実績（勤怠の実働に合わせた案）・差異・タスク別の集計。OK で Excel に書き込み、または貼り付け用をコピー。" },
   { id: "pay", label: "給与", desc: "勤務表の残業から、残業代の見込み（実績分・予測込み）を月ごとに。" },
   { id: "askai", label: "調べ物", desc: "ホームの「AI に聞く」で保存したもの。開いて続けて質問（深掘り）できる。Family では家族に見せるかを選べる。" },
-  { id: "agents", label: "エージェント", desc: "fleet.yaml にいるエージェントの一覧。押すと役割・スケジュール・指示を確認でき、そのエージェントに質問できる（読み取り専用）。グルメにはお店リストの編集もある。ウェブ検索はリサーチエージェント（research）が担当し、can_call に research を持つエージェント（グルメなど）が必要なときだけ依頼する。オーナー専用。" },
+  { id: "agents", label: "エージェント", desc: "エージェントの一覧。この画面で動いているものが上、使っていない・ほかのスペースのものはグレーで下（押して「有効にする」で fleet.yaml に書き込み）。「つながり」で誰が誰に依頼するかを表示。押すと役割・スケジュール・指示・追加指示（LOCAL.md の編集）と質問欄。グルメにはお店リストの編集もある。ウェブ検索はリサーチエージェント（research）が担当し、can_call に research を持つエージェント（グルメなど）が必要なときだけ依頼する。オーナー専用。" },
   { id: "fhome", label: "ホーム", desc: "家族のホーム。AI に聞く欄と、家事・クレジット精算への入口。" },
   { id: "personal", label: "概要", desc: "個人用の機能の置き場所。fleet.yaml で有効にした機能がここに並ぶ。" },
   { id: "credit", label: "クレジット精算", feature: "credit", desc: "カード明細の CSV を取り込み、行ごとに誰が負担するかを振り分けて、各自と共同からの入金額を出す（fleet.yaml の credit で有効化）。" },
@@ -4744,12 +4748,29 @@ async function renderAgents() {
   const main = document.getElementById("main"), space = curSpace();
   let l; try { l = await api("/api/agents"); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (state.tab !== "agents") return;
-  const rows = l.agents.filter(a => a.space === space);   // Work shows the work agents, Personal the private ones
-  if (!rows.some(a => a.name === state.agentSel)) state.agentSel = (rows[0] || {}).name || "";
+  // working here = this screen's space + set up + on; everything else (other space, off, not set up) is greyed below
+  const on = a => a.space === space && a.in_fleet && a.enabled;
+  const rows = l.agents.filter(on), rest = l.agents.filter(a => !on(a));
+  if (!l.agents.some(a => a.name === state.agentSel)) state.agentSel = (rows[0] || {}).name || "";
+  const SPACE = { work: "Work", personal: "Personal" };
+  const btn = a => `<button class="btn ag-btn ${a.name === state.agentSel ? "sel" : ""} ${on(a) ? "" : "off"}" data-agent="${esc(a.name)}"
+      title="${esc(a.role)}${on(a) ? "" : `（${!a.in_fleet ? "このマシンでは未設定" : !a.enabled ? "停止中" : SPACE[a.space] + " のエージェント"}）`}">${a.icon}${esc(a.name)}${
+      on(a) ? "" : `<span class="ag-why">${!a.in_fleet ? "未設定" : !a.enabled ? "停止中" : esc(SPACE[a.space] || a.space)}</span>`}</button>`;
+  const face = n => { const a = l.agents.find(x => x.name === n); return a ? `<span class="ag-mini">${a.icon}</span>${esc(n)}` : esc(n); };
+  const calls = l.relations.filter(r => r.kind === "call"), tunes = l.relations.filter(r => r.kind === "tune");
+  const rel = calls.length || tunes.length ? `<details class="ag-rel" ${state.agentRelOpen ? "open" : ""}><summary><b>🔗 つながり</b>
+      <span class="cal-legend" style="margin:0;font-weight:400">（依頼 ${calls.length} 本・Coordinator の調整 ${tunes.length} 体）</span></summary>
+      ${calls.map(r => `<div class="ag-edge">${face(r.from)} <span class="ag-arrow">→ 依頼 →</span> ${face(r.to)}</div>`).join("")}
+      ${tunes.length ? `<div class="ag-edge">${face("coordinator")} <span class="ag-arrow">→ LOCAL.md を調整 →</span> ${tunes.map(r => face(r.to)).join("　")}</div>` : ""}
+    </details>` : "";
   main.innerHTML = `<div class="card"><h2>🤖 エージェント</h2>
-    <div class="ag-grid">${rows.map(a => `<button class="btn ag-btn ${a.name === state.agentSel ? "sel" : ""} ${a.enabled ? "" : "off"}" data-agent="${esc(a.name)}" title="${esc(a.role)}">${a.icon}${esc(a.name)}</button>`).join("") || '<div class="empty">この画面のエージェントはいません（config/fleet.yaml）。</div>'}</div></div>
+    <div class="ag-grid">${rows.map(btn).join("") || '<div class="empty">この画面で動いているエージェントはいません。下のグレーから選んで有効にできます。</div>'}</div>
+    ${rest.length ? `<div class="cal-legend" style="margin:10px 0 4px">使っていない・ほかのスペースのエージェント（押すと詳細。そこから有効にできます）</div>
+      <div class="ag-grid">${rest.map(btn).join("")}</div>` : ""}
+    ${rel}</div>
     <div id="ag-detail"></div>`;
-  main.querySelector(".ag-grid").onclick = e => { const b = e.target.closest("[data-agent]"); if (b) { state.agentSel = b.dataset.agent; renderAgents(); } };
+  main.querySelectorAll(".ag-grid").forEach(g => g.onclick = e => { const b = e.target.closest("[data-agent]"); if (b) { state.agentSel = b.dataset.agent; renderAgents(); } });
+  const rd = main.querySelector(".ag-rel"); if (rd) rd.ontoggle = () => { state.agentRelOpen = rd.open; };
   if (state.agentSel) agentDetail(state.agentSel);
 }
 async function agentDetail(name) {
@@ -4757,26 +4778,28 @@ async function agentDetail(name) {
   let d; try { d = await api("/api/agents/detail?name=" + encodeURIComponent(name)); } catch (e) { host.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (!host.isConnected || state.agentSel !== name) return;
   host.innerHTML = `<div class="card"><div class="nhead"><h2 style="margin:0;display:flex;align-items:center;gap:8px">${d.icon}${esc(d.name)}</h2>
-      <span class="pill ${d.enabled ? "ok" : ""}">${d.enabled ? "有効" : "停止中"}</span><span class="pill">${esc(d.model)}</span></div>
+      <span class="pill ${d.enabled ? "ok" : ""}">${!d.in_fleet ? "未設定" : d.enabled ? "有効" : "停止中"}</span><span class="pill">${esc({ work: "Work", personal: "Personal" }[d.space] || d.space)}</span><span class="pill">${esc(d.model)}</span>
+      <button class="btn ${d.enabled ? "" : "primary"} right" id="ag-toggle">${d.enabled ? "⏸ 停止する" : "▶ 有効にする"}</button></div>
     <p>${esc(d.role)}</p>
     <div class="cal-legend">スケジュール: ${d.schedule_ja.length ? d.schedule_ja.map(esc).join(" / ") : "自動実行なし（画面から呼び出し）"}　最終実行: ${d.last_success ? esc(d.last_success.replace("T", " ")) : "—"}</div>
+    ${d.can_call.length || d.called_by.length ? `<div class="cal-legend">🔗 ${d.can_call.length ? "依頼できる相手: " + d.can_call.map(esc).join("、") : ""}${
+      d.can_call.length && d.called_by.length ? "　" : ""}${d.called_by.length ? "依頼してくる相手: " + d.called_by.map(esc).join("、") : ""}</div>` : ""}
     ${d.reports.length ? `<div class="cal-legend">直近のレポート: ${d.reports.map(esc).join("、")}　<button class="linkish" data-tab="reports">レポートを開く</button></div>` : ""}
     <details style="margin-top:6px"><summary>指示を見る（読み取りのみ）</summary><div class="ag-pre">${esc(d.instructions)}${d.local ? "\n\n--- 個別チューニング ---\n" + esc(d.local) : ""}</div>
       <div class="cal-legend">編集は <button class="linkish" data-tab="settings">設定</button> から。</div></details></div>
-    <div class="card"><h2>💬 ${esc(d.name)} に質問</h2>
-      <div class="cal-legend">指示とナレッジを前提に 1 回だけ答えます（ファイルは変わりません）。${d.can_call.length ? "ウェブ検索は必要なときだけ " + d.can_call.map(esc).join("、") + " に自動で依頼し、結果はこのエージェントが解釈して返します（依頼は 1 回の質問で最大 2 回）。" : d.web ? "検索はこのリサーチエージェントが担当します（出典 URL 付き）。" : "ほかのエージェントは実行されません。"}</div>
-      <div class="ask-in" style="margin-top:6px"><textarea id="ag-text" placeholder="${d.shops ? "例: 4 人で歓送迎会、渋谷周辺（人数・場面・エリア・予算・好み）" : "質問を書く"}（Ctrl+Enter で送信）"></textarea>
-        <div style="display:flex;flex-direction:column;gap:4px">${askModelSelect("ag-model")}<button class="btn primary" id="ag-go">聞く</button></div></div>
-      <div id="ag-thread" style="margin-top:6px"></div></div>
     <div class="card"><h2>📝 ${esc(d.name)} への追加指示（LOCAL.md）</h2>
       <div class="cal-legend">このマシンだけの個別チューニング（Git には入らない）。AGENT.md より優先され、ほかのエージェントから呼ばれたときにも効きます。保存前の版は自動でバックアップ。</div>
       <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><input id="ag-note" placeholder="ひとこと指示（例: 出典は公式サイトを優先して）" style="flex:1;min-width:220px" maxlength="1000">
         <button class="btn primary" data-ag-note="append">そのまま追記</button>
         <button class="btn" data-ag-note="coordinator" ${d.coordinator_ok ? "" : 'disabled title="コーディネーターが停止中か、fleet.yaml の coordinator.writes にこの LOCAL.md がありません"'}>コーディネーターに頼む</button></div>
       <div class="cal-legend">「そのまま追記」は「## ひとこと指示」に 1 行足すだけ。「コーディネーターに頼む」は既存の指示と突き合わせて書き換えます（15 分おきの巡回で反映）。</div>
-      <details style="margin-top:6px"><summary>全文を編集</summary>
-        <textarea id="ag-local" style="width:100%;min-height:180px;font-family:ui-monospace,monospace;font-size:12px">${esc(d.local)}</textarea>
-        <button class="btn primary" id="ag-local-save" style="margin-top:4px">保存</button></details></div>
+      <textarea id="ag-local" placeholder="（まだ空です。ここに書いて保存すると作られます）" style="width:100%;min-height:160px;margin-top:6px;font-family:ui-monospace,monospace;font-size:12px">${esc(d.local)}</textarea>
+      <button class="btn primary" id="ag-local-save" style="margin-top:4px">保存</button></div>
+    ${d.in_fleet ? `<div class="card"><h2>💬 ${esc(d.name)} に質問</h2>
+      <div class="cal-legend">指示とナレッジを前提に 1 回だけ答えます（ファイルは変わりません）。${d.can_call.length ? "ウェブ検索は必要なときだけ " + d.can_call.map(esc).join("、") + " に自動で依頼し、結果はこのエージェントが解釈して返します（依頼は 1 回の質問で最大 2 回）。" : d.web ? "検索はこのリサーチエージェントが担当します（出典 URL 付き）。" : "ほかのエージェントは実行されません。"}</div>
+      <div class="ask-in" style="margin-top:6px"><textarea id="ag-text" placeholder="${d.shops ? "例: 4 人で歓送迎会、渋谷周辺（人数・場面・エリア・予算・好み）" : "質問を書く"}（Ctrl+Enter で送信）"></textarea>
+        <div style="display:flex;flex-direction:column;gap:4px">${askModelSelect("ag-model")}<button class="btn primary" id="ag-go">聞く</button></div></div>
+      <div id="ag-thread" style="margin-top:6px"></div></div>` : ""}
     ${d.shops ? '<div class="card" id="shops-card"></div>' : ""}`;
   const show = t => {
     const box = document.getElementById("ag-thread"); if (!box || state.agentSel !== name) return;
@@ -4788,7 +4811,16 @@ async function agentDetail(name) {
     const model = document.getElementById("ag-model").value; store.set("askModel2", model);
     try { show(await api("/api/agents/ask", { name, text, model })); ta.value = ""; } catch (e) { toast(e.message); }
   };
+  document.getElementById("ag-toggle").onclick = async () => {
+    const turnOn = !d.enabled;
+    const sched = d.schedule_ja.length ? `\nスケジュール: ${d.schedule_ja.join(" / ")}（有効にすると自動で動き始めます）` : "";
+    const where = d.space !== curSpace() ? `\n※ ${d.space === "work" ? "Work" : "Personal"} のエージェントです。` : "";
+    if (!confirm(`${name} を${turnOn ? "有効" : "停止"}にします（config/fleet.yaml を書き換え。元の版はバックアップ）。${turnOn ? sched + where : ""}`)) return;
+    try { toast((await api("/api/agents/enable", { name, enabled: turnOn })).message); renderAgents(); } catch (e) { toast(e.message); }
+  };
+  if (!d.in_fleet) { bindLocal(); return; }
   document.getElementById("ag-go").onclick = go;
+  function bindLocal() {
   host.querySelectorAll("[data-ag-note]").forEach(b => b.onclick = async () => {
     const inp = document.getElementById("ag-note"), text = inp.value.trim(); if (!text) return;
     try { const r = await api("/api/agents/note", { name, text, via: b.dataset.agNote }); toast(r.message); inp.value = "";
@@ -4799,6 +4831,8 @@ async function agentDetail(name) {
     try { const r = await api("/api/settings/save", { path: `agents/${name}/LOCAL.md`, content: document.getElementById("ag-local").value }); toast(r.message); }
     catch (e) { toast(e.message); }
   };
+  }
+  bindLocal();
   document.getElementById("ag-text").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go(); };
   const cur = state.agentAsk[name];
   if (cur) { try { const t = await api("/api/askai/thread?id=" + encodeURIComponent(cur)); if (t.agent === name) show(t); } catch { /* deleted */ } }

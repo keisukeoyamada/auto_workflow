@@ -166,7 +166,7 @@ def test_sample_file_is_fictional_and_loadable():
 
 def test_no_guest_tab_reaches_agents_or_shops():
     """The guest login gets only the API prefixes of its tabs (server-side guard): none covers agents / shops."""
-    paths = ("/api/agents", "/api/agents/detail", "/api/agents/ask", "/api/shops", "/api/shops/add", "/api/shops/delete")
+    paths = ("/api/agents", "/api/agents/detail", "/api/agents/ask", "/api/agents/enable", "/api/agents/note", "/api/shops", "/api/shops/add", "/api/shops/delete")
     for tab, prefixes in ui.GUEST_TAB_APIS.items():
         assert not any(p.startswith(x) for p in paths for x in prefixes), tab
     assert "agents" not in ui.GUEST_TAB_APIS and "shops" not in ui.GUEST_TAB_APIS
@@ -300,3 +300,87 @@ def test_handoff_session_offers_web_tools_for_the_called_agent(monkeypatch):
     from nakama.runner import WEB_TOOLS
     assert set(WEB_TOOLS) <= set(seen["tools"]) and "Agent" in seen["tools"]
     assert set(seen["agents"]) == {"research"} and seen["hooks"]
+
+
+# ---------- greyed agents and turning them on from the screen ----------
+
+FLEET = """space: [personal]   # NAS
+agents:
+  gurume:
+    enabled: true          # shop advice
+    model: m
+    can_call: [research]
+  research:
+    enabled: false   # off for now
+    model: m
+    web: true
+
+  # Optional per-agent keys:
+  #   web: true
+credit:
+  enabled: true
+"""
+EXAMPLE = """agents:
+    kabu:                # stock research
+        model: claude-sonnet-5-5
+        environment: private
+        can_call: [research]
+    tensaku:
+        enabled: false
+        model: m
+"""
+
+
+def test_enable_flips_only_that_line_and_keeps_comments():
+    out = agentdesk.fleet_with_enabled(FLEET, "research", True)
+    assert "    enabled: true   # off for now" in out and out.count("\n") == FLEET.count("\n")
+    assert "# Optional per-agent keys:" in out and "credit:\n  enabled: true" in out
+    off = agentdesk.fleet_with_enabled(FLEET, "gurume", False)
+    assert "    enabled: false          # shop advice" in off and "research:\n    enabled: false" in off
+
+
+def test_enable_copies_a_missing_agent_from_the_example_reindented():
+    import yaml
+    out = agentdesk.fleet_with_enabled(FLEET, "kabu", True, EXAMPLE)
+    data = yaml.safe_load(out)
+    assert data["agents"]["kabu"] == {"enabled": True, "model": "claude-sonnet-5-5", "environment": "private", "can_call": ["research"]}
+    assert "  kabu:                # stock research" in out and data["credit"] == {"enabled": True}
+    t = yaml.safe_load(agentdesk.fleet_with_enabled(FLEET, "tensaku", True, EXAMPLE))["agents"]["tensaku"]
+    assert t["enabled"] is True                                         # the example's own enabled: false is flipped
+    assert agentdesk.fleet_with_enabled(FLEET, "kabu", False, EXAMPLE) == FLEET   # not there = already off
+    with pytest.raises(ValueError):
+        agentdesk.fleet_with_enabled(FLEET, "nobody", True, EXAMPLE)
+    with pytest.raises(ValueError):                                      # one-line style: edit by hand
+        agentdesk.fleet_with_enabled("agents:\n  gurume: {model: m}\n", "gurume", False)
+
+
+def test_listing_greys_agents_this_machine_does_not_run_and_shows_relations(tmp_path, monkeypatch):
+    from nakama import config
+    agents = tmp_path / "agents"
+    for n in ("gurume", "research", "kabu", "coordinator"):
+        (agents / n).mkdir(parents=True)
+        (agents / n / "AGENT.md").write_text(f"# {n}\n\n## 役割\n{n} の係")
+    fleet = tmp_path / "fleet.yaml"
+    fleet.write_text("agents:\n  gurume: {model: m, environment: private, can_call: [research]}\n"
+                     "  research: {model: m, environment: private, web: true}\n"
+                     "  coordinator: {model: m, writes: [agents/gurume/LOCAL.md]}\n")
+    ex = tmp_path / "fleet.example.yaml"
+    ex.write_text("agents:\n  kabu: {model: m, environment: private, can_call: [research]}\n")
+    monkeypatch.setattr(config, "AGENTS_DIR", agents)
+    monkeypatch.setattr(agentdesk, "AGENTS_DIR", agents)
+    monkeypatch.setattr(agentdesk, "EXAMPLE_FLEET", ex)
+    load = config.load_fleet
+    monkeypatch.setattr(agentdesk, "load_fleet", lambda path=None: load(path or fleet))
+    import nakama.guard as guard
+    monkeypatch.setattr(guard, "ROOT", tmp_path)
+    rows = {r["name"]: r for r in agentdesk.listing()["agents"]}
+    assert rows["kabu"]["in_fleet"] is False and rows["kabu"]["enabled"] is False and rows["kabu"]["space"] == "personal"
+    assert rows["gurume"]["in_fleet"] is True
+    rel = agentdesk.listing()["relations"]
+    assert {"from": "gurume", "to": "research", "kind": "call"} in rel
+    assert {"from": "coordinator", "to": "gurume", "kind": "tune"} in rel
+    d = agentdesk.detail("kabu")
+    assert d["in_fleet"] is False and d["can_call"] == ["research"] and d["role"] == "kabu の係"
+    assert agentdesk.detail("research")["called_by"] == ["gurume"]
+    with pytest.raises(agentdesk.AgentError):
+        agentdesk.ask("kabu", "x")                                        # not set up: no questions yet
