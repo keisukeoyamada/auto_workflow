@@ -4768,6 +4768,15 @@ async function agentDetail(name) {
       <div class="ask-in" style="margin-top:6px"><textarea id="ag-text" placeholder="${d.shops ? "例: 4 人で歓送迎会、渋谷周辺（人数・場面・エリア・予算・好み）" : "質問を書く"}（Ctrl+Enter で送信）"></textarea>
         <div style="display:flex;flex-direction:column;gap:4px">${askModelSelect("ag-model")}<button class="btn primary" id="ag-go">聞く</button></div></div>
       <div id="ag-thread" style="margin-top:6px"></div></div>
+    <div class="card"><h2>📝 ${esc(d.name)} への追加指示（LOCAL.md）</h2>
+      <div class="cal-legend">このマシンだけの個別チューニング（Git には入らない）。AGENT.md より優先され、ほかのエージェントから呼ばれたときにも効きます。保存前の版は自動でバックアップ。</div>
+      <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><input id="ag-note" placeholder="ひとこと指示（例: 出典は公式サイトを優先して）" style="flex:1;min-width:220px" maxlength="1000">
+        <button class="btn primary" data-ag-note="append">そのまま追記</button>
+        <button class="btn" data-ag-note="coordinator" ${d.coordinator_ok ? "" : 'disabled title="コーディネーターが停止中か、fleet.yaml の coordinator.writes にこの LOCAL.md がありません"'}>コーディネーターに頼む</button></div>
+      <div class="cal-legend">「そのまま追記」は「## ひとこと指示」に 1 行足すだけ。「コーディネーターに頼む」は既存の指示と突き合わせて書き換えます（15 分おきの巡回で反映）。</div>
+      <details style="margin-top:6px"><summary>全文を編集</summary>
+        <textarea id="ag-local" style="width:100%;min-height:180px;font-family:ui-monospace,monospace;font-size:12px">${esc(d.local)}</textarea>
+        <button class="btn primary" id="ag-local-save" style="margin-top:4px">保存</button></details></div>
     ${d.shops ? '<div class="card" id="shops-card"></div>' : ""}`;
   const show = t => {
     const box = document.getElementById("ag-thread"); if (!box || state.agentSel !== name) return;
@@ -4780,6 +4789,16 @@ async function agentDetail(name) {
     try { show(await api("/api/agents/ask", { name, text, model })); ta.value = ""; } catch (e) { toast(e.message); }
   };
   document.getElementById("ag-go").onclick = go;
+  host.querySelectorAll("[data-ag-note]").forEach(b => b.onclick = async () => {
+    const inp = document.getElementById("ag-note"), text = inp.value.trim(); if (!text) return;
+    try { const r = await api("/api/agents/note", { name, text, via: b.dataset.agNote }); toast(r.message); inp.value = "";
+      if (r.local !== undefined) document.getElementById("ag-local").value = r.local; } catch (e) { toast(e.message); }
+  });
+  document.getElementById("ag-note").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) host.querySelector('[data-ag-note="append"]').click(); };
+  document.getElementById("ag-local-save").onclick = async () => {
+    try { const r = await api("/api/settings/save", { path: `agents/${name}/LOCAL.md`, content: document.getElementById("ag-local").value }); toast(r.message); }
+    catch (e) { toast(e.message); }
+  };
   document.getElementById("ag-text").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go(); };
   const cur = state.agentAsk[name];
   if (cur) { try { const t = await api("/api/askai/thread?id=" + encodeURIComponent(cur)); if (t.agent === name) show(t); } catch { /* deleted */ } }

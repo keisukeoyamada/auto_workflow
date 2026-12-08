@@ -266,7 +266,8 @@ agents:
     connectors: [chat]
     trigger_paths: [workspace/requests, workspace/briefs]
     writes: [agents/furiwake/LOCAL.md, agents/sabaki/LOCAL.md, agents/henji/LOCAL.md,
-             agents/shoudan/LOCAL.md, agents/nokori/LOCAL.md, agents/kintai/LOCAL.md, knowledge,
+             agents/shoudan/LOCAL.md, agents/nokori/LOCAL.md, agents/kintai/LOCAL.md,
+             agents/gurume/LOCAL.md, agents/research/LOCAL.md, knowledge,   # + any agent whose LOCAL.md it may tune
              workspace/requests, workspace/reports, workspace/action_items]
 
   # Optional per-agent keys:

@@ -487,6 +487,45 @@ def add_reaction(body: dict) -> dict:
     return {"ok": True, "path": path}
 
 
+NOTE_SECTION = "## ひとこと指示"
+MAX_NOTE = 1000
+
+
+def agent_note(body: dict) -> dict:
+    """A casual instruction for one agent: appended to its LOCAL.md as is, or handed to Coordinator to fold in."""
+    from . import agentdesk
+    name, text, via = str(body.get("name", "")), " ".join(str(body.get("text", "")).split()), str(body.get("via", ""))
+    agentdesk._spec(name)  # unknown agent -> error
+    if not text:
+        raise ValueError("指示を書いてください")
+    if len(text) > MAX_NOTE:
+        raise ValueError(f"指示は {MAX_NOTE} 字までにしてください")
+    rel = f"agents/{name}/LOCAL.md"
+    if via == "coordinator":
+        if not agentdesk.coordinator_can_edit(name):
+            raise ValueError(f"コーディネーターが {rel} を書けません（停止中か、fleet.yaml の coordinator.writes に {rel} がない）。"
+                             "「そのまま追記」を使うか、writes に足してください")
+        path = create_request(f"{name} への指示（エージェント画面から）\n\n{text}\n\n"
+                              f"→ {rel} に反映すること。既存の指示と重なる・矛盾するときは追記を重ねず該当箇所を書き換える。")
+        return {"message": "コーディネーターに頼みました（次の巡回で反映）", "path": path}
+    if via != "append":
+        raise ValueError("via は append か coordinator です")
+    current = (ROOT / rel).read_text(encoding="utf-8") if (ROOT / rel).exists() else ""
+    day = datetime.now(ZoneInfo(load_fleet().timezone)).strftime("%Y-%m-%d")
+    line = f"- {text}（{day}）"
+    if NOTE_SECTION in current:  # add to the end of the existing section (before the next heading)
+        head, tail = current.split(NOTE_SECTION, 1)
+        lines = tail.split("\n")
+        end = next((i for i, ln in enumerate(lines[1:], 1) if ln.startswith("#")), len(lines))
+        while end > 1 and not lines[end - 1].strip():
+            end -= 1
+        content = head + NOTE_SECTION + "\n".join(lines[:end] + [line] + lines[end:])
+    else:
+        content = (current.rstrip() + "\n\n" if current.strip() else "") + f"{NOTE_SECTION}\n{line}\n"
+    save_setting(rel, content)
+    return {"message": "LOCAL.md に追記しました", "local": content.strip()}
+
+
 def _check_counts(today: date) -> dict:
     """q111: the numbers worth a glance besides the agent queues (same 5-minute cache as the escalation feed)."""
     from . import devreq
@@ -663,10 +702,14 @@ def settings_files() -> list[dict]:
         {"path": "config/fleet.yaml", "group": "設定", "label": "エージェント・スケジュール・予算（fleet.yaml）"},
         {"path": "config/team.yaml", "group": "設定", "label": "チームメンバー・不在日（team.yaml）"},
     ]
-    for local in sorted(AGENTS_DIR.glob("*/LOCAL.md")):
-        if not local.parent.name.startswith("_"):
-            items.append({"path": local.relative_to(ROOT).as_posix(), "group": "エージェントの個別チューニング",
-                          "label": f"{local.parent.name} の追加指示（LOCAL.md）"})
+    try:  # every agent in fleet.yaml, even before its LOCAL.md exists (saving creates it), plus leftovers on disk
+        names = set(load_fleet().agents)
+    except ConfigError:
+        names = set()
+    names |= {p.parent.name for p in AGENTS_DIR.glob("*/LOCAL.md")}
+    for name in sorted(n for n in names if not n.startswith("_") and (AGENTS_DIR / n / "AGENT.md").exists()):
+        items.append({"path": f"agents/{name}/LOCAL.md", "group": "エージェントの個別チューニング",
+                      "label": f"{name} の追加指示（LOCAL.md）"})
     items.append({"path": "workspace/routine/routines.json", "group": "ルーティン",
                   "label": "定常ジョブの定義（routines.json）"})
     for md in sorted(KNOWLEDGE_DIR.glob("*.md")):
@@ -4055,6 +4098,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/agents/ask":
                 self._dispatch(lambda: agentdesk.ask(str(body.get("name", "")), str(body.get("text", "")),
                                                      str(body.get("id", "")), str(body.get("model", ""))))
+            elif url.path == "/api/agents/note":
+                self._dispatch(lambda: agent_note(dict(body)))
             elif url.path == "/api/shops/add":
                 self._dispatch(lambda: shops.add(dict(body)))
             elif url.path == "/api/shops/update":
