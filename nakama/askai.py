@@ -290,7 +290,7 @@ def _call_claude(space: str, turns: list[dict[str, Any]], tid: str = "", model: 
             trace.close()
 
 
-MAX_HANDOFFS = 2   # hand-offs (e.g. gurume -> websearch) per question; later ones are refused
+MAX_HANDOFFS = 2   # hand-offs (e.g. gurume -> research) per question; later ones are refused
 
 
 def handoff_guard(limit: int = MAX_HANDOFFS):

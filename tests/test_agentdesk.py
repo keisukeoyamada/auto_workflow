@@ -73,39 +73,39 @@ def test_gurume_context_has_the_shop_list_and_no_tools(box, monkeypatch):
     assert "テスト亭" not in agentdesk.system_for("furiwake")      # only Gurume sees the list
 
 
-def test_websearch_is_the_only_web_agent_and_only_gurume_may_call_it():
+def test_research_is_the_only_web_agent_and_gurume_may_call_it():
     from nakama.config import load_fleet
     agents = load_fleet().agents
-    assert [n for n, a in agents.items() if a.web] == ["websearch"]       # gurume holds no web tools itself
-    ws = agents["websearch"]
+    assert [n for n, a in agents.items() if a.web] == ["research"]       # gurume holds no web tools itself
+    ws = agents["research"]
     assert ws.schedule == [] and ws.writes == [] and ws.environment == "private" and ws.max_turns <= 6
-    assert agentdesk.callable_agents("gurume") == ["websearch"]
-    assert agentdesk.may_call("gurume", "websearch")
-    assert not any(agentdesk.may_call(n, "websearch") for n in agents if n != "gurume")
-    assert agentdesk.callable_agents("websearch") == []
+    assert agentdesk.callable_agents("gurume") == ["research"]
+    assert agentdesk.may_call("gurume", "research")
+    assert not any(agentdesk.may_call(n, "research") for n in agents if n != "gurume")
+    assert agentdesk.callable_agents("research") == []
 
 
-def test_websearch_is_listed_read_only_and_asked_alone(box):
-    row = next(r for r in agentdesk.listing()["agents"] if r["name"] == "websearch")
+def test_research_is_listed_read_only_and_asked_alone(box):
+    row = next(r for r in agentdesk.listing()["agents"] if r["name"] == "research")
     assert row["space"] == "personal" and row["icon"].startswith("<svg")
-    d = agentdesk.detail("websearch")
+    d = agentdesk.detail("research")
     assert "出典" in d["instructions"] and d["shops"] is False and d["can_call"] == []
-    t = askai.get(agentdesk.ask("websearch", "渋谷 イタリアン 個室")["id"])
-    assert t["agent"] == "websearch" and box[-1] == ("personal", {"agent": "websearch"})
-    assert "テスト亭" not in agentdesk.system_for("websearch")            # no shop list for the search agent
+    t = askai.get(agentdesk.ask("research", "渋谷 イタリアン 個室")["id"])
+    assert t["agent"] == "research" and box[-1] == ("personal", {"agent": "research"})
+    assert "テスト亭" not in agentdesk.system_for("research")            # no shop list for the search agent
 
 
-def test_websearch_cannot_write_files():
+def test_research_cannot_write_files():
     from nakama import guard
     from nakama.config import load_fleet
-    spec = load_fleet().agents["websearch"]
+    spec = load_fleet().agents["research"]
     assert guard.check_tool_call(spec, "Write", {"file_path": "workspace/x.md"})
     assert guard.check_tool_call(spec, "Edit", {"file_path": "knowledge/rulebook.md"})
 
 
 def test_gurume_prompt_hands_searches_over_and_admits_failure():
     system = agentdesk.system_for("gurume")
-    assert "websearch" in system and "検索できなかった" in system
+    assert "research" in system and "検索できなかった" in system
     assert "Agent ツール" in system
 
 
@@ -127,7 +127,7 @@ def test_handoff_guard_denies_after_the_limit():
 
 def test_trace_shows_who_is_asked():
     from nakama import traces
-    assert traces._tool_brief("Agent", {"subagent_type": "websearch", "description": "渋谷 新店"}) == "websearch に依頼: 渋谷 新店"
+    assert traces._tool_brief("Agent", {"subagent_type": "research", "description": "渋谷 新店"}) == "research に依頼: 渋谷 新店"
 
 
 def test_model_choice_is_saved_on_the_thread_and_followups_keep_it(box):
@@ -173,3 +173,26 @@ def test_no_guest_tab_reaches_agents_or_shops():
 def test_page_has_the_agents_tab_and_model_select():
     html = (REPO / "nakama" / "static" / "index.html").read_text(encoding="utf-8")
     assert 'id: "agents"' in html and "renderAgents" in html and "ASK_MODELS" in html and 'askModelSelect("ask-model")' in html
+
+
+def test_research_methods_and_local_tuning_reach_the_called_agent(tmp_path, monkeypatch):
+    base = tmp_path / "agents"
+    (base / "_shared").mkdir(parents=True)
+    (base / "research" / "methods").mkdir(parents=True)
+    (base / "research" / "AGENT.md").write_text("# Research\n\n## 役割\n調べる")
+    (base / "research" / "methods" / "README.md").write_text("how to write methods")
+    (base / "research" / "methods" / "shops.md").write_text("公式サイトを先に見る")
+    (base / "research" / "LOCAL.md").write_text("食べログより地図の口コミを優先")
+    monkeypatch.setattr(agentdesk, "AGENTS_DIR", base)
+    monkeypatch.setattr(agentdesk, "_spec", lambda name: None)
+    prompt = agentdesk.subagent_prompt("research")
+    assert "公式サイトを先に見る" in prompt and "地図の口コミを優先" in prompt   # git methods + per-machine tuning
+    assert "how to write methods" not in prompt                                # the README is for people only
+
+
+def test_old_websearch_name_in_fleet_yaml_still_loads(tmp_path):
+    from nakama.config import load_fleet
+    f = tmp_path / "fleet.yaml"
+    f.write_text("agents:\n  gurume: {model: m, can_call: [websearch]}\n  websearch: {model: m, web: true}\n")
+    agents = load_fleet(f).agents
+    assert "research" in agents and "websearch" not in agents and agents["gurume"].can_call == ["research"]

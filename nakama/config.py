@@ -51,7 +51,7 @@ class AgentSpec:
     pin_version: int | None = None
     disallowed_tools: list[str] = field(default_factory=list)
     web: bool = False
-    # Agents this one may hand a job to (allow-list; e.g. gurume -> [websearch]). Empty = calls nobody.
+    # Agents this one may hand a job to (allow-list; e.g. gurume -> [research]). Empty = calls nobody.
     can_call: list[str] = field(default_factory=list)
     # Do not run on holidays listed in config/holidays.json (weekday agents; cron cannot know holidays).
     skip_holidays: bool = False
@@ -137,6 +137,10 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
+# Agents that were renamed: fleet.yaml is per machine (not in git), so the old key is still read as the new one.
+RENAMED_AGENTS = {"websearch": "research"}
+
+
 def load_fleet(path: Path | None = None) -> Fleet:
     """Load config/fleet.yaml, falling back to the committed example (or an explicit file to validate)."""
     path = path or _first_existing(CONFIG_DIR / "fleet.yaml", CONFIG_DIR / "fleet.example.yaml")
@@ -146,6 +150,8 @@ def load_fleet(path: Path | None = None) -> Fleet:
 
     agents: dict[str, AgentSpec] = {}
     for name, spec in (raw.get("agents") or {}).items():
+        name = RENAMED_AGENTS.get(name, name)  # an old name in a hand-edited fleet.yaml keeps working
+        spec = {**spec, "can_call": [RENAMED_AGENTS.get(c, c) for c in spec.get("can_call") or []]} if "can_call" in spec else spec
         if "model" not in spec:
             raise ConfigError(f"agents.{name}.model is required ({path})")
         unknown = set(spec) - set(AgentSpec.__dataclass_fields__)

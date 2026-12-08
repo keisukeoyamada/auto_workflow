@@ -213,14 +213,14 @@ agents:
     max_turns: 10
     max_budget_usd: 0.30
     environment: private         # personal data (the shop list): never part of the work side
-    can_call: [websearch]        # no web tools of its own: searches are handed to websearch (allow-list)
+    can_call: [research]         # no web tools of its own: searches are handed to research (allow-list)
     writes: []                   # read-only: shop-list changes are proposed, the owner applies them on screen
 
-  websearch:
+  research:                      # search methods grow in agents/research/methods/ (git); personal taste in its LOCAL.md
     enabled: true
     model: claude-sonnet-5-5     # looks things up and summarises with source URLs
     effort: low
-    schedule: []                 # never runs by itself: gurume hands searches over (auto, capped per question) and reinterprets the result
+    schedule: []                 # never runs by itself: agents with can_call: [research] hand searches over (auto, capped per question) and reinterprets the result
     max_turns: 6                 # caps the number of searches per request
     max_budget_usd: 0.20
     environment: private         # outside searches are never made for the work side
