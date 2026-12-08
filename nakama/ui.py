@@ -1360,8 +1360,7 @@ def assist_prompt(kind: str, ref: dict) -> dict:
     head.append("今後 45 日の祝日: " + (", ".join(f"{d} {n}" for d, n in ups) or "なし"))
     cal = _cached_json(CALENDAR_JSON) if CALENDAR_JSON.exists() else None
     if isinstance(cal, dict):
-        future = [e for e in cal.get("entries") or [] if isinstance(e, dict) and str(e.get("date", "")) >= today.isoformat()
-                  and e.get("level") != "remote"]  # working from home is not an absence
+        future = [e for e in cal.get("entries") or [] if isinstance(e, dict) and str(e.get("date", "")) >= today.isoformat()]
         head.append("チームの不在予定（Kintai）: " + ("; ".join(f"{e.get('date')} {e.get('member')} {e.get('kind')}" for e in future[:40]) or "なし"))
     mine = MINE_MD.read_text(encoding="utf-8")[-3000:] if MINE_MD.exists() else "（未登録）"
     head.append("自分の勤怠予定（mine.md）:\n" + mine)
@@ -3912,11 +3911,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/reminders/add":
             from . import reminders
             self._dispatch(lambda: reminders.add(str(body.get("date", "")), str(body.get("title", "")), str(body.get("link", "")),
-                                                 str(body.get("note", "")), int(body.get("lead_days", 1)), str(body.get("category") or "")))
-        elif url.path == "/api/reminders/update":
-            from . import reminders
-            self._dispatch(lambda: reminders.update(str(body.get("id", "")),
-                                                    *(None if body.get(k) is None else str(body[k]) for k in ("title", "date", "link"))))
+                                                 str(body.get("note", "")), int(body.get("lead_days", 1))))
         elif url.path == "/api/reminders/snooze":
             from . import reminders
             self._dispatch(lambda: reminders.snooze(str(body.get("id", "")), datetime.now(ZoneInfo(load_fleet().timezone)).date()))
