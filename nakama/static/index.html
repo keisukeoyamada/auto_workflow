@@ -1967,7 +1967,8 @@ async function renderKind(tab) {
   let items = cache[listUrl];
   if (!items) {
     try { items = await fresh; cache[listUrl] = items; }
-    catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    catch (e) { const el = document.getElementById("list"); if (el) el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (state.tab !== tab.id || !document.getElementById("list")) return;  // moved to another tab while loading
   } else {
     const shownTab = tab.id;
     fresh.then(r => {
