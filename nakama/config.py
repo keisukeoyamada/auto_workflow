@@ -93,6 +93,7 @@ class Fleet:
     credit: dict[str, Any] = field(default_factory=dict)  # credit card statement split tab (off by default)
     rongo: dict[str, Any] = field(default_factory=dict)  # the Analects, one chapter a day (off by default)
     kaji: dict[str, Any] = field(default_factory=dict)  # household chore whiteboard (off by default)
+    house: dict[str, Any] = field(default_factory=dict)  # 家の計画: papers folder + ToDo + notes (off by default; family/house.py)
     improve: dict[str, Any] = field(default_factory=dict)  # self-improvement loop (improve.py): on unless enabled: false
     intake: dict[str, Any] = field(default_factory=dict)  # 仕事を投げる (work/intake.py): root = where work folders are made
     folder_chat: dict[str, Any] = field(default_factory=dict)  # Claude Code in a work folder from the WBS page (folderchat.py)
@@ -183,6 +184,7 @@ def load_fleet(path: Path | None = None) -> Fleet:
         credit=raw.get("credit") or {},
         rongo=raw.get("rongo") or {},
         kaji=raw.get("kaji") or {},
+        house=raw.get("house") or {},
         sysmon=raw.get("sysmon") or {},
         mtg=raw.get("mtg") or {},
         devreq=raw.get("devreq") or {},

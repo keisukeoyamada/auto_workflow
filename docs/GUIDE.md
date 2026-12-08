@@ -369,6 +369,31 @@ Personal スペースのホーム（「概要」タブ）には、使う人ご�
 - 個人データは `workspace/` の下（Git 対象外）に置かれます。設定ファイル `config/fleet.yaml` もコミットされません。
 - 新しい機能を足すときは、コードを `nakama/<スペース>/` に置き、画面の `TABS` に `feature: "<機能名>"` を付けたタブを追加して、そのスペースのグループ（`g-personal` / `g-family` など）に並べます。サーバー側は `nakama/spaces.py` の `FEATURE_SPACE` に機能名とスペースを足します。
 
+#### 家の計画（`house`・Family）
+
+Family に **家の計画** タブを足します。NAS の書類フォルダ（契約書・見積・図面など）を見ながら、2 人で予定・ToDo とメモを管理します。
+
+- **書類**：フォルダをツリーで表示します。PDF と画像は画面の中で開き、それ以外はダウンロードします。フォルダは**読み取り専用**でマウントし、アプリから書類を変えることはありません。フォルダの外のファイル（`..`・シンボリックリンク・隠しファイル）は開けません。
+- **ToDo**：やること・期日・担当（家事ボードの 2 人、または 2 人）・状態・関連する書類・メモ。期日を過ぎたもの・7 日以内のものを上に出します。
+- **メモ**：全体へのメモと、書類ごとのメモ。
+- 誰がいつ変えたかは、ログインから自動で記録します（`workspace/house/history.jsonl`）。データは `workspace/house/board.json`（Git 対象外）。
+- 家族のログインで使うには、`.env` の `NAKAMA_UI_GUEST_TABS` に `house` を足します。
+
+```bash
+# .env（パスに空白や記号があるときは " で囲む）
+NAKAMA_HOUSE_DOCS_DIR="/volume1/share_drive/<共有フォルダ>/<物件名>"
+NAKAMA_UI_GUEST_TABS=credit,rongo,devreq,kaji,house
+```
+
+```yaml
+# config/fleet.yaml
+house:
+  enabled: true
+  # label: "家の計画"      # タブの見出し
+```
+
+`.env` を変えたあとは `sudo docker compose up -d` で作り直します（マウントが増えるため）。
+
 #### MTG Tracker（`mtg`）
 
 Personal の「ホーム」に **MTG** タブを足し、NAS で別に動かしている MTG Tracker をこの画面の中（iframe）で開きます。オーナーだけに出ます（家族のログインにはタブも URL も出ません。`/api/mtg` は 403）。nakama は中身を中継せず、ブラウザが直接 MTG Tracker を読みます。

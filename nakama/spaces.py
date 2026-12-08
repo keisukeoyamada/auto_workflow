@@ -18,7 +18,7 @@ from .config import ConfigError, load_fleet
 SPACES = ("work", "personal", "family")
 ALL = "all"
 # Optional features (fleet.yaml `<name>.enabled`) and the space each one belongs to
-FEATURE_SPACE = {"credit": "family", "kaji": "family", "rongo": "personal", "sysmon": "personal", "mtg": "personal"}
+FEATURE_SPACE = {"credit": "family", "kaji": "family", "rongo": "personal", "sysmon": "personal", "mtg": "personal", "house": "family"}
 # Feed items that only make sense at work (meetings, overtime, WBS, ticketing, workday nudges)
 WORK_NOTICES = frozenset({"meeting", "overtime", "timesheet", "deckprep", "wbs", "script", "escalated", "attention", "created", "close", "append",
                           "unclear", "dup", "unassigned", "log", "lunch", "break", "evening"})

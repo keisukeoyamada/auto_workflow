@@ -338,6 +338,11 @@ agents:
 #       color: pink
 #   model: claude-opus-5-5     # 写真の読み取りに使うモデル（手書きなので既定は Opus）
 
+# 家の計画（Family）: NAS の書類フォルダ（.env の NAKAMA_HOUSE_DOCS_DIR・読み取り専用）＋ ToDo ＋ メモ。家族のログインでも使える
+# house:
+#   enabled: true
+#   label: "家の計画"
+
 # MTG タブ（Personal のホーム）: NAS で動かす MTG Tracker をこの画面の中で開く。オーナーだけに表示
 # url は https に（http は https で開いた画面の中に表示できない）。docs/GUIDE.md「MTG Tracker」
 # mtg:

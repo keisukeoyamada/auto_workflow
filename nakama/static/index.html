@@ -426,6 +426,32 @@ __NAKAMA_ICON_HEAD__
   input, select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; }
   pre.log { background: var(--code); padding: 12px; border-radius: 8px; overflow: auto; max-height: 75vh; font-size: 12px; margin: 0; }
   .empty { color: var(--muted); padding: 20px; text-align: center; }
+  /* house: 家の計画 (Family) */
+  .hs-todo { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .hs-todo input[type=checkbox] { width: 20px; height: 20px; margin-top: 2px; flex: none; }
+  .hs-main { flex: 1; min-width: 0; }
+  .hs-title { font-weight: 600; overflow-wrap: anywhere; }
+  .hs-done .hs-title { text-decoration: line-through; color: var(--muted); }
+  .hs-meta { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 3px; }
+  .hs-memo { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; color: var(--muted); margin-top: 3px; }
+  .pill.hs-late { background: var(--bad); color: #fff; } .pill.hs-soon { background: var(--warn); color: #fff; }
+  .pill.hs-doing { background: var(--accent-soft); color: var(--accent); }
+  .hs-docchip { text-decoration: none; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  .hs-h3 { font-size: 13px; color: var(--muted); margin: 12px 0 2px; cursor: default; }
+  details > summary.hs-h3 { cursor: pointer; }
+  .hs-doc { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 5px 4px 5px 18px; border-radius: 8px; }
+  .hs-doc a { overflow-wrap: anywhere; } .hs-doc.hs-sel { background: var(--accent-soft); }
+  .hs-docinfo { font-size: 12px; color: var(--muted); font-weight: normal; }
+  .hs-frame { display: block; width: 100%; height: 75dvh; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .hs-img { display: block; max-width: 100%; max-height: 75dvh; margin: 0 auto; border-radius: 8px; }
+  .hs-grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 8px; }
+  .hs-grid label, .hs-block { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+  .hs-grid input, .hs-grid select, .hs-block textarea { font-size: 15px; }
+  .hs-block { margin-top: 8px; }
+  .hs-docpicks { max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+  .hs-docpick { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+  .hs-note { padding: 6px 0; border-top: 1px solid var(--line); } .hs-note-h { font-size: 12px; color: var(--muted); }
+  body.mob .hs-grid { grid-template-columns: 1fr 1fr; } body.mob .hs-grid label:first-child { grid-column: 1 / -1; }
   /* mtg: the MTG Tracker in a frame (Personal) */
   .mtg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 8px; }
   .mtg-frame { display: block; width: 100%; height: calc(100dvh - 200px); min-height: 420px; border: 1px solid var(--line);
@@ -1136,6 +1162,7 @@ const TABS = [
   { id: "kaji", label: "家事", feature: "kaji", desc: "家事分担ホワイトボード。家事名を入れて「置く」→ やったら「完了」ボタン（ドラッグでも可）。まちがえたら「戻す」。誰がいつ更新したかは更新履歴に残る。オーナー画面では、ボード・計画・ボタン以外は「ほかの項目」に折りたたみ（見出しを押すと開く）（fleet.yaml の kaji で有効化）。" },
   { id: "rongo", label: "論語", feature: "rongo", desc: "論語を 1 日 1 章。原文・書き下し文・現代語訳・教訓・今日の問いを読んで「読んだ」を押す。全体の進み具合と連続日数も記録（fleet.yaml の rongo で有効化）。" },
   { id: "mtg", label: "MTG", feature: "mtg", desc: "MTG Tracker（NAS の別アプリ）をこの画面の中で開く。カード価格・デッキ・資産はそちらの画面で操作する。オーナー専用（fleet.yaml の mtg で有効化）。" },
+  { id: "house", label: "家の計画", feature: "house", desc: "家の書類（NAS のフォルダ・読み取り専用）を見ながら、2 人で予定・ToDo とメモを管理する。誰がいつ変えたかも残る（fleet.yaml の house で有効化）。" },
   { id: "routine", label: "ルーティン", desc: "定常作業を営業日ベースで管理。" },
   { id: "memos", label: "メモ", desc: "走り書きメモと Kikitori の振り分け案。" },
   { id: "kihyo", label: "起票", desc: "議事メモ → Planner 起票の状態・履歴・手動起票。" },
@@ -1170,7 +1197,7 @@ const GROUPS = [
   // Personal / Family: a group whose tabs are all off (fleet.yaml) is not shown at all.
   { id: "g-personal", label: "ホーム", tabs: ["personal", "askai", "agents", "rongo", "mtg"] },
   { id: "g-ptask", label: "タスク", tabs: ["tasks", "completed", "note", "memos", "vault", "routine"] },  // same task tabs as Work, own data (memos: the 📝 button saves there)
-  { id: "g-family", label: "家族", tabs: ["fhome", "askai", "kaji", "credit"] },
+  { id: "g-family", label: "家族", tabs: ["fhome", "askai", "kaji", "house", "credit"] },
   { id: "g-sys", label: "設定", tabs: ["settings", "holidays", "devreq", "improve", "guide"] },
 ];
 // Three spaces on top, their groups below. The server says which spaces this instance serves
@@ -4256,6 +4283,183 @@ async function openVaultFile(rel) {
       <div class="md" id="v-body">${renderMarkdown(f.text)}</div>`;
   v.dataset.raw = f.text;
 }
+// ---------- house: 家の計画 (Family). Papers folder (read-only) + ToDo + notes, shared by the two of them ----------
+// Papers are fetched with the token and shown through blob URLs (PDF in a frame, images inline, the rest downloads).
+const HS_STATUS = { todo: "未着手", doing: "進行中", done: "完了" };
+const HS_WD = ["日", "月", "火", "水", "木", "金", "土"];
+function hsDays(due, today) { return Math.round((new Date(due + "T00:00:00") - new Date(today + "T00:00:00")) / 86400000); }
+function hsDate(d) { const x = new Date(d + "T00:00:00"); return `${x.getMonth() + 1}/${x.getDate()}(${HS_WD[x.getDay()]})`; }
+function hsWhen(iso) { return iso ? iso.slice(5, 16).replace("-", "/").replace("T", " ") : ""; }
+function hsOwner(v, key) { if (key === "both") return "2人"; const m = (v.members || []).find(x => x.key === key); return m ? m.label : "未定"; }
+function hsDue(t, today) {
+  if (!t.due) return '<span class="pill">期日なし</span>';
+  if (t.status === "done") return `<span class="pill">${hsDate(t.due)}</span>`;
+  const n = hsDays(t.due, today);
+  const cls = n < 0 ? "hs-late" : n <= 7 ? "hs-soon" : "";
+  return `<span class="pill ${cls}">${hsDate(t.due)}${n < 0 ? `・${-n}日超過` : n === 0 ? "・今日" : n <= 7 ? `・あと${n}日` : ""}</span>`;
+}
+function hsDocChips(paths) {
+  return (paths || []).map(p => `<a href="#" class="pill hs-docchip" data-hs-doc="${esc(p)}" title="${esc(p)}">📄 ${esc(p.split("/").pop())}</a>`).join(" ");
+}
+function hsTodoRow(v, t) {
+  const done = t.status === "done";
+  return `<div class="hs-todo${done ? " hs-done" : ""}">
+    <input type="checkbox" data-hs-check="${esc(t.id)}" ${done ? "checked" : ""} title="完了にする">
+    <div class="hs-main"><div class="hs-title">${esc(t.title)}</div>
+      <div class="hs-meta">${hsDue(t, v.today)} <span class="pill">${esc(hsOwner(v, t.owner))}</span>
+        ${t.status === "doing" ? '<span class="pill hs-doing">進行中</span>' : ""} ${hsDocChips(t.docs)}</div>
+      ${t.memo ? `<div class="hs-memo">${esc(t.memo)}</div>` : ""}</div>
+    <button class="btn btn-xs" data-hs-edit="${esc(t.id)}">編集</button></div>`;
+}
+function hsForm(v) {
+  const s = state.hs, t = s.edit === "new" ? { title: "", due: "", owner: "", status: "todo", docs: s.prefillDocs || [], memo: "" }
+    : (v.todos || []).find(x => x.id === s.edit);
+  if (!t) return "";
+  const opt = (val, label, cur) => `<option value="${esc(val)}" ${val === cur ? "selected" : ""}>${esc(label)}</option>`;
+  const docs = (v.docs || []).map(d => `<label class="hs-docpick"><input type="checkbox" name="hs-f-doc" value="${esc(d.path)}" ${(t.docs || []).includes(d.path) ? "checked" : ""}> ${esc(d.path)}</label>`).join("");
+  return `<div class="card" id="hs-form"><h2>${s.edit === "new" ? "ToDo を追加" : "ToDo を編集"}</h2>
+    <div class="hs-grid">
+      <label>やること<input id="hs-f-title" maxlength="200" value="${esc(t.title)}" placeholder="例: 住宅ローンの本審査の書類を出す"></label>
+      <label>期日<input id="hs-f-due" type="date" value="${esc(t.due)}"></label>
+      <label>担当<select id="hs-f-owner">${opt("", "未定", t.owner)}${(v.members || []).map(m => opt(m.key, m.label, t.owner)).join("")}${opt("both", "2人", t.owner)}</select></label>
+      <label>状態<select id="hs-f-status">${Object.entries(HS_STATUS).map(([k, l]) => opt(k, l, t.status)).join("")}</select></label>
+    </div>
+    <label class="hs-block">メモ<textarea id="hs-f-memo" rows="3" maxlength="4000">${esc(t.memo)}</textarea></label>
+    <details class="hs-block" ${(t.docs || []).length ? "open" : ""}><summary>関連する書類（${(t.docs || []).length} 件）</summary>
+      <div class="hs-docpicks">${docs || '<div class="empty" style="text-align:left">書類フォルダが空です</div>'}</div></details>
+    <div class="row" style="margin-top:8px"><button class="btn primary" data-hs-save>保存</button><button class="btn" data-hs-cancel>やめる</button>
+      ${s.edit !== "new" ? '<button class="btn right" data-hs-del style="color:var(--bad)">削除</button>' : ""}</div></div>`;
+}
+function hsNotes(v, doc) {
+  const rows = (v.notes || []).filter(n => (n.doc || "") === doc);
+  return `${rows.map(n => `<div class="hs-note"><div class="hs-note-h"><b>${esc(n.by)}</b> ${esc(hsWhen(n.at))}
+      <button class="btn btn-xs right" data-hs-notedel="${esc(n.id)}" title="削除">✕</button></div><div class="hs-memo">${esc(n.text)}</div></div>`).join("")
+    || '<div class="empty" style="text-align:left">まだメモはありません</div>'}
+    <div class="row" style="margin-top:6px"><textarea data-hs-notein="${esc(doc)}" rows="2" maxlength="4000" placeholder="${doc ? "この書類についてのメモ" : "全体のメモ（決めたこと・気になること）"}" style="flex:1"></textarea>
+      <button class="btn" data-hs-noteadd="${esc(doc)}">追加</button></div>`;
+}
+function hsDocsCard(v) {
+  if (v.docs_error) return `<div class="card"><h2>📁 書類</h2><div class="empty" style="text-align:left">${esc(v.docs_error)}</div></div>`;
+  const byDir = {};
+  (v.docs || []).forEach(d => (byDir[d.dir] = byDir[d.dir] || []).push(d));
+  const linked = p => (v.todos || []).filter(t => t.status !== "done" && (t.docs || []).includes(p)).length;
+  const notes = p => (v.notes || []).filter(n => n.doc === p).length;
+  const icon = k => (k === "pdf" ? "📄" : k === "image" ? "🖼" : "📎");
+  const body = Object.keys(byDir).sort().map(dir => `<details open><summary>📂 ${esc(dir || "（直下）")}（${byDir[dir].length}）</summary>
+    ${byDir[dir].map(d => `<div class="hs-doc${state.hs.doc === d.path ? " hs-sel" : ""}"><a href="#" data-hs-doc="${esc(d.path)}">${icon(d.kind)} ${esc(d.name)}</a>
+      <span class="hs-docinfo">${dqSize(d.size)}・${esc(hsWhen(d.mtime))}${linked(d.path) ? `・ToDo ${linked(d.path)}` : ""}${notes(d.path) ? `・メモ ${notes(d.path)}` : ""}</span></div>`).join("")}</details>`).join("");
+  return `<div class="card"><h2>📁 書類 <span class="hs-docinfo">${(v.docs || []).length} 件・読み取り専用</span></h2>${body || '<div class="empty" style="text-align:left">書類フォルダが空です。NAS のフォルダに入れると、ここに出ます</div>'}</div>`;
+}
+function hsPreviewCard(v) {
+  const d = (v.docs || []).find(x => x.path === state.hs.doc);
+  if (!d) return "";
+  const todos = (v.todos || []).filter(t => (t.docs || []).includes(d.path));
+  return `<div class="card" id="hs-preview"><h2>${esc(d.name)} <button class="btn btn-xs right" data-hs-close>閉じる</button></h2>
+    <div class="hs-docinfo">${esc(d.path)}・${dqSize(d.size)}・更新 ${esc(hsWhen(d.mtime))}</div>
+    <div class="row" style="margin:6px 0"><button class="btn" data-hs-open>${d.kind === "other" ? "⬇ ダウンロード" : "↗ 新しいタブで開く"}</button>
+      <button class="btn" data-hs-newdoc>＋ この書類の ToDo</button></div>
+    <div id="hs-view">${d.kind === "other" ? '<div class="empty" style="text-align:left">この形式は画面では表示できません（ダウンロードして開いてください）</div>' : '<div class="empty">読み込み中…</div>'}</div>
+    <h3 class="hs-h3">関連する ToDo</h3>${todos.map(t => hsTodoRow(v, t)).join("") || '<div class="empty" style="text-align:left">まだありません</div>'}
+    <h3 class="hs-h3">この書類のメモ</h3>${hsNotes(v, d.path)}</div>`;
+}
+function hsDraw() {
+  const main = document.getElementById("main"), v = state.hs.v;
+  if (!v.enabled) {
+    main.innerHTML = `<div class="card"><h2>家の計画は無効です</h2><div class="md">config/fleet.yaml に <code>house:</code> を追加して
+      <code>enabled: true</code> にすると使えます（書き方は config/fleet.example.yaml）。</div></div>`;
+    return;
+  }
+  const open = (v.todos || []).filter(t => t.status !== "done"), done = (v.todos || []).filter(t => t.status === "done");
+  const late = open.filter(t => t.due && hsDays(t.due, v.today) < 0), soon = open.filter(t => t.due && hsDays(t.due, v.today) >= 0 && hsDays(t.due, v.today) <= 7);
+  const groups = [["⚠ 期日を過ぎた", late], ["📅 7日以内", soon],
+    ["これから", open.filter(t => t.due && hsDays(t.due, v.today) > 7)], ["期日なし", open.filter(t => !t.due)]];
+  main.innerHTML = `<div class="card"><h2>🏠 ${esc(v.label)} <button class="btn primary right" data-hs-new>＋ ToDo</button></h2>
+      <div class="hs-meta"><span class="pill ${late.length ? "hs-late" : ""}">期日超過 ${late.length}</span> <span class="pill ${soon.length ? "hs-soon" : ""}">7日以内 ${soon.length}</span>
+        <span class="pill">未完了 ${open.length}</span> <span class="pill">書類 ${(v.docs || []).length}</span>
+        ${v.updated_by ? `<span class="hs-docinfo">最終更新 ${esc(v.updated_by)} ${esc(hsWhen(v.updated))}</span>` : ""}</div></div>
+    ${state.hs.edit ? hsForm(v) : ""}
+    <div class="card"><h2>✅ 予定・ToDo</h2>${groups.filter(g => g[1].length).map(g => `<h3 class="hs-h3">${g[0]}（${g[1].length}）</h3>${g[1].map(t => hsTodoRow(v, t)).join("")}`).join("")
+      || '<div class="empty" style="text-align:left">まだ ToDo はありません。「＋ ToDo」から追加してください</div>'}
+      ${done.length ? `<details><summary class="hs-h3">完了（${done.length}）</summary>${done.map(t => hsTodoRow(v, t)).join("")}</details>` : ""}</div>
+    ${hsPreviewCard(v)}
+    ${hsDocsCard(v)}
+    <div class="card"><h2>📝 メモ</h2>${hsNotes(v, "")}</div>
+    ${(v.history || []).length ? `<details class="card"><summary><b>更新履歴</b></summary>${v.history.map(h => `<div class="hs-docinfo">${esc(hsWhen(h.at))} ${esc(h.by)}：${esc(h.action)}「${esc(h.detail)}」</div>`).join("")}</details>` : ""}`;
+  hsLoadView();
+}
+async function hsBlob(path) {
+  const c = state.hs.blobs;
+  if (c[path]) return c[path];
+  const res = await fetch("/api/house/file?path=" + encodeURIComponent(path), { headers: { "X-Nakama-Token": TOKEN } });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "書類を読み込めませんでした");
+  const keys = Object.keys(c);
+  if (keys.length >= 8) { URL.revokeObjectURL(c[keys[0]].url); delete c[keys[0]]; }  // keep a few, free the rest
+  return (c[path] = { url: URL.createObjectURL(await res.blob()) });
+}
+async function hsLoadView() {
+  const v = state.hs.v, d = (v.docs || []).find(x => x.path === state.hs.doc), el = document.getElementById("hs-view");
+  if (!d || !el || d.kind === "other") return;
+  try {
+    const { url } = await hsBlob(d.path);
+    if (state.hs.doc !== d.path || !document.getElementById("hs-view")) return;
+    el.innerHTML = d.kind === "pdf" ? `<iframe class="hs-frame" src="${url}" title="${esc(d.name)}"></iframe>`
+      : `<img src="${url}" alt="${esc(d.name)}" class="hs-img">`;
+  } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+async function renderHouse() {
+  const main = document.getElementById("main");
+  state.hs = state.hs || { edit: null, doc: "", prefillDocs: [], blobs: {} };
+  try { state.hs.v = await api("/api/house"); }
+  catch (e) { if (state.tab === "house") main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (state.tab === "house") hsDraw();
+}
+async function hsPost(path, body, msg) {
+  try { state.hs.v = await api(path, body); if (msg) toast(msg); hsDraw(); return true; }
+  catch (e) { toast(e.message); return false; }
+}
+document.addEventListener("click", async e => {
+  if (state.tab !== "house" || !state.hs || !state.hs.v) return;
+  const t = e.target, s = state.hs, v = s.v, hit = sel => t.closest(sel);
+  let b;
+  if ((b = hit("[data-hs-doc]"))) {
+    e.preventDefault(); s.doc = b.dataset.hsDoc; hsDraw();
+    document.getElementById("hs-preview")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  } else if (hit("[data-hs-close]")) { s.doc = ""; hsDraw(); }
+  else if (hit("[data-hs-open]")) {
+    const d = (v.docs || []).find(x => x.path === s.doc); if (!d) return;
+    try {
+      const { url } = await hsBlob(d.path);
+      if (d.kind === "other") { const a = document.createElement("a"); a.href = url; a.download = d.name; document.body.appendChild(a); a.click(); a.remove(); }
+      else window.open(url, "_blank", "noopener");
+    } catch (err) { toast(err.message); }
+  } else if (hit("[data-hs-new]")) { s.edit = "new"; s.prefillDocs = []; hsDraw(); document.getElementById("hs-f-title")?.focus(); }
+  else if (hit("[data-hs-newdoc]")) { s.edit = "new"; s.prefillDocs = [s.doc]; hsDraw(); document.getElementById("hs-form")?.scrollIntoView({ block: "start" }); }
+  else if ((b = hit("[data-hs-edit]"))) { s.edit = b.dataset.hsEdit; hsDraw(); document.getElementById("hs-form")?.scrollIntoView({ block: "start" }); }
+  else if (hit("[data-hs-cancel]")) { s.edit = null; hsDraw(); }
+  else if (hit("[data-hs-save]")) {
+    const val = id => document.getElementById(id).value;
+    const body = { title: val("hs-f-title"), due: val("hs-f-due"), owner: val("hs-f-owner"), status: val("hs-f-status"), memo: val("hs-f-memo"),
+      docs: [...document.querySelectorAll('input[name="hs-f-doc"]:checked')].map(x => x.value) };
+    if (s.edit !== "new") body.id = s.edit;
+    const wasEdit = s.edit; s.edit = null;
+    if (!(await hsPost("/api/house/todo", body, "保存しました"))) { s.edit = wasEdit; }
+  } else if (hit("[data-hs-del]")) {
+    const todo = (v.todos || []).find(x => x.id === s.edit);
+    if (!todo || !confirm(`「${todo.title}」を削除します。よいですか？`)) return;
+    s.edit = null; await hsPost("/api/house/todo/delete", { id: todo.id }, "削除しました");
+  } else if ((b = hit("[data-hs-check]"))) {
+    const todo = (v.todos || []).find(x => x.id === b.dataset.hsCheck); if (!todo) return;
+    await hsPost("/api/house/todo", { ...todo, status: b.checked ? "done" : "todo" }, b.checked ? "完了にしました" : "未完了に戻しました");
+  } else if ((b = hit("[data-hs-noteadd]"))) {
+    const doc = b.dataset.hsNoteadd, box = [...document.querySelectorAll("[data-hs-notein]")].find(x => x.dataset.hsNotein === doc);
+    if (!box || !box.value.trim()) return;
+    await hsPost("/api/house/note", { text: box.value, doc }, "メモを追加しました");
+  } else if ((b = hit("[data-hs-notedel]"))) {
+    if (!confirm("このメモを削除します。よいですか？")) return;
+    await hsPost("/api/house/note/delete", { id: b.dataset.hsNotedel }, "削除しました");
+  }
+});
+
 // ---------- mtg: the MTG Tracker (another app on the NAS) in a frame ----------
 // The URL comes from the owner-only /api/mtg (fleet.yaml mtg.url). The frame loads it directly (no proxy).
 async function renderMtg() {
@@ -4500,6 +4704,16 @@ async function familySummaryHtml() {
         ? `<div style="font-size:15px"><b>${esc(w.week.slice(5).replace("-", "/"))} の週</b>：${who || "まだ記録なし"}</div>
            <div class="cal-legend" style="margin:4px 0 0">家族のタスク（予定のまま）: <b>${w.plans_open || 0}</b> 件・済み ${w.plans_done || 0} 件${w.unfinished ? `・やり残し ${w.unfinished} 件` : ""}${w.updated_by ? `・最終更新 ${esc(w.updated_by)}` : ""}</div>`
         : '<div class="empty" style="text-align:left">まだボードがありません</div>'}</div>`);
+    } catch { /* ignore */ }
+  }
+  if (can("house")) {
+    try {
+      const h = await api("/api/house"), open = (h.todos || []).filter(t => t.status !== "done");
+      const late = open.filter(t => t.due && hsDays(t.due, h.today) < 0).length;
+      cards.push(`<div class="card"><h2>🏠 ${esc(h.label || "家の計画")} <button class="btn right" data-tab="house">開く</button></h2>${open.length
+        ? `${late ? `<div style="color:var(--bad)">⚠ 期日を過ぎた ToDo が ${late} 件</div>` : ""}${open.slice(0, 3).map(t => `<div>${hsDue(t, h.today)} ${esc(t.title)}</div>`).join("")}
+           <div class="cal-legend" style="margin:4px 0 0">未完了 ${open.length} 件・書類 ${(h.docs || []).length} 件</div>`
+        : '<div class="empty" style="text-align:left">まだ ToDo はありません</div>'}</div>`);
     } catch { /* ignore */ }
   }
   return cards.length ? `<div class="split">${cards.join("")}</div>` : "";
@@ -6967,6 +7181,7 @@ async function render() {
   else if (tab.id === "kaji") renderKaji();
   else if (tab.id === "rongo") renderRongo();
   else if (tab.id === "mtg") renderMtg();
+  else if (tab.id === "house") renderHouse();
   else if (tab.id === "askai") renderAskai();
   else if (tab.id === "improve") renderImprove();
   else if (tab.id === "agents") renderAgents();
