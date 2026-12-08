@@ -417,6 +417,7 @@ def overview(samples: bool = True) -> dict:
         "version": build_info() | {"check": deploy_check()},
         "features": {"credit": spaces.feature_on("credit", fleet.credit),
                      "rongo": spaces.feature_on("rongo", fleet.rongo),
+                     "morning": spaces.feature_on("morning", fleet.morning),
                      "kaji": spaces.feature_on("kaji", fleet.kaji),
                      "sysmon": spaces.feature_on("sysmon", fleet.sysmon),
                      "mtg": spaces.feature_on("mtg", fleet.mtg),
@@ -3562,6 +3563,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/mtg":  # owner only (not in GUEST_TAB_APIS); 404 while the MTG tab is off
             from .personal import mtg
             self._dispatch(mtg.view)
+        elif url.path == "/api/morning":  # owner only (not in GUEST_TAB_APIS): asa's 今朝のサマリー
+            from .personal import morning
+            self._dispatch(morning.view)
         elif url.path == "/api/private-mcp":  # owner only: not in GUEST_TAB_APIS, so _guard refuses a guest
             from .personal import private_mcp
             self._dispatch(private_mcp.status)
@@ -4202,6 +4206,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/rongo/generate":
             from .personal import rongo
             self._dispatch(lambda: rongo.start_generation(str(body.get("id", ""))))
+        elif url.path == "/api/morning/run":  # owner only: make today's summary now (background)
+            from .personal import morning
+            self._dispatch(morning.start)
         elif url.path.startswith("/api/house/"):
             from .family import house
             me = self._me()

@@ -82,7 +82,7 @@ def test_research_is_the_only_web_agent_and_only_allow_listed_agents_may_call_it
     assert agentdesk.callable_agents("gurume") == ["research"]
     assert agentdesk.may_call("gurume", "research")
     callers = {n for n in agents if agentdesk.may_call(n, "research")}
-    assert callers == {"gurume", "kabu", "kakei"}                          # all private; work agents never search
+    assert callers == {"gurume", "kabu", "kakei", "gakusha"}                          # all private; work agents never search
     assert all(agents[n].environment == "private" and agents[n].writes == [] for n in callers)
     assert agentdesk.callable_agents("research") == []
 

@@ -449,6 +449,26 @@ Personal の「概要」に、NAS の CPU・メモリ・ディスク・LAN（上
 - データは `workspace/kaji/weeks/<月曜日>.json`、写真は `workspace/kaji/photos/`、履歴は `workspace/kaji/history/<月曜日>.jsonl`。週の削除はオーナーだけができます。
 - 家族にも使ってもらうには、`.env` の `NAKAMA_UI_GUEST_TABS` に `kaji` を足します（下の「ゲスト用パスワード」）。
 
+#### 今朝のサマリー（`morning`・Personal のホーム）
+毎朝 asa が、Personal のエージェントの「朝のチェック」と MTG Tracker の数字をまとめて、Personal ホームのいちばん上に出します。
+
+1. asa が `morning.agents`（既定: kabu・kakei・gakusha）に、それぞれの AGENT.md の「## 毎朝のチェック」を頼みます。各エージェントは必要なら research に検索を依頼します（依頼文に個人の数字は入れません）。
+2. MTG Tracker のフォルダ（`.env` の `NAKAMA_MTG_DIR`。読み取り専用でマウント）から、コレクション評価額、持っているカードの大きな値動き（±5% 以上・¥300 以上）、自分のデッキのフォーマットのメタの変化、デッキ／コレクションへのアドバイス、未読の共有記事、最近の大会を拾います（Claude は使いません）。
+3. asa が 1〜2 行の「ひとこと」と、株・家計・論文・MTG の要点（全体 20 行以内）にまとめます。各エージェントの元の答えは、カードの下に折りたたんで見られます。
+
+```yaml
+morning:
+  enabled: true
+  schedule: "30 6 * * *"
+  agents: [kabu, kakei, gakusha]
+  mtg: true
+  monthly_budget_usd: 15     # 超えたらその月は作らない（費用は costs.jsonl に morning-<名前> で記録）
+```
+
+- 「今すぐ作る」でいつでも作り直せます（1〜3 分）。結果は `workspace/morning/<日付>.json`。
+- 朝のチェックの中身は各エージェントの AGENT.md の「## 毎朝のチェック」、まとめ方は `agents/asa/AGENT.md` の「## Personal の朝のサマリー」です。好みは各 LOCAL.md に書けば反映されます。
+- 学者（gakusha）は `agents/gakusha/LOCAL.md` に興味のあるテーマ・自分の背景・読んだ論文を書くと、毎日 1 本選んで解説します。
+
 ### 家族などに画面を見せる（Tailscale の入口の後ろに置く・任意）
 
 画面を Tailscale 経由でほかの人に使ってもらうときは、Nakama のコンテナはそのままにします。そのうえで、**共有用の Tailscale の入口（別のコンテナ）**から、ホストに公開しているポートへ転送します。入口だけを相手に共有すれば、相手からは入口に並べたアプリしか見えません。ホストやほかのサービスには届きません。

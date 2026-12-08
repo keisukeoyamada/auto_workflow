@@ -34,6 +34,9 @@ services:
       # 家の計画 (fleet.yaml house): the couple's papers folder, READ-ONLY. Set NAKAMA_HOUSE_DOCS_DIR in .env
       # (e.g. "/volume1/share_drive/<shared folder>/<house>"); unset = ./house-docs (git-ignored, empty).
       - ${NAKAMA_HOUSE_DOCS_DIR:-./house-docs}:/app/house-docs:ro
+      # 今朝のサマリー (fleet.yaml morning): the MTG Tracker folder, READ-ONLY (its config.yaml, decks/ and data/mtg.sqlite).
+      # Set NAKAMA_MTG_DIR in .env (e.g. /volume1/docker/mtg-tracker); unset = ./mtg-none (git-ignored, empty = no MTG part).
+      - ${NAKAMA_MTG_DIR:-./mtg-none}:/app/mtg:ro
     # Dashboard at http://localhost:8765 . Inside the container it must bind 0.0.0.0;
     # the port mapping below keeps it reachable from this host only.
     command: ["serve", "--ui", "--host", "0.0.0.0"]

@@ -542,6 +542,7 @@ __NAKAMA_ICON_HEAD__
   .ag-btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; }
   .ag-btn.sel { outline: 2px solid var(--accent); } .ag-btn.off { opacity: .5; filter: grayscale(1); } .ag-btn.off.sel { opacity: .8; }
   .ag-why { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 0 5px; }
+  .mn-part { margin-top: 6px; } .mn-part summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   .ag-rel { margin-top: 10px; } .ag-rel summary { cursor: pointer; }
   .ag-edge { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 6px; font-size: 13px; }
   .ag-mini svg { width: 20px; height: 20px; vertical-align: middle; } .ag-arrow { color: var(--muted); font-size: 12px; }
@@ -2892,7 +2893,8 @@ function renderPersonal() {
   const o = state.overview || {}, f = o.features || {};
   const on = TABS.filter(t => t.feature && f[t.feature]);
   askPark();
-  document.getElementById("main").innerHTML = (GUEST_TABS.length ? "" : homeCoreHtml(o, true)) + `<div class="card"><h2>Personal</h2>
+  document.getElementById("main").innerHTML = (f.morning && !GUEST_TABS.length ? '<div id="morning-card"></div>' : "")
+    + (GUEST_TABS.length ? "" : homeCoreHtml(o, true)) + `<div class="card"><h2>Personal</h2>
     <div class="md">Personal スペースのホームです。config/fleet.yaml で機能を有効にすると、ここにタブが増えます（家事・クレジット精算は Family スペース）。</div>
     ${on.length ? `<div class="row" style="margin-top:10px">${on.map(t => `<button class="btn" data-tab="${t.id}">${esc(t.label)}</button>`).join("")}</div>`
       : '<div class="empty" style="text-align:left">まだ何も有効になっていません（使い方タブの「Personal」を参照）。</div>'}</div>
@@ -2904,6 +2906,31 @@ function renderPersonal() {
   if (!GUEST_TABS.length) homeCoreLoad();
   loadPrivateMcp();
   if (f.sysmon && !GUEST_TABS.length) loadSysmon(); else smStop();
+  if (f.morning && !GUEST_TABS.length) loadMorning();
+}
+
+// ---------- 今朝のサマリー (asa, Personal home top): the curated summary; each agent's own answer folded below ----------
+let morningPoll = null;
+async function loadMorning() {
+  const card = document.getElementById("morning-card"); if (!card) return;
+  let m; try { m = await api("/api/morning"); } catch (e) { card.innerHTML = `<div class="card"><div class="empty">${esc(e.message)}</div></div>`; return; }
+  if (!card.isConnected || !m.enabled) return;
+  const l = m.latest || {}, fresh = l.date === m.today;
+  const LABEL = { kabu: "📈 株リサーチ", kakei: "💴 家計", gakusha: "📚 学者" };
+  const parts = Object.entries(l.parts || {}).map(([n, p]) => `<details class="mn-part"><summary>${esc(LABEL[n] || n)} の答え</summary>
+      ${p.text ? `<div class="md">${renderMarkdown(p.text)}</div>` : `<div class="empty" style="text-align:left">取得できず: ${esc(p.error || "")}</div>`}</details>`).join("");
+  card.innerHTML = `<div class="card"><div class="nhead"><h2 style="margin:0">🌅 今朝のサマリー</h2>
+      <span class="pill ${fresh ? "ok" : ""}">${l.date ? (fresh ? "今日" : esc(l.date)) : "まだありません"}</span>
+      <button class="btn right" id="mn-run" ${m.running ? "disabled" : ""}>${m.running ? "作成中…（1〜3 分）" : "今すぐ作る"}</button></div>
+    ${l.summary ? `<div class="md" style="margin-top:6px">${renderMarkdown(l.summary)}</div>` : `<div class="empty" style="text-align:left">${esc(m.schedule_ja)}に asa が作ります。</div>`}
+    ${m.error ? `<div class="cal-legend" style="color:var(--bad)">前回の作成に失敗: ${esc(m.error)}</div>` : ""}
+    ${parts}
+    <div class="cal-legend" style="margin-top:6px">${esc(m.schedule_ja)}に作成・今月 $${m.month_spend_usd.toFixed(2)} / 上限 $${m.budget_usd.toFixed(0)}${l.cost_usd != null ? `・この回 $${Number(l.cost_usd).toFixed(3)}` : ""}</div></div>`;
+  document.getElementById("mn-run").onclick = async () => {
+    try { await api("/api/morning/run", {}); toast("asa がまとめ始めました（1〜3 分）"); loadMorning(); } catch (e) { toast(e.message); }
+  };
+  clearTimeout(morningPoll);
+  if (m.running) morningPoll = setTimeout(() => { if (state.tab === "personal") loadMorning(); }, 10000);
 }
 // NAS status card: owner only, drawn with inline SVG. Polls only while the Personal home is showing; a failure
 // leaves the rest of the page alone.
