@@ -154,6 +154,35 @@ def test_extra_rows_are_inserted_below_my_rows_of_the_day(monkeypatch):
         wp.append_plan("2026-12-05", [row], extra=True)          # no plan yet for that day
 
 
+def test_a_new_day_goes_right_below_my_latest_rows(monkeypatch):
+    # my 12/3 and 12/4 rows, then someone else's 12/4 / 12/5 rows: my 12/5 plan goes below my 12/4 row, not at the end
+    sheet = _Sheet({5: (_serial("2026-12-03"), "Me"), 6: (_serial("2026-12-04"), "Me"), 7: (_serial("2026-12-04"), "他の人"),
+                    8: (_serial("2026-12-05"), "他の人")})
+    monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
+    inserted = []
+
+    def fake_insert(ws, at, count, like):
+        inserted.append((at, count, like))
+        ws.grid = {((r + count if r >= at else r), c): v for (r, c), v in ws.grid.items()}
+        ws.last += count
+    monkeypatch.setattr(wp, "_insert_rows", fake_insert)
+    rows = [{"task": "A", "plan": 1}, {"task": "B", "plan": 2}]
+    r = wp.append_plan("2026-12-05", rows)
+    assert inserted == [(7, 2, 6)] and r["first_row"] == 7
+    assert [sheet.grid[(i, 14)] for i in (5, 6, 7, 8, 9, 10)] == ["Me", "Me", "Me", "Me", "他の人", "他の人"]
+    assert sheet.grid[(7, 10)] == _serial("2026-12-05") and sheet.grid[(8, 7)] == "B"
+    inserted.clear()
+    wp.append_plan("2026-12-02", [{"task": "C", "plan": 1}])     # nothing of mine on or before 12/2: the old place
+    assert inserted == []
+
+
+def test_first_plan_ever_goes_below_the_last_dated_row(monkeypatch):
+    sheet = _Sheet({5: (_serial("2026-12-04"), "他の人")})
+    monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
+    monkeypatch.setattr(wp, "_insert_rows", lambda *a, **k: pytest.fail("no insert without a row of mine"))
+    assert wp.append_plan("2026-12-05", [{"task": "A", "plan": 1}])["first_row"] == 6
+
+
 def test_columns_come_from_the_header_row(monkeypatch):
     monkeypatch.setattr(wp, "settings", lambda: {"header_row": 3})
     # the sheet after two columns were removed (no blank F, no 見込/実績)
