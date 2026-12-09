@@ -234,3 +234,36 @@ def test_projects_require_existing_folders(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         projects.upsert("B", [str(tmp_path / "missing")])
     assert "根拠" in projects.prompt_block()
+
+
+def test_wbs_missing_actual_columns_are_added_on_first_edit(tmp_path, monkeypatch):
+    # A WBS without 実績開始 / 実績完了: the first edit adds the header at the right end, then writes the date.
+    f = tmp_path / "no_actual_WBS.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "WBS"
+    ws.append(["WBS", "タスク", "担当", "開始", "終了", "状態", "備考"])
+    ws.append(["1", "準備"])
+    ws.append(["1.1", "調査", "自分", datetime(2026, 12, 8), datetime(2026, 12, 8), "完了"])
+    ws["D3"].number_format = "yyyy/mm/dd"
+    wb.save(f)
+    monkeypatch.setattr(wbs, "roots", lambda: [tmp_path])
+    monkeypatch.setattr(wbs, "BACKUP_DIR", tmp_path / "bk")
+    monkeypatch.setattr(wbs, "STAGE_DIR", tmp_path / "st")
+    monkeypatch.setattr(wbs, "PENDING_FILE", tmp_path / "st" / "pending.json")
+    monkeypatch.setattr(wbs, "CHANGES_MD", tmp_path / "st" / "changes.md")
+    monkeypatch.setattr(vault, "claude_roots", lambda: ([], []))
+    d = wbs.parse(f)
+    assert "actual_start" not in d["sheets"][0]["columns"]
+    assert wbs.stage(d["id"], "WBS", 3, "actual_start", "2026-12-08")["pending"] == 1   # no longer refused
+    r = wbs.update(d["id"], "WBS", 3, "actual_start", "2026-12-08", "昨日着手")
+    assert r["added_column"] and r["cell"] == "H3"
+    r = wbs.update(d["id"], "WBS", 3, "actual_end", "2026-12-08", "昨日完了")
+    assert r["cell"] == "I3"
+    out = openpyxl.load_workbook(f)["WBS"]
+    assert [out.cell(row=1, column=c).value for c in (8, 9)] == ["実績開始", "実績完了"]
+    assert out["H3"].value == datetime(2026, 12, 8) and out["H3"].number_format == "yyyy/mm/dd"  # styled like 開始
+    again = wbs.parse(f)["sheets"][0]
+    assert again["columns"]["actual_start"] == 7 and again["rows"][1]["actual_end"] == "2026-12-08"
+    with pytest.raises(wbs.WbsError):
+        wbs.update(d["id"], "WBS", 3, "effort", "1", "工数は追加しない")   # only the optional columns are added

@@ -36,6 +36,9 @@ COLS = {  # field -> header keywords (first match wins, normalised: no spaces / 
 }
 EDITABLE = ("status", "start", "end", "actual_start", "actual_end", "owner", "sub_owner", "note")
 TEXT_FIELDS = ("status", "owner", "sub_owner", "note")  # written as text; the rest are dates
+# Optional columns a WBS may lack: the first edit adds the header at the right end of the sheet (q: 12/9).
+ADDABLE = ("actual_start", "actual_end", "sub_owner", "note")
+ADD_HEADER = {"actual_start": "実績開始", "actual_end": "実績完了", "sub_owner": "サブ担当", "note": "備考"}
 DONE_WORDS = ("完了", "done", "済", "取り下げ", "取下げ", "中止")  # closed: no work left
 WBS_NO = re.compile(r"[A-Za-z]{0,3}\d+(\.\d+)*")  # 1 / 1.2.3 / M2
 _cache: dict[str, tuple[float, dict]] = {}
@@ -517,6 +520,20 @@ def _set_cell(xml: str, ref: str, new_cell: str, allow_formula: bool = False) ->
     return xml[:row_m.start()] + new_row + xml[row_m.end():], old
 
 
+def _add_column(xml: str, header_row: int, label: str) -> tuple[str, int]:
+    """Add a header cell right of the last used column (styled like its left neighbour). Returns (xml, 1-based col)."""
+    used = [_col_index(m.group(1)) for m in re.finditer(r'<c\b[^>]*\br="([A-Z]+)\d+"', xml)]
+    col = (max(used) if used else 0) + 1
+    left = _find_cell(xml, f"{_col_letter(col - 1)}{header_row}") if col > 1 else None
+    ref = f"{_col_letter(col)}{header_row}"
+    head = f'<c r="{ref}"{_style_attr(left.group(0)) if left else ""} t="inlineStr"><is><t>{_xml_escape(label)}</t></is></c>'
+    xml, _ = _set_cell(xml, ref, head)
+    # keep the <dimension> hint in step so Excel shows the new column at once
+    xml = re.sub(r'(<dimension\b[^>]*\bref="[A-Z]+\d+:)([A-Z]+)(\d+")',
+                 lambda m: m.group(1) + (_col_letter(col) if _col_index(m.group(2)) < col else m.group(2)) + m.group(3), xml, count=1)
+    return xml, col
+
+
 def _style_attr(old_cell: str) -> str:
     m = re.search(r'\bs="(\d+)"', old_cell)
     return f' s="{m.group(1)}"' if m else ""
@@ -553,7 +570,7 @@ def update(fid: str, sheet: str, row: int, field: str, value: str, reason: str, 
     path = by_id(fid)
     data = parse(path)
     sh = next((s for s in data["sheets"] if s["name"] == sheet), None)
-    if sh is None or field not in sh["columns"]:
+    if sh is None or (field not in sh["columns"] and field not in ADDABLE):
         raise WbsError("この WBS にはその列がありません")
     item = next((r for r in sh["rows"] if r["row"] == row), None)
     if item is None or row <= sh["header_row"]:
@@ -561,15 +578,24 @@ def update(fid: str, sheet: str, row: int, field: str, value: str, reason: str, 
     if expected_no and item["no"] != expected_no:
         raise WbsError(f"Excel の行がずれています（{row} 行目は今 {item['no'] or '空'}）。画面を再読み込みしてください")
     d = datetime.strptime(value, "%Y-%m-%d") if (field not in TEXT_FIELDS and value) else None
-    ref = f"{_col_letter(sh['columns'][field] + 1)}{row}"
     with zipfile.ZipFile(path) as z:
         members = {i.filename: (i, z.read(i.filename)) for i in z.infolist()}
         sheets = _sheet_paths(z)
     if sheet not in sheets or sheets[sheet] not in members:
         raise WbsError("シートが見つかりません")
     xml = members[sheets[sheet]][1].decode("utf-8")
+    added = field not in sh["columns"]
+    if added:
+        xml, col = _add_column(xml, sh["header_row"], ADD_HEADER[field])
+    else:
+        col = sh["columns"][field] + 1
+    ref = f"{_col_letter(col)}{row}"
     old_m = _find_cell(xml, ref)
     style = _style_attr(old_m.group(0)) if old_m else ""
+    if not style and added:  # a new column has no formatting yet: borrow it from the planned date / owner cell
+        twin = sh["columns"].get("start" if field not in TEXT_FIELDS else "owner")
+        twin_m = _find_cell(xml, f"{_col_letter(twin + 1)}{row}") if twin is not None else None
+        style = _style_attr(twin_m.group(0)) if twin_m else ""
     if not value:
         new_cell = f'<c r="{ref}"{style}/>'
     elif field in TEXT_FIELDS:
@@ -603,7 +629,7 @@ def update(fid: str, sheet: str, row: int, field: str, value: str, reason: str, 
     finally:
         tmp.unlink(missing_ok=True)
     _cache.pop(str(path.resolve()), None)
-    return {"cell": ref, "before": str(before), "after": value, "logged": bool(log_name)}
+    return {"cell": ref, "before": str(before), "after": value, "logged": bool(log_name), "added_column": added}
 
 
 
@@ -664,7 +690,7 @@ def stage(fid: str, sheet: str, row: int, field: str, value: str, reason: str = 
     path = by_id(fid)
     data = parse(path)
     sh = next((s for s in data["sheets"] if s["name"] == sheet), None)
-    if sh is None or field not in sh["columns"]:
+    if sh is None or (field not in sh["columns"] and field not in ADDABLE):
         raise WbsError("この WBS にはその列がありません")
     item = next((r for r in sh["rows"] if r["row"] == row), None)
     if item is None or item["parent"]:
