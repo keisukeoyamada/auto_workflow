@@ -97,7 +97,7 @@ PASTE_SOURCES = {"teams", "loop", "memo"}  # memo = one absence line routed from
 EDITABLE_STATUS = {
     WORKSPACE_DIR / "action_items": {"open", "waiting", "done"},
     WORKSPACE_DIR / "requests": {"open", "done"},
-    WORKSPACE_DIR / "memos": {"new", "triaged", "done"},
+    WORKSPACE_DIR / "memos": {"new", "triaged", "done", "archived"},
 }
 MAX_LIST = 200
 MAX_FILE_BYTES = 512 * 1024
@@ -607,21 +607,25 @@ def add_my_attendance(date: str, kind: str, hours: str = "", memo: str = "") -> 
     return MINE_MD.relative_to(ROOT).as_posix()
 
 
-def save_memo(text: str) -> str:
-    """Quick note from the dashboard (things heard in person etc.). status: new until something handles it."""
+def save_memo(text: str, images: list | None = None) -> str:
+    """Quick note from the dashboard (things heard in person etc.). status: new until something handles it.
+    images: photos as base64 / data: URLs, stored under workspace/memos/images and linked from the memo."""
+    from . import memos
+
     text = text.strip()
-    if not text:
+    if not text and not images:
         raise ValueError("メモが空です")
     if len(text) > 20000:
         raise ValueError("メモが長すぎます（2 万字まで）")
     now = datetime.now(ZoneInfo(load_fleet().timezone))
-    # Same text again within 60 s (double click, Ctrl+Enter + button): keep the first one only.
-    for prev in sorted((WORKSPACE_DIR / "memos").glob("*.md"), reverse=True)[:5]:
+    # Same text again within 60 s (double click, Ctrl+Enter + button): keep the first one only (photos: always new).
+    for prev in sorted((WORKSPACE_DIR / "memos").glob("*.md"), reverse=True)[:5] if text and not images else []:
         if time.time() - prev.stat().st_mtime < 60 and prev.read_text(encoding="utf-8").rstrip().endswith(text):
             return prev.relative_to(ROOT).as_posix()
     path = WORKSPACE_DIR / "memos" / f"{now.strftime('%Y%m%d-%H%M%S')}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"---\nstatus: new\ncreated: {now.isoformat(timespec='minutes')}\n---\n{text}\n", encoding="utf-8")
+    body = "\n".join(x for x in (text, memos.image_lines([str(d) for d in images or []])) if x)
+    path.write_text(f"---\nstatus: new\ncreated: {now.isoformat(timespec='minutes')}\n---\n{body}\n", encoding="utf-8")
     return path.relative_to(ROOT).as_posix()
 
 
@@ -3393,6 +3397,14 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/chats/events":
             self._dispatch(lambda: {"events": chat.events(q.get("chat", ""), int(q.get("after", 0))),
                                     "running": _chat_running(q.get("chat", ""))})
+        elif url.path == "/api/memo/image":  # a memo photo, fetched with the token and shown via a blob URL
+            from . import memos
+            try:
+                path = memos.image_path(q.get("name", ""))
+            except FileNotFoundError:
+                self._send(404, {"error": "not found"})
+                return
+            self._send(200, path.read_bytes(), memos.MIME[path.suffix[1:]])
         elif url.path == "/api/memo/detail":
             self._dispatch(lambda: memo_detail(q.get("memo", "")))
         elif url.path == "/api/kihyo/job":
@@ -4280,7 +4292,17 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/memo/apply":
             self._dispatch(lambda: apply_memo_item(str(body.get("memo", "")), int(body.get("index", -1)), str(body.get("action", ""))))
         elif url.path == "/api/memo":
-            self._dispatch(lambda: {"path": save_memo(str(body.get("text", "")))})
+            self._dispatch(lambda: {"path": save_memo(str(body.get("text", "")), list(body.get("images") or [])[:6])})
+        elif url.path in ("/api/memo/append", "/api/memo/proofread", "/api/memo/replace", "/api/memo/archive", "/api/memo/delete"):
+            from . import memos  # 追記 / AI 添削 (nothing saved) / 添削を採用 / アーカイブ / 削除 (to workspace/memos/trash)
+            stem = str(body.get("memo", ""))[:15]
+            self._dispatch({
+                "/api/memo/append": lambda: memos.append(stem, str(body.get("text", "")), list(body.get("images") or [])[:6]),
+                "/api/memo/proofread": lambda: memos.proofread(str(body.get("text", ""))),
+                "/api/memo/replace": lambda: memos.replace_body(stem, str(body.get("text", ""))),
+                "/api/memo/archive": lambda: memos.archive(stem, bool(body.get("on", True))),
+                "/api/memo/delete": lambda: memos.delete(stem),
+            }[url.path])
         elif url.path == "/api/notifications/ack":
             self._dispatch(lambda: {"acked": ack_notifications(list(body.get("ids") or []))})
         elif url.path == "/api/icon":
