@@ -356,7 +356,9 @@ def propose_actuals(day: str) -> dict[str, Any]:
     open_rows = [r for r in rows if not r["actual"]]
     plan_sum = sum(r["plan"] for r in open_rows) or 1.0
     rest = (target - fixed) if target is not None else sum(r["plan"] for r in open_rows)
-    rescale = target is not None and not open_rows and fixed and abs(target - fixed) >= 0.05
+    # scale the entered rows when every row is filled and the day differs from 勤怠, or when the entered rows
+    # alone are already over 勤怠 (open rows then stay at 0; 11/4: 17.5h entered vs 勤怠 11.2h)
+    rescale = target is not None and fixed and ((not open_rows and abs(target - fixed) >= 0.05) or fixed - target >= 0.05)
     out = []
     for r in rows:
         if rescale:  # every row is filled but the day differs from 勤怠: scale them all
@@ -366,7 +368,8 @@ def propose_actuals(day: str) -> dict[str, Any]:
         out.append({**r, "proposed": new})
     movable = out if rescale else [x for x in out if not x["actual"]]
     if target is not None and movable:  # put the rounding remainder on the biggest movable row
-        diff = round(target - sum(x["proposed"] for x in out), 2)
+        # Excel takes 0.5h steps only: aim at 勤怠 rounded to 0.5h (11.2h -> 11h), never at 11.2 itself
+        diff = _round_half(target - sum(x["proposed"] for x in out))
         big = max(movable, key=lambda x: x["actual"] if rescale else x["plan"])
         big["proposed"] = max(0.0, round(big["proposed"] + diff, 2))
     note = "勤怠（勤務表）にこの日の実働がないので、見込どおりの案です" if target is None else         "Excel の実績の合計が勤怠と違うので、比率を保って勤怠に合わせた案です" if rescale else ""
@@ -503,9 +506,9 @@ def apply_actuals(day: str, values: dict[str, Any]) -> dict[str, Any]:
             raise WorkplanError(f"{r} 行目が {day} の {s['member']} さんの行ではなくなっています（並べ替え等）。読み直してください")
         if v.get("task") is not None and str(ws.Cells(r, COLS["task"]).Value or "").strip() != str(v["task"]).strip():
             raise WorkplanError(f"{r} 行目の作業名が画面と違います（「{str(ws.Cells(r, COLS['task']).Value or '')[:30]}」）。読み直してください")
-        h = float(v.get("actual") or 0)
-        if not 0 <= h <= 24 or h * 2 != int(h * 2):
-            raise WorkplanError(f"{r} 行目の時間が範囲外か 0.5h 単位ではありません: {h}")
+        h = _round_half(float(v.get("actual") or 0))  # the sheet takes 0.5h steps: round instead of refusing (12/9)
+        if not 0 <= h <= 24:
+            raise WorkplanError(f"{r} 行目の時間が範囲外です: {h}")
         content = v.get("content")
         plan.append((r, h, None if content is None else str(content).strip()[:500]))
     for r, h, content in plan:

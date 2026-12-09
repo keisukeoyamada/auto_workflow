@@ -40,6 +40,24 @@ def test_actuals_spread_kintai_hours_by_plan(book):
     assert wp.propose_actuals("2026-12-05")["rows"] == []
 
 
+def test_actuals_stay_on_half_hours_when_kintai_is_not(book, monkeypatch):
+    # 勤怠 11.2h (not a 0.5h step): every proposal is a 0.5h step and the total is 11h, not 11.2h
+    monkeypatch.setattr(wp, "_working_hours", lambda: {"2026-12-01": 11.2, "2026-12-02": 10.6})
+    for day in ("2026-12-01", "2026-12-02"):
+        got = [r["proposed"] for r in wp.propose_actuals(day)["rows"]]
+        assert all(x * 2 == int(x * 2) for x in got), got
+    assert sum(r["proposed"] for r in wp.propose_actuals("2026-12-01")["rows"]) == 11.0
+    assert sum(r["proposed"] for r in wp.propose_actuals("2026-12-02")["rows"]) == 10.5
+
+
+def test_entered_rows_over_kintai_are_scaled_down_even_with_open_rows(book, monkeypatch):
+    rows = [r for r in book["rows"] if r["date"] == "2026-12-01"]
+    rows[0]["actual"], rows[1]["actual"] = 9.0, 0.0              # one row left empty, the other already over 勤怠
+    monkeypatch.setattr(wp, "_working_hours", lambda: {"2026-12-01": 6.0})
+    a = wp.propose_actuals("2026-12-01")
+    assert sum(r["proposed"] for r in a["rows"]) == 6.0 and a["rows"][1]["proposed"] == 0.0
+
+
 def test_plan_copies_the_latest_day_with_its_actuals(book):
     p = wp.propose_plan("2026-12-03")
     assert p["from"] == "2026-12-02" and not p["exists"]
@@ -176,6 +194,8 @@ def test_actuals_check_the_task_and_read_back(monkeypatch):
     assert r["verified"] and sheet.grid[(5, 12)] == 1.5 and sheet.grid[(5, 8)] == "西村さん問い合わせ"
     with pytest.raises(wp.WorkplanError):
         wp.apply_actuals("2026-12-04", {"5": {"actual": 1, "task": "別の作業"}})   # the row is not the one on screen
+    assert sheet.grid[(5, 12)] == 1.5                                           # nothing written by the refusal
+    wp.apply_actuals("2026-12-04", {"5": {"actual": 2.6, "task": "定例"}})       # not a 0.5h step: rounded, not refused
+    assert sheet.grid[(5, 12)] == 2.5
     with pytest.raises(wp.WorkplanError):
-        wp.apply_actuals("2026-12-04", {"5": {"actual": 1.25, "task": "定例"}})   # 0.5h steps only
-    assert sheet.grid[(5, 12)] == 1.5                                           # nothing written by the refusals
+        wp.apply_actuals("2026-12-04", {"5": {"actual": 25, "task": "定例"}})    # out of range is still refused
