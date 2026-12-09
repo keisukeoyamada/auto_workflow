@@ -48,7 +48,10 @@ _lock = threading.Lock()
 SYSTEM_PROMPT = """あなたは業務メールの一次仕分け担当です。1 通のメールを読み、JSON だけを返します（前後に文章を書かない）。
 {"summary": "2〜3 文の要約（誰が・何を・いつまでに）", "needs_reply": true/false, "priority": "high|normal|low",
  "reason": "返信要否の理由（1 文）", "draft": "返信の本文（action が reply なら必ず。check でも返事をすると話が早いとき（受領・確認中・質問）は書く。none なら空。署名・件名は不要）",
- "action": "reply|check|none", "todo": "オーナーがやること（1 文。action が none なら空）", "due": "YYYY-MM-DD（期限が読み取れるときだけ。なければ空）"}
+ "action": "reply|check|none", "todo": "オーナーがやること（1 文。action が none なら空）", "due": "YYYY-MM-DD（期限が読み取れるときだけ。なければ空）",
+ "escalate": null または {"title": "タスク名（20 字程度）", "ask": "誰に何を頼まれているか", "why": "なぜオーナーの作業になるか", "impact": "放置したときの影響", "next": "最初の一手"}}
+escalate の目安（返信だけでは終わらず、オーナーの作業が生まれるときだけ。迷ったら null）:
+- 作業・調査・資料作成・設定変更の依頼、障害やトラブルの対応、承認や判断のための準備
 action の目安:
 - reply: 返信が必要（needs_reply が true なら必ず reply）
 - check: 返信は要らないが、オーナーが何か確かめる・登録する・期限までに対応する必要がある（締切のある申込・承認依頼・障害の確認・会議の準備など）
@@ -158,6 +161,10 @@ def _describe(ev: dict[str, Any]) -> str:
         return f"- {who}: 返信案を直した\n  AI の案: {ev.get('before', '')[:600]}\n  直した後: {ev.get('after', '')[:600]}"
     if ev["type"] == "replied":
         return f"- {who}: 返信した（AI の判断どおり）"
+    if ev["type"] == "escalation":
+        made = "AI が作った" if ev.get("by") == "ai" else "オーナーが頼んだ"
+        did = "タスクにした" if ev.get("decision") == "task" else "タスクにしなかった"
+        return f"- {who}: {made}エスカレ「{ev.get('title', '')}」→ オーナーは{did}"
     if ev["type"] == "rule":
         return f"- ルール（オーナーのメモから・{who}）: {ev.get('rule', '')}"
     return ""
@@ -211,16 +218,20 @@ def _prompt(meta: dict[str, str], body: str) -> str:
             f"CC: {meta.get('cc', '')}\n件名: {meta.get('subject', '')}\n日時: {meta.get('date', '')}\n\n{body[:BODY_MAX]}")
 
 
-def parse_answer(text: str) -> dict[str, Any]:
+def parse_json(text: str) -> Any:
     m = re.search(r"\{.*\}", text or "", re.S)
     if not m:
         raise ValueError("Claude の答えに JSON がありません")
-    d = json.loads(m.group(0))
+    return json.loads(m.group(0))
+
+
+def parse_answer(text: str) -> dict[str, Any]:
+    d = parse_json(text)
     return {"summary": str(d.get("summary") or "").strip(), "needs_reply": bool(d.get("needs_reply")),
             "priority": str(d.get("priority") or "normal") if d.get("priority") in ("high", "normal", "low") else "normal",
             "reason": str(d.get("reason") or "").strip(), "draft": str(d.get("draft") or "").strip(),
             "action": "reply" if d.get("needs_reply") else (d.get("action") if d.get("action") in ("check", "none") else "none"),
-            "todo": str(d.get("todo") or "").strip(),
+            "todo": str(d.get("todo") or "").strip(), "escalate": _clean_esc(d.get("escalate")),
             "due": str(d.get("due") or "").strip() if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(d.get("due") or "").strip()) else ""}
 
 
@@ -257,6 +268,8 @@ def triage_one(path: Path, ask=None) -> dict[str, Any]:
         raise_action(mid, ans["action"], ans["todo"] or ans["summary"], ans["due"], ans["priority"])
     if ans["needs_reply"]:
         _write_back(mid, meta, "reply")
+    if ans["escalate"] and not esc_path(mid).exists():  # never overwrite one the owner already decided
+        write_escalation(mid, {**ans["escalate"], "due": ans["due"]}, by="ai")
     try:
         report_draft(mid, ask, meta=meta, body=body)  # notices asking for a report about one day (q202)
     except Exception:  # noqa: BLE001 - the judgement above stands; the button can retry
@@ -290,6 +303,99 @@ def raise_action(mid: str, action: str, todo: str, due: str = "", priority: str 
     p.write_text("\n".join(head + body) + "\n", encoding="utf-8")
     update(mail_path(mid), action_item=p.name, todo=todo)
     return p
+
+
+# ---------- escalation: a mail that makes work for the owner -> the owner decides whether it becomes a task ----------
+ESC_DIR = MAIL_DIR / "escalations"
+ESC_FIELDS = ("title", "ask", "why", "impact", "next")
+ESC_PROMPT = """あなたは業務メールからエスカレ（オーナーへの作業の持ち込み）を作る担当です。JSON だけを返します。
+{"title": "タスク名（20 字程度。動詞で終える）", "ask": "誰に何を頼まれているか", "why": "なぜオーナーの作業になるか",
+ "impact": "放置したときの影響", "next": "最初の一手（具体的に）", "due": "YYYY-MM-DD（期限が読み取れるときだけ。なければ空）"}
+作業が読み取れないメールでも、確かめるべきことを title にして必ず 1 件作る。日本語で短く。"""
+
+
+def esc_path(mid: str) -> Path:
+    return ESC_DIR / f"{mid}.json"
+
+
+def _clean_esc(d: Any) -> dict[str, str] | None:
+    if not isinstance(d, dict) or not str(d.get("title") or "").strip():
+        return None
+    out = {k: " ".join(str(d.get(k) or "").split())[:300] for k in ESC_FIELDS}
+    out["title"] = out["title"][:80]
+    due = str(d.get("due") or "").strip()
+    out["due"] = due if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due) else ""
+    return out
+
+
+def load_escalation(mid: str) -> dict[str, Any] | None:
+    try:
+        return json.loads(esc_path(mid).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _esc_action_path(mid: str) -> Path:
+    return ACTION_ITEMS / f"mail-{mid}-esc.md"
+
+
+def write_escalation(mid: str, esc: dict[str, str], by: str) -> dict[str, Any]:
+    """Save the escalation (pending until the owner decides) and put it on 要対応 as 【エスカレ】."""
+    meta, _ = read(mail_path(mid))
+    ESC_DIR.mkdir(parents=True, exist_ok=True)
+    data = {**esc, "id": mid, "by": by, "status": "pending", "at": datetime.now().isoformat(timespec="seconds")}
+    esc_path(mid).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    ACTION_ITEMS.mkdir(parents=True, exist_ok=True)
+    head = ["---", "status: open", "owner_action: escalate", f"remind_on: {esc.get('due') or datetime.now().date().isoformat()}",
+            "source: mailtriage", f"related: {mid} / workspace/mail/inbox/{mid}.md", "---"]
+    body = [f"# 【エスカレ】{esc['title']}", "", f"- 依頼: {esc.get('ask', '')}", f"- 理由: {esc.get('why', '')}",
+            f"- 放置したときの影響: {esc.get('impact', '')}", f"- 最初の一手: {esc.get('next', '')}",
+            f"- 元のメール: {meta.get('subject', '')}（{meta.get('from_name', '')}・{meta.get('date', '')[:16].replace('T', ' ')}）",
+            "- 受信タブのこのメールで「タスクにする / タスクにしない」を選んでください"]
+    _esc_action_path(mid).write_text("\n".join(head + body) + "\n", encoding="utf-8")
+    return data
+
+
+def escalate(mid: str, ask=None) -> dict[str, Any]:
+    """⚡ エスカレを作る: ask Claude for one escalation from this mail (the owner asked, so one is always made)."""
+    meta, body = read(mail_path(mid))
+    esc = _clean_esc(parse_json((ask or _ask)(_prompt(meta, body), ESC_PROMPT)))
+    if not esc:
+        raise ValueError("エスカレを作れませんでした（Claude の答えにタスク名がありません）。もう一度どうぞ")
+    write_escalation(mid, esc, by="owner")
+    return detail(mid)
+
+
+def decide_escalation(mid: str, decision: str, title: str = "", due: str = "") -> dict[str, Any]:
+    """The owner's call: task -> one line on the handwritten note (📅 due), dismiss -> closed. Both are learned."""
+    esc = load_escalation(mid)
+    if not esc:
+        raise ValueError("このメールにエスカレはありません")
+    if esc.get("status") != "pending":
+        raise ValueError("このエスカレはもう判断済みです")
+    if decision not in ("task", "dismiss"):
+        raise ValueError("decision は task / dismiss")
+    meta, _ = read(mail_path(mid))
+    title = " ".join((title or esc["title"]).split())[:200]
+    if due and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+        raise ValueError("期日は YYYY-MM-DD で")
+    if decision == "task":
+        from .. import todo_note
+
+        try:
+            added = todo_note.add_item(f"{title}（メール「{meta.get('subject', '')[:40]}」から）")
+            if due:
+                todo_note.set_due(added["line"], added["raw"], due)
+        except todo_note.NoteError as exc:  # e.g. todo_note.path not set: nothing is marked decided
+            raise ValueError(f"タスクにできませんでした: {exc}") from exc
+        esc["task"] = {"section": added.get("section", ""), "due": due}
+    esc.update(status=decision, title=title, decided_at=datetime.now().isoformat(timespec="seconds"))
+    esc_path(mid).write_text(json.dumps(esc, ensure_ascii=False, indent=1), encoding="utf-8")
+    ap = _esc_action_path(mid)
+    if ap.exists():
+        ap.write_text(re.sub(r"^status: open$", "status: done", ap.read_text(encoding="utf-8"), count=1, flags=re.M), encoding="utf-8")
+    record("escalation", meta, decision=decision, title=title, by=esc.get("by", ""))
+    return detail(mid)
 
 
 def report_draft(mid: str, ask=None, meta: dict[str, str] | None = None, body: str | None = None) -> dict[str, Any] | None:
@@ -498,6 +604,7 @@ def detail(mid: str) -> dict[str, Any]:
         action = {"file": f"workspace/action_items/{ap.name}", "status": a_meta.get("status", ""),
                   "kind": a_meta.get("owner_action", ""), "due": a_meta.get("remind_on", ""), "todo": meta.get("todo", "")}
     return {"id": mid, "meta": meta, "body": body, "draft": draft_text(mid), "rules": learned_rules(), "action": action,
+            "escalation": load_escalation(mid),
             "feedback": len(_events()), "same_kind": same}
 
 
