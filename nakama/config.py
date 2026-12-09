@@ -160,10 +160,6 @@ def load_fleet(path: Path | None = None) -> Fleet:
         if unknown:
             raise ConfigError(f"agents.{name}: unknown keys {sorted(unknown)} ({path})")
         agents[name] = AgentSpec(name=name, **spec)
-        # shared_writes: places every agent may write (share with each other, add to memos...). Agents that read
-        # the web are left out: a page could carry instructions, so they keep only their own `writes`.
-        if not agents[name].web:
-            agents[name].writes = list(dict.fromkeys([*agents[name].writes, *(str(w) for w in raw.get("shared_writes") or [])]))
         if not (AGENTS_DIR / name / "AGENT.md").exists():
             raise ConfigError(f"agents/{name}/AGENT.md is missing")
 
@@ -171,6 +167,13 @@ def load_fleet(path: Path | None = None) -> Fleet:
         bad = [c for c in a.can_call if c not in agents or c == name]
         if bad:
             raise ConfigError(f"agents.{name}.can_call: unknown agents {bad} ({path})")
+
+    # shared_writes: places every agent may write (share with each other, add to memos...). Agents that read the
+    # web - or can call one that does - are left out: a page could carry instructions, so they keep their own writes.
+    shared = [str(w) for w in raw.get("shared_writes") or []]
+    for a in agents.values():
+        if shared and not a.web and not any(agents[c].web for c in a.can_call):
+            a.writes = list(dict.fromkeys([*a.writes, *shared]))
 
     auth = str(raw.get("auth", "auto"))
     if auth not in AUTH_MODES:
