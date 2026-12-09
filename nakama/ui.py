@@ -1709,6 +1709,35 @@ def brief_material() -> str:
             + (nl.join(carry) or "- なし") + f"{nl}{nl}出力: `workspace/brief/{today}.md`")
 
 
+def retro_material() -> str:
+    """Nokori's 1 日の振り返り: today's done items, hours, memos and what is still open (prepared by Nakama)."""
+    nl = chr(10)
+    today = datetime.now(ZoneInfo(load_fleet().timezone)).date().isoformat()
+    parts = [f"## Nokori への振り返りの材料（Nakama が作成・{today}）"]
+    try:
+        done = [r for r in completed_index()["rows"] if str(r.get("when", "")).startswith(today)]
+        parts.append("### 今日完了したもの" + nl + (nl.join(f"- {r['title']}（{r['where']}）" for r in done[:40]) or "- なし"))
+    except Exception as exc:  # noqa: BLE001 - one missing source must not stop the review
+        parts.append(f"### 今日完了したもの{nl}- 読めませんでした: {exc}")
+    if spaces.has("work"):
+        try:
+            from .work import workplan
+
+            rows = [r for r in workplan.load()["rows"] if r["date"] == today]
+            parts.append("### 今日の稼働（見込 / 実績 h）" + nl + (nl.join(
+                f"- {r['task']}: {r.get('content', '')}（{r['plan']} / {r['actual']}）" for r in rows) or "- 記録なし"))
+        except Exception as exc:  # noqa: BLE001
+            parts.append(f"### 今日の稼働{nl}- 読めませんでした: {exc}")
+    memos = [p for p in sorted(MEMOS_DIR.glob(today.replace("-", "") + "-*.md"))]
+    parts.append("### 今日のメモ" + nl + (nl.join(f"- workspace/memos/{p.name}" for p in memos) or "- なし"))
+    try:
+        parts.append("### まだ残っているもの（タスク・要対応など）" + nl + assist_prompt("overall", {})["prompt"])
+    except Exception as exc:  # noqa: BLE001
+        parts.append(f"### まだ残っているもの{nl}- 読めませんでした: {exc}")
+    parts.append(f"出力: `workspace/reports/retro-{today}.md` と要対応 `workspace/action_items/{today}-nokori-retro.md`")
+    return (nl + nl).join(parts)
+
+
 def latest_brief() -> dict:
     files = sorted(BRIEF_DIR.glob("*.md"), reverse=True)
     if not files:
