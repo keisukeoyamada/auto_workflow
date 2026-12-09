@@ -49,6 +49,20 @@ def test_triage_summarises_judges_and_drafts(ws):
     assert mt.pending() == []  # judged once
 
 
+
+def test_check_mail_keeps_a_draft_but_info_mail_does_not(ws):
+    check = put("c", "申込の締切")
+    info = put("i", "お知らせ")
+    def ask(prompt, system):
+        is_check = "申込の締切" in prompt
+        return json.dumps({"summary": "s", "needs_reply": False, "action": "check" if is_check else "none",
+                           "todo": "申し込む" if is_check else "", "draft": "受領しました。確認して申し込みます。"}, ensure_ascii=False)
+    mt.triage(ask=ask)
+    assert mt.read(ws / "inbox" / f"{check}.md")[0]["status"] == "check"
+    assert mt.draft_text(check) == "受領しました。確認して申し込みます。"   # 要確認 mail gets a draft too (12/9)
+    assert not mt.draft_path(info).exists()                                 # 読めば済む mail: no draft even if one came back
+
+
 def test_corrections_become_feedback_and_rules(ws):
     a, b = put("a", "見積の件"), put("b", "お知らせ")
     mt.triage(ask=answer(True))

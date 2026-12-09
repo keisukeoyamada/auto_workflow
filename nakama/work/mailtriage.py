@@ -47,7 +47,7 @@ _lock = threading.Lock()
 
 SYSTEM_PROMPT = """あなたは業務メールの一次仕分け担当です。1 通のメールを読み、JSON だけを返します（前後に文章を書かない）。
 {"summary": "2〜3 文の要約（誰が・何を・いつまでに）", "needs_reply": true/false, "priority": "high|normal|low",
- "reason": "返信要否の理由（1 文）", "draft": "返信の本文（needs_reply が true のときだけ。署名・件名は不要）",
+ "reason": "返信要否の理由（1 文）", "draft": "返信の本文（action が reply なら必ず。check でも返事をすると話が早いとき（受領・確認中・質問）は書く。none なら空。署名・件名は不要）",
  "action": "reply|check|none", "todo": "オーナーがやること（1 文。action が none なら空）", "due": "YYYY-MM-DD（期限が読み取れるときだけ。なければ空）"}
 action の目安:
 - reply: 返信が必要（needs_reply が true なら必ず reply）
@@ -248,7 +248,7 @@ def triage_one(path: Path, ask=None) -> dict[str, Any]:
     meta, body = read(path)
     ans = parse_answer((ask or _ask)(_prompt(meta, body), SYSTEM_PROMPT))
     mid = path.stem
-    if ans["needs_reply"] and ans["draft"]:
+    if ans["draft"] and ans["action"] in ("reply", "check"):  # check mail gets a draft too when Claude wrote one
         write_draft(mid, meta, ans["summary"], ans["draft"])
     status = {"reply": "reply", "check": "check"}.get(ans["action"], "info")
     update(path, summary=ans["summary"], needs_reply="yes" if ans["needs_reply"] else "no", priority=ans["priority"],
