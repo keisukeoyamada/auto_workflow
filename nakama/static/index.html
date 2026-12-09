@@ -1044,8 +1044,10 @@ __NAKAMA_ICON_HEAD__
 <div id="restarting"><div><b>🔄 新しい版に入れ替え中です</b><br>数十秒で戻ります。戻ったら自動で読み直します。<br><span class="cal-legend" id="restarting-n"></span></div></div>
 <div id="qmemo"><div class="row" style="justify-content:space-between;margin-bottom:6px"><strong>📝 メモ</strong>
   <span class="cal-legend" style="margin:0">Ctrl+Enter で保存</span></div>
-  <textarea id="qmemo-text" placeholder="気づいたこと・フィードバック（今の画面名が先頭に付きます）"></textarea>
+  <textarea id="qmemo-text" placeholder="気づいたこと・フィードバック（今の画面名が先頭に付きます）。写真は貼り付け（Ctrl+V）でも入ります"></textarea>
+  <div class="memo-pics" data-pics="q"></div>
   <div class="row" style="margin-top:6px;gap:6px"><button class="btn primary" id="qmemo-save">メモに保存</button>
+    <label class="btn" title="写真を添える（6 枚まで。メモに保存のときだけ）">📷<input type="file" accept="image/*" multiple hidden data-picadd="q"></label>
     <button class="btn" id="qmemo-task" title="手書きノートにタスクとして追加">📓 タスクにする</button>
     <button class="btn" id="qmemo-req" title="このシステムへの改善要望として要望タブに追加（今の画面名が先頭に付きます）">🛠 要望にする</button>
     <button class="btn" id="qmemo-close" style="margin-left:auto">閉じる</button></div></div>
@@ -1766,13 +1768,13 @@ if (store.get("chatOpen") === "1") setTimeout(() => chatOpen(true), 0);
 
 // q119: memo pad on every screen; the current screen name is prefixed so the memo keeps its context
 async function quickMemo(asTask) {
-  const el = document.getElementById("qmemo-text"); const text = el.value.trim();
+  const el = document.getElementById("qmemo-text"); const text = el.value.trim() || ((memoPics.q || []).length && !asTask ? "（写真）" : "");
   if (!text) { toast("メモを書いてください"); return; }
   const where = (TABS.find(t => t.id === state.tab) || {}).label || state.tab;
   try {
     if (asTask === "req") { const r = await api("/api/devreq/add", { text: `[${where}] ${text}`, attachments: [] }); toast(`要望に追加しました${r && r.id ? `（${r.id}）` : ""}`); }
     else if (asTask) { const r = await api("/api/note/add", { text: `${text}（${where}から）`, star: false }); markJustAdded(r, `${text}（${where}から）`); refreshAfterTaskChange(); toast(`ノートの「${r.section || "先頭"}」にタスクとして追加しました`); }
-    else { await api("/api/memo", { text: `[${where}] ${text}` }); toast("メモを保存しました（Kikitori が振り分けます）"); }
+    else { await api("/api/memo", { text: `[${where}] ${text}`, images: memoPics.q || [] }); memoPics.q = []; showPics("q"); toast("メモを保存しました（Kikitori が振り分けます）"); }
     el.value = ""; loadMemos();
   } catch (e) { toast(e.message); }
 }
@@ -6527,10 +6529,11 @@ async function renderMemos() {
     <div class="viewer" id="memo-viewer"><div class="empty">左のメモを選んでください</div></div></div>`;
   let items = [];
   try { items = await api("/api/list?kind=memos"); } catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  const hiddenMemos = state.showDone ? 0 : items.filter(m => m.meta.status === "done").length;
-  if (!state.showDone) items = items.filter(m => m.meta.status !== "done");
+  const closed = m => ["done", "archived"].includes(m.meta.status);
+  const hiddenMemos = state.showDone ? 0 : items.filter(closed).length;
+  if (!state.showDone) items = items.filter(m => !closed(m));
   document.getElementById("list").insertAdjacentHTML("beforebegin", `<div class="row" style="margin:0 0 6px"><label class="cal-legend" style="margin:0;cursor:pointer">
-    <input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}> 処理済みも表示${hiddenMemos ? `（${hiddenMemos} 件を非表示）` : ""}</label>
+    <input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}> 処理済み・アーカイブも表示${hiddenMemos ? `（${hiddenMemos} 件を非表示）` : ""}</label>
     <button class="btn" id="memo-hist">🕘 メモの変遷</button></div>`);
   document.getElementById("list").innerHTML = items.length ? items.map(m => {
     const [icon, label] = MEMO_ICON[m.meta.route || (m.meta.status === "new" || !m.meta.status ? "new" : "keep")] || MEMO_ICON.keep;
@@ -6560,12 +6563,119 @@ async function openMemo(stem) {
       : `<button class="btn primary" data-memoapply="${i}">${ROUTE_BTN[x.route]}</button> <button class="btn" data-memodismiss="${i}">却下</button>`;
     return `<div class="card" style="margin:8px 0"><div><strong>${icon} ${esc(x.summary)}</strong></div>${body}<div style="margin-top:6px">${status}</div></div>`;
   }).join("");
-  v.innerHTML = `<div class="toolbar"><span class="path">workspace/memos/${esc(stem)}.md</span>${pill(m.meta.status || "new")}</div>
-    <div class="md">${renderMarkdown(m.body)}</div>
+  const archived = m.meta.status === "archived";
+  v.innerHTML = `<div class="toolbar"><span class="path">workspace/memos/${esc(stem)}.md</span>${pill(m.meta.status || "new")}
+      <span style="margin-left:auto;display:flex;gap:6px">
+        <button class="btn" data-memotool="proofread" title="メモ全体を Claude が読みやすく直した案を出します（採用するまで保存しません）">🪄 AI 添削</button>
+        <button class="btn" data-memotool="${archived ? "unarchive" : "archive"}" title="${archived ? "一覧に戻す" : "一覧から隠す（処理済み・アーカイブも表示 で出ます）"}">${archived ? "↩ アーカイブから戻す" : "🗃 アーカイブ"}</button>
+        <button class="btn" data-memotool="delete" title="ゴミ箱（workspace/memos/trash）へ移します">🗑 削除</button></span></div>
+    <div class="md" id="memo-body">${memoBodyHtml(m.body)}</div>
+    <div id="memo-proof"></div>
+    <div class="card" style="margin:8px 0;padding:10px 12px"><div class="cal-legend" style="margin:0 0 4px;font-weight:600">✍ 追記</div>
+      <textarea id="memo-add" placeholder="あとから分かったこと・続き（日時つきで下に足します）。写真は貼り付けでも入ります" style="width:100%;min-height:70px;box-sizing:border-box"></textarea>
+      <div class="memo-pics" data-pics="a"></div>
+      <div class="row" style="margin-top:6px;gap:6px"><button class="btn primary" data-memotool="append">＋ 追記する</button>
+        <button class="btn" data-memotool="tidy" title="書いた追記を Claude が整えます（この欄に入るので、確かめてから追記）">🪄 AI で整える</button>
+        <label class="btn" title="写真を添える">📷<input type="file" accept="image/*" multiple hidden data-picadd="a"></label></div></div>
     <h3>Kikitori の提案</h3>${m.has_suggestions ? (items || '<div class="empty">提案なし</div>')
-      : '<div class="empty">まだ振り分けていません（Kikitori は 8〜20 時の 30 分ごと。急ぐならダッシュボードで kikitori を実行）</div>'}
+      : '<div class="empty">まだ振り分けていません（Kikitori は 8〜20 時の毎時 50 分。急ぐならダッシュボードで kikitori を実行）</div>'}
     <div class="cal-legend">📋 は起票タブに手動ジョブを作るだけ。実際の起票はそこで検証・承認してからです。</div>`;
+  hydrateMemoImages(v); showPics("a");
 }
+
+// ---------- memo photos / 追記 / AI 添削 / アーカイブ / 削除 (Work and Personal alike) ----------
+const memoPics = {};  // "q" = quick memo, "a" = 追記 box: data: URLs waiting to be saved
+const MEMO_IMG = /^!\[[^\]]*\]\(images\/([0-9a-f]{24}\.(?:png|jpg|webp|gif))\)\s*$/;
+function memoBodyHtml(body) {  // Markdown text with the photo lines shown as pictures
+  const out = [], buf = [];
+  const flush = () => { if (buf.length) { out.push(renderMarkdown(buf.join("\n"))); buf.length = 0; } };
+  for (const line of String(body || "").split(/\r?\n/)) {
+    const m = line.match(MEMO_IMG);
+    if (m) { flush(); out.push(`<img data-memoimg="${esc(m[1])}" alt="写真" style="max-width:100%;max-height:360px;border:1px solid var(--line);border-radius:6px;margin:4px 0;cursor:zoom-in">`); }
+    else buf.push(line);
+  }
+  flush();
+  return out.join("");
+}
+async function hydrateMemoImages(root) {
+  for (const img of (root || document).querySelectorAll("img[data-memoimg]:not([src])")) {
+    try { const res = await fetch("/api/memo/image?name=" + encodeURIComponent(img.dataset.memoimg), { headers: { "X-Nakama-Token": TOKEN } });
+          if (res.ok) img.src = URL.createObjectURL(await res.blob()); } catch { /* leave the alt text */ }
+  }
+}
+function showPics(key) {
+  document.querySelectorAll(`[data-pics="${key}"]`).forEach(box => {
+    box.innerHTML = (memoPics[key] || []).map((d, i) => `<span style="position:relative;display:inline-block;margin:4px 4px 0 0">
+      <img src="${d}" style="height:56px;border:1px solid var(--line);border-radius:6px">
+      <button class="btn" data-picdel="${key}:${i}" style="position:absolute;top:-6px;right:-6px;padding:0 5px;font-size:11px" title="外す">×</button></span>`).join("");
+  });
+}
+async function addPics(key, files) {
+  memoPics[key] = memoPics[key] || [];
+  for (const f of files) {
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast("写真は PNG / JPEG / WebP / GIF だけです"); continue; }
+    if (memoPics[key].length >= 6) { toast("写真は 6 枚までです"); break; }
+    memoPics[key].push(await dqShrink(f));  // long side 1600px, like the 要望 attachments
+  }
+  showPics(key);
+}
+document.addEventListener("change", e => { const k = e.target.dataset && e.target.dataset.picadd; if (k) { addPics(k, [...e.target.files]); e.target.value = ""; } });
+document.addEventListener("paste", ev => {
+  const key = ev.target.id === "qmemo-text" ? "q" : ev.target.id === "memo-add" ? "a" : "";
+  if (!key) return;
+  const files = [...(ev.clipboardData || {}).items || []].filter(i => i.type.startsWith("image/")).map(i => i.getAsFile());
+  if (!files.length) return;
+  ev.preventDefault(); addPics(key, files);
+});
+document.addEventListener("click", async e => {
+  const del = e.target.closest("[data-picdel]");
+  if (del) { const [k, i] = del.dataset.picdel.split(":"); memoPics[k].splice(Number(i), 1); showPics(k); return; }
+  const b = e.target.closest("[data-memotool]"); if (!b) return;
+  const stem = state.selected.memos, what = b.dataset.memotool;
+  if (!stem) return;
+  const add = document.getElementById("memo-add");
+  try {
+    if (what === "append") {
+      if (!add.value.trim() && !(memoPics.a || []).length) { toast("追記する内容を書いてください"); return; }
+      b.disabled = true;
+      await api("/api/memo/append", { memo: stem, text: add.value, images: memoPics.a || [] });
+      memoPics.a = []; toast("追記しました"); openMemo(stem); return;
+    }
+    if (what === "tidy") {
+      if (!add.value.trim()) { toast("先に追記を書いてください"); return; }
+      b.disabled = true; toast("Claude が整えています（数十秒）");
+      add.value = (await api("/api/memo/proofread", { text: add.value })).text; b.disabled = false;
+      toast("整えました。確かめてから「＋ 追記する」を押してください"); return;
+    }
+    if (what === "proofread") {
+      b.disabled = true; toast("Claude が添削しています（数十秒）");
+      const d = await api("/api/memo/detail?memo=" + encodeURIComponent(stem));
+      const r = await api("/api/memo/proofread", { text: d.body });
+      b.disabled = false;
+      document.getElementById("memo-proof").innerHTML = `<div class="card" style="margin:8px 0;padding:10px 12px;border-left:3px solid var(--accent)">
+        <div class="cal-legend" style="margin:0 0 4px;font-weight:600">🪄 添削の案（直してから採用もできます）</div>
+        <textarea id="memo-proof-text" style="width:100%;min-height:160px;box-sizing:border-box">${esc(r.text)}</textarea>
+        <div class="row" style="margin-top:6px;gap:6px"><button class="btn primary" data-memotool="adopt">この内容で置き換える</button>
+          <button class="btn" data-memotool="unproof">やめる</button></div></div>`;
+      return;
+    }
+    if (what === "unproof") { document.getElementById("memo-proof").innerHTML = ""; return; }
+    if (what === "adopt") {
+      await api("/api/memo/replace", { memo: stem, text: document.getElementById("memo-proof-text").value });
+      toast("添削した内容で置き換えました"); openMemo(stem); return;
+    }
+    if (what === "archive" || what === "unarchive") {
+      await api("/api/memo/archive", { memo: stem, on: what === "archive" });
+      toast(what === "archive" ? "アーカイブしました（一覧から隠しました）" : "一覧に戻しました");
+      if (what === "archive") state.selected.memos = ""; render(); return;
+    }
+    if (what === "delete") {
+      if (!confirm("このメモを削除しますか？（workspace/memos/trash に移します）")) return;
+      await api("/api/memo/delete", { memo: stem });
+      state.selected.memos = ""; toast("削除しました（ゴミ箱へ移しました）"); render(); return;
+    }
+  } catch (er) { toast(er.message); b.disabled = false; }
+});
 
 // ---------- Kihyo page ----------
 const JOB_JA = { running: ["作成中…", "running"], ready: ["レビュー待ち", "open"], promoted: ["昇格済み", "done"], failed: ["失敗", "off"] };
