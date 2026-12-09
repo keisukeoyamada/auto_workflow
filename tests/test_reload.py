@@ -35,7 +35,8 @@ def test_inbox_counts_last_24h_and_alerts_apart():
     mail = lambda status, hours_ago: {"meta": {"status": status, "date": (now - timedelta(hours=hours_ago)).isoformat()}}
     items = [mail("info", 1), mail("reply", 2), mail("alert", 3), mail("monitor", 4), mail("info", 30),
              mail("reply", 50), {"meta": {"status": "new"}}]
-    assert _inbox_counts(items, now) == {"inbox_new": 2, "inbox_alerts": 2, "inbox_reply": 2, "inbox_check": 0, "inbox_waiting": 3}
+    assert _inbox_counts(items, now) == {"inbox_new": 2, "inbox_alerts": 2, "inbox_reply": 2, "inbox_check": 0, "inbox_waiting": 3,
+                                         "inbox_open": 5}   # info x2 + reply x2 + new: alerts left out, any age
 
 
 def test_list_cache_rereads_changed_files_and_hides_alerts(tmp_path, monkeypatch):

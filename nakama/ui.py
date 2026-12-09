@@ -340,6 +340,8 @@ def system_jobs() -> list[dict]:
 # Inbox mails still waiting for the owner: hand-made "new", Outlook mails not yet judged
 # (triage / hold) and those Claude says need a reply. Monitor alerts and handled mail are left out.
 INBOX_WAITING = {"new", "triage", "hold", "reply", "check"}
+# What the 受信 list hides unless 読んだ・返信不要・返信済みも表示: mail the owner handled, and monitor alerts
+INBOX_HANDLED = {"read", "skipped", "done", "closed", "skip", "monitor", "alert"}
 
 def _inbox_counts(items: list[dict], now: datetime) -> dict:
     """Dashboard numbers: mail that arrived in the last 24 h (monitor alerts counted apart),
@@ -365,6 +367,8 @@ def _inbox_counts(items: list[dict], now: datetime) -> dict:
         "inbox_reply": sum(1 for i in items if i["meta"].get("status") == "reply"),
         "inbox_check": sum(1 for i in items if i["meta"].get("status") == "check"),
         "inbox_waiting": sum(1 for i in items if i["meta"].get("status") in INBOX_WAITING),
+        # the dashboard's big number: what the 受信 list shows (not handled yet, any age; Teams has its own tab)
+        "inbox_open": sum(1 for i in items if i["meta"].get("status") not in INBOX_HANDLED and i["meta"].get("source") != "teams"),
     }
 
 

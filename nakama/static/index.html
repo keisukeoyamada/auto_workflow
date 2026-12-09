@@ -1953,8 +1953,9 @@ function renderHome() {
     <div class="home-top"><div class="tiles home-tiles">
       ${tile("レビュー待ちの下書き", o.counts.drafts, "drafts")}
       ${tile("要対応（open）", o.counts.action_items_open, "action_items")}
-      ${tile("新着メール（24 時間）", o.counts.inbox_new, "inbox",
-        `<div class="muted" style="font-size:12px">${o.counts.inbox_reply ? `<span style="color:var(--bad);font-weight:600">要返信 ${o.counts.inbox_reply}</span>` : "要返信 0"}・要確認 ${o.counts.inbox_check || 0}・監視 ${o.counts.inbox_alerts || 0}</div>`)}
+      ${tile("未処理のメール", o.counts.inbox_open ?? o.counts.inbox_new, "inbox",
+        `<div class="muted" style="font-size:12px">${o.counts.inbox_reply ? `<span style="color:var(--bad);font-weight:600">要返信 ${o.counts.inbox_reply}</span>` : "要返信 0"}・要確認 ${o.counts.inbox_check || 0}</div>
+         <div class="muted" style="font-size:11px" title="未処理 = 読んだ・返信不要・返信した をまだ押していないメール（受信タブに出ている件数）">24 時間の新着 ${o.counts.inbox_new || 0}・監視 ${o.counts.inbox_alerts || 0}（別集計）</div>`)}
       ${tile("未処理の変更依頼", o.counts.requests_open, "requests")}
       ${o.checks ? `${tile("期限切れのタスク", o.checks.overdue ? `<span style="color:var(--bad)">${o.checks.overdue}</span>` : 0, "tasks")}
       ${tile("今日が期日", o.checks.duetoday, "tasks")}
@@ -7434,7 +7435,7 @@ function setMobileSummary(key, text) {
 function mobilizeHome(o) {
   const main = document.getElementById("main"), q = sel => { const n = main.querySelector(sel); return n && (n.closest(".card") || n); };
   const c = o.checks || {}, k = o.counts || {};
-  const nz = [["下書き", k.drafts], ["要対応", k.action_items_open], ["新着", k.inbox_new], ["変更依頼", k.requests_open],
+  const nz = [["下書き", k.drafts], ["要対応", k.action_items_open], ["未処理メール", k.inbox_open ?? k.inbox_new], ["変更依頼", k.requests_open],
               ["期限切れ", c.overdue], ["今日期日", c.duetoday]].filter(x => x[1]).map(x => `${x[0]} ${x[1]}`);
   const defs = [
     ["counts", "now", "要対応", nz.join("・") || "なし", main.querySelector(".tiles")],
@@ -7631,7 +7632,7 @@ function renderCountBar(o, byId) {
   const k = o.counts || {}, c = o.checks || {};
   const chips = [
     ["下書き", k.drafts, "drafts"], ["要対応", k.action_items_open, "action_items"],
-    ["新着メール", k.inbox_new, "inbox", k.inbox_reply ? "warn" : ""], ["変更依頼", k.requests_open, "requests"],
+    ["未処理メール", k.inbox_open ?? k.inbox_new, "inbox", k.inbox_reply ? "warn" : ""], ["変更依頼", k.requests_open, "requests"],
     ["期限切れ", c.overdue, "tasks", c.overdue ? "bad" : ""], ["今日が期日", c.duetoday, "tasks"],
     ["ルーティン残", c.routine_left, "routine"], ["WBS 転記待ち", c.wbs_pending, "wbs"], ["改善要望", c.devreq_open, "devreq"],
   ].filter(([, v, tab]) => v !== undefined && v !== null && byId[tab]);
