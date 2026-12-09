@@ -525,31 +525,42 @@ def apply_actuals(day: str, values: dict[str, Any]) -> dict[str, Any]:
 
 
 def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> dict[str, Any]:
-    """Write new plan rows into the formula-only rows right below the last dated row (no blank row: rule 10).
-    extra=True: add rows to a day the member already has (a task that came up during the day). They are INSERTED
-    right below the member's last row of that day (rows below shift down), with that row's format and formulas."""
+    """Write a day's new plan rows so the member's rows stay together (no one else's name in between, 12/9):
+    they are INSERTED right below the member's latest row dated on or before `day` (rows below shift down, with
+    that row's format and formulas). With no such row yet, they go into the formula-only rows right below the last
+    dated row (no blank row: rule 10).
+    extra=True: add rows to a day the member already has (a task that came up during the day), right below the
+    member's last row of that day."""
     if not rows:
         raise WorkplanError("書く行がありません")
     s, ws = _sheet_for_write()
     last = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
     r, mine = s["header_row"] + 1, 0
+    before, before_date = 0, ""  # the member's latest row dated on or before `day` (the last one of that date)
     vals = ws.Range(ws.Cells(1, COLS["date"]), ws.Cells(last, COLS["who"])).Value  # J..N
     for i, v in enumerate(vals, start=1):
         d = _as_date(v[0])
         if d:
             r = i
-            if d.isoformat() == day and s["member"] in str(v[-1] or ""):
+            if s["member"] not in str(v[-1] or ""):
+                continue
+            if d.isoformat() == day:
                 if not extra:  # never write the same day's plan twice
                     raise WorkplanError(f"{day} の {s['member']} さんの行はもうあります（{i} 行目）。読み直してください")
                 mine = i
+            elif d.isoformat() < day and d.isoformat() >= before_date:
+                before, before_date = i, d.isoformat()
     if extra and not mine:
         raise WorkplanError(f"{day} の行がまだありません。先に「今日の予定」を書き込んでください")
     if extra:
         start = mine + 1
         _insert_rows(ws, start, len(rows), like=mine)
+    elif before:  # right below my own rows: nobody else's row ends up between mine
+        start = before + 1
+        _insert_rows(ws, start, len(rows), like=before)
     else:
         start = r + 1  # the sheet's rule 10: no blank rows (the rows below the last one are pre-filled formula rows)
-    for k in range(len(rows) if not extra else 0):  # every target row must be empty in B..L and N
+    for k in range(len(rows) if not (extra or before) else 0):  # every target row must be empty in B..L and N
         rr = start + k
         if any(ws.Cells(rr, c).Value not in (None, "") for c in set(COLS.values())):
             raise WorkplanError(f"{rr} 行目が空いていません（誰かが書き込み中かもしれません）。読み直してください")
