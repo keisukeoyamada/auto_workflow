@@ -356,7 +356,9 @@ def propose_actuals(day: str) -> dict[str, Any]:
     open_rows = [r for r in rows if not r["actual"]]
     plan_sum = sum(r["plan"] for r in open_rows) or 1.0
     rest = (target - fixed) if target is not None else sum(r["plan"] for r in open_rows)
-    rescale = target is not None and not open_rows and fixed and abs(target - fixed) >= 0.05
+    # scale the entered rows when every row is filled and the day differs from 勤怠, or when the entered rows
+    # alone are already over 勤怠 (open rows then stay at 0; 11/4: 17.5h entered vs 勤怠 11.2h)
+    rescale = target is not None and fixed and ((not open_rows and abs(target - fixed) >= 0.05) or fixed - target >= 0.05)
     out = []
     for r in rows:
         if rescale:  # every row is filled but the day differs from 勤怠: scale them all

@@ -50,6 +50,14 @@ def test_actuals_stay_on_half_hours_when_kintai_is_not(book, monkeypatch):
     assert sum(r["proposed"] for r in wp.propose_actuals("2026-12-02")["rows"]) == 10.5
 
 
+def test_entered_rows_over_kintai_are_scaled_down_even_with_open_rows(book, monkeypatch):
+    rows = [r for r in book["rows"] if r["date"] == "2026-12-01"]
+    rows[0]["actual"], rows[1]["actual"] = 9.0, 0.0              # one row left empty, the other already over 勤怠
+    monkeypatch.setattr(wp, "_working_hours", lambda: {"2026-12-01": 6.0})
+    a = wp.propose_actuals("2026-12-01")
+    assert sum(r["proposed"] for r in a["rows"]) == 6.0 and a["rows"][1]["proposed"] == 0.0
+
+
 def test_plan_copies_the_latest_day_with_its_actuals(book):
     p = wp.propose_plan("2026-12-03")
     assert p["from"] == "2026-12-02" and not p["exists"]
