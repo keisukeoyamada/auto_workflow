@@ -2170,7 +2170,7 @@ function mailItem(it) {
   return `<div class="item${hot ? " mail-hot" : ""}" data-path="${esc(it.path)}"><div class="t">${hot && m.priority === "high" ? "🔥 " : ""}${esc(it.title || it.name)}</div>
     ${m.summary ? `<div class="s mail-sum">${esc(m.summary)}</div>` : ""}
     ${m.todo && ["reply", "check"].includes(m.status) ? `<div class="s" style="font-weight:600">📌 ${esc(m.todo)}</div>` : ""}
-    <div class="s">${pill(label, cls)} ${esc(m.from_name || m.from || "")} ${esc((m.date || "").slice(5, 16).replace("T", " ").replace("-", "/"))}${m.folder && m.folder !== "受信トレイ" ? ` <span class="muted">📁 ${esc(m.folder.split("/").pop())}</span>` : ""}${m.memo ? " 📝" : ""}</div>
+    <div class="s">${pill(label, cls)} ${esc(m.from_name || m.from || "")}${m.date ? ` <span class="muted" title="${esc(m.date)}">📅 受信 ${esc(m.date.slice(5, 16).replace("T", " ").replace("-", "/"))}</span>` : ""}${m.folder && m.folder !== "受信トレイ" ? ` <span class="muted">📁 ${esc(m.folder.split("/").pop())}</span>` : ""}${m.memo ? " 📝" : ""}</div>
     ${acts ? `<div class="row mail-acts" style="gap:4px;margin-top:4px">${acts}</div>` : ""}</div>`;
 }
 async function mailPanel(mid, given) {
@@ -2185,7 +2185,7 @@ async function mailPanel(mid, given) {
       ${d.same_kind.summary ? `<div style="margin:4px 0">${esc(d.same_kind.summary)}</div>` : ""}
       ${d.same_kind.memos.length ? `<div class="cal-legend" style="margin:6px 0 2px">過去のメモ（何だったか）</div>${d.same_kind.memos.map(x => `<div>・${esc(x.at.slice(5).replace("T", " "))} <a href="#" data-mailopen="${esc(x.mid)}">${esc(x.mid)}</a>${x.variant && x.variant === d.same_kind.variant ? ' <span class="pill">同じパターン</span>' : ""} ${esc(x.text)}</div>`).join("")}` : '<div class="cal-legend" style="margin:4px 0 0">過去のメモはまだありません。原因が分かったら下のメモ欄に書くと、次から同じ種類のメールに出ます。</div>'}</div>` : "";
   box.innerHTML = `<div class="card" style="margin:8px 0;padding:10px 12px">
-      <div>${pill(label, cls)} <b>${esc(m.from_name || "")}</b> <span class="muted">&lt;${esc(m.from || "")}&gt;</span> <span class="muted">${esc((m.date || "").slice(0, 16).replace("T", " "))}</span>${m.folder ? ` <span class="muted">📁 ${esc(m.folder)}</span>` : ""}</div>
+      <div>${pill(label, cls)} <b>${esc(m.from_name || "")}</b> <span class="muted">&lt;${esc(m.from || "")}&gt;</span> <span class="muted">📅 受信 ${esc((m.date || "—").slice(0, 16).replace("T", " "))}</span>${m.folder ? ` <span class="muted">📁 ${esc(m.folder)}</span>` : ""}</div>
       ${m.summary ? `<div style="margin:6px 0;font-weight:600">${esc(m.summary)}</div>` : ""}
       <div class="cal-legend" style="margin:0">${judged}</div>
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
