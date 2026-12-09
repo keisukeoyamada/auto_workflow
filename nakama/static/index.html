@@ -1244,6 +1244,10 @@ const groupOf = tabId => spaceGroups().find(g => g.tabs.includes(tabId)) || GROU
 const DONE_STATUS = new Set(["done", "skipped", "drafted", "closed", "skip"]);
 let state = { tab: location.hash.slice(1) || "home", space: store.get("space") || "", overview: null, selected: {}, mOpen: new Set(), mEdit: false, moreOpen: false, mobile: null,
               agentsOpen: store.get("agentsOpen") === "1", samples: store.get("samples") !== "0", cache: {}, notifOpen: new Set(), notifAcked: false, notif: null };
+// 完了も表示 / 返信不要・完了も表示 is remembered per tab: ticking it in one tab (or jumping to a done item)
+// must not keep showing read mail in 受信
+const doneByTab = {};
+Object.defineProperty(state, "showDone", { get: () => !!doneByTab[state.tab], set: v => { doneByTab[state.tab] = !!v; } });
 const sq = () => "samples=" + (state.samples ? "1" : "0");
 
 // ---------- utilities ----------
@@ -7730,7 +7734,7 @@ document.addEventListener("click", async ev => {
     if (x.tab === "note") { state.tab = "note"; location.hash = "note"; renderHeader(); renderNote(x.line); return; }
     if (x.tab === "wbs") { state.wbsSel = x.wbs_file; state.wbsJump = x.wbs_row; }
     if (x.tab === "routine") { state.rsel = x.rid; state.rmonth = x.month; }
-    if (x.path) { state.selected[x.tab] = x.path; state.showDone = true; }
+    if (x.path) { state.selected[x.tab] = x.path; doneByTab[x.tab] = true; }  // only the tab it opens
     state.tab = x.tab; location.hash = x.tab; render();
     return;
   }
