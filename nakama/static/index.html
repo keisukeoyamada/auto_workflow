@@ -2106,8 +2106,8 @@ async function renderKind(tab) {
   // monitor folders get a chip even while their alerts are not loaded
   const monFolders = isInbox && tab.id === "inbox" ? (state.olkMonitorFolders || []) : [];
   const hasStatus = items.some(i => i.meta.status);
-  // In 受信 the mail judged 返信不要 (by Claude: info, by the owner: skipped) is hidden too
-  const doneSet = isInbox ? new Set([...DONE_STATUS, "info", "read"]) : DONE_STATUS;
+  // In 受信 only mail the owner handled (読んだ / 返信不要 / 返信した) is hidden: Claude's 返信不要 (info) stays until read
+  const doneSet = isInbox ? new Set(["done", "skipped", "read", "closed", "skip"]) : DONE_STATUS;  // drafted (返信案あり) stays too
   const allItems = items;
   const hidden = hasStatus && !state.showDone ? items.filter(i => doneSet.has(i.meta.status)).length : 0;
   if (hidden) items = items.filter(i => !doneSet.has(i.meta.status));
@@ -2134,7 +2134,7 @@ async function renderKind(tab) {
   document.getElementById("show-done-wrap")?.remove();
   if (hasStatus) document.querySelector("#main .split").insertAdjacentHTML("beforebegin",
     `<label id="show-done-wrap" class="cal-legend" style="display:block;margin:0 0 6px;cursor:pointer"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}>
-      ${isInbox ? "返信不要・完了も表示" : "完了も表示"}${hidden ? `（${hidden} 件を非表示）` : ""}</label>`);
+      ${isInbox ? "読んだ・返信不要・返信済みも表示" : "完了も表示"}${hidden ? `（${hidden} 件を非表示）` : ""}</label>`);
   try { if (false) throw 0; }
   catch (e) { document.getElementById("list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const list = document.getElementById("list");
@@ -2287,7 +2287,7 @@ document.addEventListener("click", async e => {
 function mailSoftUpdate(d) {
   const path = "workspace/mail/inbox/" + d.id + ".md";
   const row = [...document.querySelectorAll("#list .item")].find(el => el.dataset.path === path);
-  const hide = !state.showDone && ["info", "read", "skipped", "done"].includes(d.meta.status);
+  const hide = !state.showDone && ["read", "skipped", "done"].includes(d.meta.status);
   if (row) {
     if (hide && !row.classList.contains("active")) row.remove();
     else {
