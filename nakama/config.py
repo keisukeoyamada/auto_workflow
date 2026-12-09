@@ -160,6 +160,10 @@ def load_fleet(path: Path | None = None) -> Fleet:
         if unknown:
             raise ConfigError(f"agents.{name}: unknown keys {sorted(unknown)} ({path})")
         agents[name] = AgentSpec(name=name, **spec)
+        # shared_writes: places every agent may write (share with each other, add to memos...). Agents that read
+        # the web are left out: a page could carry instructions, so they keep only their own `writes`.
+        if not agents[name].web:
+            agents[name].writes = list(dict.fromkeys([*agents[name].writes, *(str(w) for w in raw.get("shared_writes") or [])]))
         if not (AGENTS_DIR / name / "AGENT.md").exists():
             raise ConfigError(f"agents/{name}/AGENT.md is missing")
 

@@ -22,6 +22,9 @@ owner:
   # When `chat` is an MCP connector, only this Slack user may request changes.
   slack_user_id: ""
 
+# Every agent (except those with web: true) may also write here: share with each other, add to memos, raise items.
+shared_writes: [workspace/shared, workspace/memos, workspace/reports, workspace/action_items, knowledge]
+
 limits:
   # Hard stop for the whole fleet per calendar day (sum of run costs in logs/costs.jsonl).
   daily_budget_usd: 5.0
