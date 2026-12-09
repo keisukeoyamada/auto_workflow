@@ -3957,6 +3957,13 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError("このメールは報告の文面案の対象ではありません（fleet.yaml outlook.report_assist）")
                 return mailtriage.detail(mid)
             self._dispatch(mail_report)
+        elif url.path == "/api/mail/escalate":  # ⚡ エスカレを作る (one Claude call)
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.escalate(str(body.get("id", ""))[:12]))
+        elif url.path == "/api/mail/escalation":  # the owner's call on an escalation: タスクにする / タスクにしない
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.decide_escalation(str(body.get("id", ""))[:12], str(body.get("decision", "")),
+                                                               str(body.get("title", ""))[:200], str(body.get("due", ""))[:10]))
         elif url.path == "/api/mail/memo":  # memo on a mail -> kept + 御用聞き shares it with every agent
             from .work import mailtriage
             self._dispatch(lambda: mailtriage.save_memo(str(body.get("id", ""))[:12], str(body.get("text", ""))[:4000]))

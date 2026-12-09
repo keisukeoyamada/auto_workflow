@@ -2174,6 +2174,25 @@ function mailItem(it) {
     <div class="s">${pill(label, cls)} ${esc(m.from_name || m.from || "")}${m.date ? ` <span class="muted" title="${esc(m.date)}">📅 受信 ${esc(m.date.slice(5, 16).replace("T", " ").replace("-", "/"))}</span>` : ""}${m.folder && m.folder !== "受信トレイ" ? ` <span class="muted">📁 ${esc(m.folder.split("/").pop())}</span>` : ""}${m.memo ? " 📝" : ""}</div>
     ${acts ? `<div class="row mail-acts" style="gap:4px;margin-top:4px">${acts}</div>` : ""}</div>`;
 }
+// Escalation (a mail that makes work for the owner): the owner decides whether it becomes a task
+function escCard(d, mid) {
+  const e = d.escalation;
+  if (!e) return d.meta.status === "alert" || d.meta.status === "monitor" ? "" :
+    `<div class="row" style="margin:8px 0;gap:6px;align-items:center"><button class="btn" data-mailesc="make" data-mid="${esc(mid)}" title="このメールから、自分がやる作業（エスカレ）を Claude にまとめさせる（数十秒）">⚡ エスカレを作る</button>
+      <span class="cal-legend" style="margin:0">返信だけで終わらない作業がありそうなら</span></div>`;
+  const row = (k, v) => v ? `<div><span class="muted">${k}</span> ${esc(v)}</div>` : "";
+  const decided = e.status === "task" ? `📓 タスクにしました${e.task && e.task.due ? `（📅 ${esc(e.task.due)}）` : ""}` : e.status === "dismiss" ? "🙅 タスクにしませんでした" : "";
+  return `<div class="card" style="margin:8px 0;padding:10px 12px;border-left:3px solid var(--warn, #d97706)">
+      <div style="font-weight:600">⚡ エスカレ ${e.by === "ai" ? '<span class="pill">AI が作成</span>' : ""}</div>
+      ${e.status === "pending" ? `<input class="esc-title" data-mid="${esc(mid)}" value="${esc(e.title)}" style="width:100%;margin:6px 0" title="タスクにするときの名前（直せます）">`
+        : `<div style="margin:6px 0;font-weight:600">${esc(e.title)}</div>`}
+      ${row("依頼:", e.ask)}${row("理由:", e.why)}${row("放置すると:", e.impact)}${row("最初の一手:", e.next)}
+      ${e.status === "pending" ? `<div class="row" style="margin-top:8px;gap:6px;align-items:center;flex-wrap:wrap">
+          <label class="cal-legend" style="margin:0">期日 <input type="date" class="esc-due" data-mid="${esc(mid)}" value="${esc(e.due || "")}"></label>
+          <button class="btn primary" data-mailesc="task" data-mid="${esc(mid)}" title="手書きノートにタスクとして追加（期日つき）">📓 タスクにする</button>
+          <button class="btn" data-mailesc="dismiss" data-mid="${esc(mid)}" title="タスクにしない（この判断は次からの判定に使います）">🙅 タスクにしない</button></div>`
+        : `<div class="cal-legend" style="margin:6px 0 0">${decided}</div>`}</div>`;
+}
 async function mailPanel(mid, given) {
   const box = document.getElementById("mail-panel"); if (!box) return;
   let d = given;
@@ -2200,6 +2219,7 @@ async function mailPanel(mid, given) {
         <b>${d.action.kind === "reply" ? "返信" : "要確認"}</b> ${esc(d.action.todo || "")}${d.action.due ? `（${esc(d.action.due)} まで）` : ""}
         <a href="#" data-mailaction="${esc(d.action.file)}" style="margin-left:4px">要対応を開く</a></div>` : ""}
       ${m.read === "yes" ? '<div class="cal-legend" style="margin:6px 0 0">✓ 読んだ</div>' : ""}</div>
+    ${escCard(d, mid)}
     ${same}
     ${m.report ? `<div class="row" style="margin:8px 0 0;gap:6px;align-items:center"><span class="pill warn">📝 ${esc(m.report)}（${esc(m.report_day || "")}）</span>
       <button class="btn" id="mail-report" data-mid="${esc(mid)}" title="その日のタスク・作業メモ・勤務表から文面案を作り直す">↻ 文面案を作り直す</button></div>` : ""}
@@ -2261,6 +2281,20 @@ document.addEventListener("click", e => {
   }
   const a = e.target.closest("[data-mailaction]");
   if (a) { e.preventDefault(); jumpToItem("action_items", a.dataset.mailaction); }
+});
+document.addEventListener("click", async e => {  // ⚡ escalation: make one / タスクにする / タスクにしない
+  const b = e.target.closest("[data-mailesc]"); if (!b) return;
+  const mid = b.dataset.mid, what = b.dataset.mailesc;
+  const val = cls => document.querySelector(`.${cls}[data-mid="${mid}"]`)?.value || "";
+  b.disabled = true;
+  try {
+    if (what === "make") toast("エスカレを作っています（数十秒）");
+    const d = what === "make" ? await api("/api/mail/escalate", { id: mid })
+      : await api("/api/mail/escalation", { id: mid, decision: what, title: val("esc-title"), due: val("esc-due") });
+    toast({ make: "エスカレを作りました。タスクにするか選んでください", task: "手書きノートにタスクとして追加しました", dismiss: "タスクにしませんでした（次からの判定に使います）" }[what]);
+    if (what === "task") refreshAfterTaskChange();
+    mailPanel(mid, d);
+  } catch (er) { toast(er.message); b.disabled = false; }
 });
 document.addEventListener("click", async e => {
   const open = e.target.closest("[data-mailopen]");

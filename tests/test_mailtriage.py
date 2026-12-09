@@ -15,7 +15,7 @@ from nakama.work import outlookmail as om
 def ws(tmp_path, monkeypatch):
     for mod, names in ((mt, {"MAIL_DIR": "", "INBOX": "inbox", "DRAFTS": "drafts", "FEEDBACK": "feedback.jsonl",
                              "LEARNED": "learned.md", "LEARN_STATE": "learned_state.json", "MONITOR": "kinds.json",
-                             "ACTION_ITEMS": "action_items"}),
+                             "ACTION_ITEMS": "action_items", "ESC_DIR": "escalations"}),
                        (om, {"INBOX": "inbox", "SEEN": "seen.json", "STATUS": "status.json"}),
                        (goyoukiki, {"DIR": "gy", "NOTES": "gy/notes.jsonl", "SHARED": "gy/shared.md"})):
         for k, v in names.items():
@@ -271,3 +271,33 @@ def test_report_notice_gets_a_draft_from_that_days_material(ws, monkeypatch):
     assert mt.draft_text(mid).startswith("12/7 実働 11h")
     assert "D-" in (ws / "action_items" / f"mail-{mid}.md").read_text(encoding="utf-8")
     assert reportassist.target_day({"date": "2026-12-08T09:00:00+09:00"}, "対象日 2026/12/04 の件") == __import__("datetime").date(2026, 12, 4)
+
+
+def test_escalation_from_triage_then_owner_makes_it_a_task(ws, monkeypatch):
+    from nakama import todo_note
+    added = []
+    monkeypatch.setattr(todo_note, "add_item", lambda text, **k: added.append(text) or {"line": 3, "raw": "□" + text, "section": "仕事"})
+    monkeypatch.setattr(todo_note, "set_due", lambda line, raw, due: added.append(("due", line, due)))
+    mid = put("e", "サーバ設定の変更依頼")
+    esc = {"title": "設定変更を実施する", "ask": "相手から変更依頼", "why": "担当サーバ", "impact": "リリースが遅れる", "next": "手順を確認"}
+    mt.triage(ask=lambda p, s: json.dumps({"summary": "依頼", "needs_reply": True, "action": "reply", "draft": "承知しました",
+                                           "due": "2026-12-12", "escalate": esc}, ensure_ascii=False))
+    e = mt.detail(mid)["escalation"]
+    assert e["status"] == "pending" and e["by"] == "ai" and e["due"] == "2026-12-12"
+    assert "【エスカレ】設定変更を実施する" in (ws / "action_items" / f"mail-{mid}-esc.md").read_text(encoding="utf-8")
+    d = mt.decide_escalation(mid, "task", title="設定変更（本番）", due="2026-12-11")
+    assert d["escalation"]["status"] == "task" and added[0].startswith("設定変更（本番）（メール「サーバ設定の変更依頼」から）")
+    assert added[1] == ("due", 3, "2026-12-11")
+    assert "status: done" in (ws / "action_items" / f"mail-{mid}-esc.md").read_text(encoding="utf-8")
+    assert "エスカレ「設定変更（本番）」→ オーナーはタスクにした" in mt._describe(mt._events()[-1])   # learned
+    with pytest.raises(ValueError):
+        mt.decide_escalation(mid, "dismiss")                                   # decided once
+
+
+def test_escalation_on_request_and_dismiss(ws):
+    mid = put("f", "共有です")
+    mt.triage(ask=lambda p, s: json.dumps({"summary": "共有", "needs_reply": False, "action": "none", "escalate": None}))
+    assert mt.detail(mid)["escalation"] is None                                # nothing made by itself
+    d = mt.escalate(mid, ask=lambda p, s: '{"title": "資料に目を通す", "ask": "共有", "why": "", "impact": "", "next": "読む", "due": "x"}')
+    assert d["escalation"]["by"] == "owner" and d["escalation"]["due"] == ""   # a bad date is dropped
+    assert mt.decide_escalation(mid, "dismiss")["escalation"]["status"] == "dismiss"
