@@ -31,6 +31,10 @@ def _job(name: str) -> None:
             from .ui import brief_material
 
             extra = ["--extra", brief_material()]
+        elif name == "nokori":  # the day's review: what got done, the hours, the memos (same reason as asa)
+            from .ui import retro_material
+
+            extra = ["--extra", retro_material()]
         if sys.platform == "win32" or extra:
             # Run in a hidden-console child so the Claude CLI doesn't pop up a terminal window.
             proc = spawn_agent(name, extra_args=extra)
