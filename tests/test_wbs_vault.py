@@ -263,6 +263,12 @@ def test_wbs_missing_actual_columns_are_added_on_first_edit(tmp_path, monkeypatc
     out = openpyxl.load_workbook(f)["WBS"]
     assert [out.cell(row=1, column=c).value for c in (8, 9)] == ["実績開始", "実績完了"]
     assert out["H3"].value == datetime(2026, 12, 8) and out["H3"].number_format == "yyyy/mm/dd"  # styled like 開始
+    ws2 = openpyxl.load_workbook(f)["WBS"]
+    ws2.append(["1.2", "方針", "自分", datetime(2026, 12, 8), None, "完了"])
+    ws2["D4"].number_format = "yyyy/mm/dd"
+    ws2.parent.save(f)
+    wbs.update(d["id"], "WBS", 4, "actual_end", "2026-12-08", "2 行目以降も日付の書式")  # the column exists now, the cell does not
+    assert openpyxl.load_workbook(f)["WBS"]["I4"].number_format == "yyyy/mm/dd"
     again = wbs.parse(f)["sheets"][0]
     assert again["columns"]["actual_start"] == 7 and again["rows"][1]["actual_end"] == "2026-12-08"
     with pytest.raises(wbs.WbsError):

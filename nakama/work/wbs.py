@@ -592,7 +592,7 @@ def update(fid: str, sheet: str, row: int, field: str, value: str, reason: str, 
     ref = f"{_col_letter(col)}{row}"
     old_m = _find_cell(xml, ref)
     style = _style_attr(old_m.group(0)) if old_m else ""
-    if not style and added:  # a new column has no formatting yet: borrow it from the planned date / owner cell
+    if not style:  # an unformatted cell (new column, never typed in): borrow the planned date / owner cell's format
         twin = sh["columns"].get("start" if field not in TEXT_FIELDS else "owner")
         twin_m = _find_cell(xml, f"{_col_letter(twin + 1)}{row}") if twin is not None else None
         style = _style_attr(twin_m.group(0)) if twin_m else ""
