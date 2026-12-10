@@ -524,18 +524,32 @@ def apply_actuals(day: str, values: dict[str, Any]) -> dict[str, Any]:
     return {"date": day, "rows": [r for r, _, _ in plan], "verified": True}
 
 
+MTG_WORDS = ("MTG", "ミーティング", "会議")
+
+
+def mtg_rank(row: dict[str, Any]) -> int:
+    """The owner's rule for a day's rows (12/10): タスク外MTG first, then the other meetings, then the rest."""
+    text = " ".join(str(row.get(k) or "") for k in ("task", "content", "menu")).upper()
+    if "タスク外MTG" in text:
+        return 0
+    return 1 if any(w in text for w in MTG_WORDS) else 2
+
+
 def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> dict[str, Any]:
     """Write a day's new plan rows so the member's rows stay together (no one else's name in between, 12/9):
     they are INSERTED right below the member's latest row dated on or before `day` (rows below shift down, with
     that row's format and formulas). With no such row yet, they go into the formula-only rows right below the last
     dated row (no blank row: rule 10).
     extra=True: add rows to a day the member already has (a task that came up during the day), right below the
-    member's last row of that day."""
+    member's last row of that day.
+    Whatever the order on screen, meetings come first (mtg_rank): a new day is written in that order, and an added
+    meeting goes in among the day's meetings (タスク外MTG at the very top) instead of below the last row."""
     if not rows:
         raise WorkplanError("書く行がありません")
+    rows = sorted(rows, key=mtg_rank)  # stable: the screen's order is kept within each group
     s, ws = _sheet_for_write()
     last = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
-    r, mine = s["header_row"] + 1, 0
+    r, mine, day_rows = s["header_row"] + 1, 0, []
     before, before_date = 0, ""  # the member's latest row dated on or before `day` (the last one of that date)
     vals = ws.Range(ws.Cells(1, COLS["date"]), ws.Cells(last, COLS["who"])).Value  # J..N
     for i, v in enumerate(vals, start=1):
@@ -548,13 +562,13 @@ def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> di
                 if not extra:  # never write the same day's plan twice
                     raise WorkplanError(f"{day} の {s['member']} さんの行はもうあります（{i} 行目）。読み直してください")
                 mine = i
+                day_rows.append(i)
             elif d.isoformat() < day and d.isoformat() >= before_date:
                 before, before_date = i, d.isoformat()
     if extra and not mine:
         raise WorkplanError(f"{day} の行がまだありません。先に「今日の予定」を書き込んでください")
     if extra:
-        start = mine + 1
-        _insert_rows(ws, start, len(rows), like=mine)
+        return _insert_into_day(ws, s, day, rows, day_rows)
     elif before:  # right below my own rows: nobody else's row ends up between mine
         start = before + 1
         _insert_rows(ws, start, len(rows), like=before)
@@ -581,6 +595,41 @@ def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> di
     if bad:
         raise WorkplanError(f"書いた行が Excel で確認できません（{', '.join(map(str, bad))} 行目）。Excel で確認してください")
     return {"date": day, "first_row": start, "count": len(rows)}
+
+
+def _write_row(ws, rr: int, row: dict[str, Any], serial: int, member: str) -> None:
+    for key in TEXT_KEYS:
+        if key in COLS:
+            ws.Cells(rr, COLS[key]).Value = row.get(key) or ""
+    ws.Cells(rr, COLS["date"]).Value = serial
+    ws.Cells(rr, COLS["plan"]).Value = float(row.get("plan") or 0)
+    ws.Cells(rr, COLS["actual"]).Value = float(row.get("actual") or 0)
+    ws.Cells(rr, COLS["who"]).Value = member
+
+
+def _insert_into_day(ws, s: dict[str, Any], day: str, rows: list[dict[str, Any]], day_rows: list[int]) -> dict[str, Any]:
+    """Add rows to a day the member already has: each one right below the last of the day's rows of the same or an
+    earlier group (mtg_rank), or above the day's first row when there is none (a タスク外MTG goes to the very top)."""
+    ranks = {i: mtg_rank({k: ws.Cells(i, COLS[k]).Value for k in ("task", "content", "menu")}) for i in day_rows}
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:  # rows are already in mtg_rank order
+        pos = max((i for i in day_rows if ranks[i] <= mtg_rank(row)), default=day_rows[0] - 1) + 1
+        groups.setdefault(pos, []).append(row)
+    serial = (date.fromisoformat(day) - date(1899, 12, 30)).days
+    placed: list[tuple[int, dict[str, Any]]] = []
+    for pos in sorted(groups, reverse=True):  # bottom first, so the positions above stay valid
+        like = pos - 1 if pos - 1 in day_rows else day_rows[0]
+        _insert_rows(ws, pos, len(groups[pos]), like=like)
+        placed = [(rr + len(groups[pos]), row) for rr, row in placed]  # rows written lower down moved down
+        for k, row in enumerate(groups[pos]):
+            _write_row(ws, pos + k, row, serial, s["member"])
+            placed.append((pos + k, row))
+    bad = [rr for rr, row in placed if str(ws.Cells(rr, COLS["task"]).Value or "") != (row.get("task") or "")
+           or s["member"] not in str(ws.Cells(rr, COLS["who"]).Value or "")]
+    _cache.clear()
+    if bad:
+        raise WorkplanError(f"書いた行が Excel で確認できません（{', '.join(map(str, bad))} 行目）。Excel で確認してください")
+    return {"date": day, "first_row": min(rr for rr, _ in placed), "count": len(rows), "rows": sorted(rr for rr, _ in placed)}
 
 
 def _insert_rows(ws, at: int, count: int, like: int) -> None:
