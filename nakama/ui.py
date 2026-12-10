@@ -3598,6 +3598,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/timesheet":
             from .work import timesheet
             self._dispatch(lambda: timesheet.overview(str(q.get("month", ""))[:7]))
+        elif url.path == "/api/payroll":  # 給与計算: formulas from the local config/payroll.yaml
+            from .work import payroll
+            self._dispatch(lambda: payroll.overview(str(q.get("month", ""))[:7], str(q.get("basis", ""))[:10]))
         elif url.path == "/api/overtime":
             from .work import overtime
             self._dispatch(lambda: overtime.month_summary(_month_or_current(q.get("month", ""))))
