@@ -1163,7 +1163,7 @@ const TABS = [
   { id: "overtime", label: "残業", desc: "残業の記録と申請文。" },
   { id: "timesheet", label: "勤務表", desc: "勤務表のスクショ（半月分）を貼ると、実働・残業を月ごとに集計。営業日から先の月の予測（15P / 30P 別も）。報告用の 1 行と Excel 出力。" },
   { id: "workplan", label: "稼働予定/実績", desc: "共有の作業実績 Excel の自分の行: 今日の予定（前日をもとに）・実績（勤怠の実働に合わせた案）・差異・タスク別の集計。OK で Excel に書き込み、または貼り付け用をコピー。" },
-  { id: "pay", label: "給与", desc: "勤務表の残業から、残業代の見込み（実績分・予測込み）を月ごとに。" },
+  { id: "pay", label: "給与計算", desc: "給与明細の見込み（支給・控除・手取り・時給換算）を月ごとに。式と金額はローカルの config/payroll.yaml（git 管理外）、残業は勤務表から。" },
   { id: "askai", label: "調べ物", desc: "ホームの「AI に聞く」で保存したもの。開いて続けて質問（深掘り）できる。Family では家族に見せるかを選べる。" },
   { id: "agents", label: "エージェント", desc: "エージェントの一覧。この画面で動いているものが上、使っていない・ほかのスペースのものはグレーで下（押して「有効にする」で fleet.yaml に書き込み）。「つながり」で誰が誰に依頼するかを表示。押すと役割・スケジュール・指示・追加指示（LOCAL.md の編集）と質問欄。グルメにはお店リストの編集もある。ウェブ検索はリサーチエージェント（research）が担当し、can_call に research を持つエージェント（グルメなど）が必要なときだけ依頼する。オーナー専用。" },
   { id: "fhome", label: "ホーム", desc: "家族のホーム。AI に聞く欄と、家事・クレジット精算への入口。" },
@@ -1187,7 +1187,7 @@ const TABS = [
 const TAB_SHORT = { home: "状態をひと目で", tasks: "自分のタスク", drafts: "返信の下書き", action_items: "判断待ちの案件", reports: "作業報告",
   inbox: "返信案つきの受信", leads: "見込み客", opportunities: "商談の記録", assignments: "毎朝の割り当て", requests: "指示の変更依頼",
   attendance: "不在と勤怠", knowledge: "ルール・文体", devreq: "改善要望", decks: "定例資料", prompts: "議事メモ用", agenda: "持ち越し課題",
-  completed: "完了済み", wbs: "WBS の進捗", vault: "Vault 閲覧", note: "手書き ToDo", overtime: "残業の記録", routine: "定常作業",
+  completed: "完了済み", wbs: "WBS の進捗", vault: "Vault 閲覧", note: "手書き ToDo", overtime: "残業の記録", pay: "給与の見込み", routine: "定常作業",
   memos: "走り書き", kihyo: "議事メモ→起票", costs: "利用量と月額", settings: "設定の編集", log: "ログ" };
 const TAB_TIP = { note: "手書き ToDo ノート。Tab で入れ子、Ctrl+S で保存。" };
 TABS.forEach(t => { if (TAB_SHORT[t.id] && !t.feature) { t.short = TAB_SHORT[t.id]; t.tip = TAB_TIP[t.id] || t.desc; } });
@@ -1200,7 +1200,7 @@ const GROUPS = [
   { id: "g-home", label: "ダッシュボード", tabs: ["home", "askai", "agents"] },
   { id: "g-work", label: "タスク", tabs: ["tasks", "completed", "wbs", "note", "vault", "routine", "kihyo"] },
   { id: "g-inbox", label: "対応", tabs: ["action_items", "drafts", "inbox", "teams", "memos", "requests"] },
-  { id: "g-team", label: "勤怠", tabs: ["attendance", "overtime", "timesheet", "workplan"] },
+  { id: "g-team", label: "勤怠", tabs: ["attendance", "overtime", "timesheet", "workplan", "pay"] },
   { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks", "deckprep", "slidereq"] },
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
   { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
@@ -2878,28 +2878,42 @@ async function renderTimesheet() {
     try { const r = await api("/api/timesheet/undo", {}); toast(`取り消しました（${r.undone}）`); renderTimesheet(); } catch (e) { toast(e.message); }
   });
 }
-// 給与: overtime pay from the same numbers (kept apart from 勤務表 so it can get its own lock later)
+// 給与計算: the pay slip estimate from the formulas in config/payroll.yaml (git-ignored; amounts never in the repo)
+const payKind = { pay: "支給", deduct: "控除", total: "合計", info: "計算" };
+function payLinesHtml(lines) {
+  const rows = lines.map(l => `<tr${l.kind === "total" ? ' style="font-weight:700"' : ""}><td>${payKind[l.kind] || ""}</td><td>${esc(l.label)}</td>
+      <td style="text-align:right">${l.error ? `<span class="wp-gap">${esc(l.error)}</span>` : tsYen(l.value)}</td>
+      <td><code style="font-size:11px;white-space:normal">${esc(l.formula)}</code>${l.note ? `<div class="s" style="font-size:11px;color:var(--muted)">${esc(l.note)}</div>` : ""}</td></tr>`).join("");
+  return `<div class="tablewrap"><table><tr><th>区分</th><th>項目</th><th>金額</th><th>式</th></tr>${rows}</table></div>`;
+}
 async function renderPay() {
   const main = document.getElementById("main");
   let d;
-  try { d = await tsData(); }
+  try { d = await api("/api/payroll?month=" + encodeURIComponent(state.payMonth || "")); }
   catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (state.tab !== "pay") return;
-  const m = d.selected, s = d.settings;
-  if (!s.salary) {
-    main.innerHTML = `<div class="card"><h2>給与（残業代の見込み）</h2><div class="empty">fleet.yaml の <code>timesheet.monthly_salary</code>（月給）を書くと、残業代の見込みが出ます。<br>
-      時給 = 月給 ÷ ${s.standard_hours} 時間、残業代 = 時給 × ${s.overtime_rate}（月 60 時間を超えた分は × ${s.over60_rate}）</div></div>`;
+  if (!d.exists) {
+    main.innerHTML = `<div class="card"><h2>給与計算</h2><div class="empty">式のファイルがまだありません。<br>
+      <code>${esc(d.sample)}</code> を <code>${esc(d.file)}</code> にコピーして、自分の金額・率に直してください（git 管理外）。</div></div>`;
     return;
   }
-  const rows = d.months.map(x => `<tr data-paymonth="${x.month}" style="cursor:pointer${x.month === m.month ? ";background:var(--accent-soft)" : ""}"><td>${esc(x.month)}</td><td>${tsH(x.actual.overtime)}</td><td>${tsH(x.total.overtime)}${x.total.overtime > 60 ? " ⚠" : ""}</td>
-      <td>${tsYen((x.pay_actual || {}).amount)}</td><td><b>${tsYen((x.pay || {}).amount)}</b></td></tr>`).join("");
-  main.innerHTML = `<div class="card"><h2>給与（残業代の見込み）</h2><div class="ts-tiles">
-      <div class="t"><div class="s">${esc(m.month)} 残業代（予測込み）</div><div class="v">${tsYen((m.pay || {}).amount)}</div><div class="s">残業 ${tsH(m.total.overtime)} 時間${m.total.overtime > 60 ? "・60 時間超の分は × " + s.over60_rate : ""}</div></div>
-      <div class="t"><div class="s">実績分</div><div class="v">${tsYen((m.pay_actual || {}).amount)}</div><div class="s">残業 ${tsH(m.actual.overtime)} 時間（勤務表）</div></div>
-      <div class="t"><div class="s">時給換算</div><div class="v">${tsYen(m.pay.hourly)}</div><div class="s">月給 ÷ ${s.standard_hours} 時間</div></div></div>
-    <div class="tablewrap"><table><tr><th>月</th><th>残業 実績</th><th>残業 予測込み</th><th>残業代 実績分</th><th>残業代 見込み</th></tr>${rows}</table></div>
-    <div class="cal-legend">残業代 = 時給 × ${s.overtime_rate}（月 60 時間を超えた分は × ${s.over60_rate}、労働基準法 37 条）。残業の予測は「勤務表」タブと同じ数字。手当・控除は含みません。</div></div>`;
-  main.querySelectorAll("[data-paymonth]").forEach(el => el.addEventListener("click", () => { state.tsMonth = el.dataset.paymonth; renderPay(); }));
+  const s = d.selected, hrs = s.hours || {};
+  const tiles = [...s.lines.filter(l => l.kind === "total" || l.tile), ...((s.bonus || {}).lines || []).filter(l => l.kind === "total" && /差引/.test(l.label))]
+    .map(l => `<div class="t"><div class="s">${esc(l.label)}</div><div class="v">${tsYen(l.value)}</div></div>`).join("");
+  const heads = (d.months.find(m => m.totals.length) || { totals: [] }).totals.map(t => `<th>${esc(t.label)}</th>`).join("");
+  const rows = d.months.map(m => `<tr data-paymonth="${m.month}" style="cursor:pointer${m.month === s.month ? ";background:var(--accent-soft)" : ""}">
+      <td>${esc(m.month)}${m.month > d.today.slice(0, 7) ? " <span class=\"s\">見込み</span>" : ""}</td><td>${esc(m.work_month)}</td>
+      ${m.totals.map(t => `<td>${tsYen(t.value)}</td>`).join("")}<td>${m.bonus_totals.length ? tsYen(m.bonus_totals[m.bonus_totals.length - 1].value) : ""}</td>
+      <td>${m.errors ? "⚠ " + m.errors : ""}</td></tr>`).join("");
+  main.innerHTML = `<div class="card"><h2>給与計算（${esc(s.month)} 支給） ${tipi("式と金額はローカルの config/payroll.yaml（git 管理外）。直したら 🔄 で読み直し")}</h2>
+    <div class="ts-tiles">${tiles}</div>
+    <div class="cal-legend" style="margin:0">勤務した月 ${esc(s.work_month)}: 残業 ${tsH(hrs.ot_hours)} h（勤務表の実績 ${tsH(hrs.ot_hours_actual)} h、残りは予測）・実働 ${tsH(hrs.work_hours)} h</div>
+    ${s.errors.length ? `<div class="empty" style="color:var(--danger,#c00)">${s.errors.map(esc).join("<br>")}</div>` : ""}
+    <h3>月の明細</h3>${payLinesHtml(s.lines)}
+    ${s.bonus ? `<h3>賞与の明細</h3>${payLinesHtml(s.bonus.lines)}` : ""}
+    <h3>月ごと</h3><div class="tablewrap"><table><tr><th>支給月</th><th>勤務月</th>${heads}<th>賞与 手取り</th><th></th></tr>${rows}</table></div>
+    <div class="cal-legend">見込みの残業は「勤務表」タブの予測と同じ数字。式に入っていない手当・控除・年末調整は含みません。</div></div>`;
+  main.querySelectorAll("[data-paymonth]").forEach(el => el.addEventListener("click", () => { state.payMonth = el.dataset.paymonth; renderPay(); }));
 }
 // 勤務表: read a period straight from the timesheet site (fleet.yaml timesheet.reader; hidden when not set)
 function tsReaderHtml(r, missing) {

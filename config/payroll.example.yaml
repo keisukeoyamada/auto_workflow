@@ -1,0 +1,56 @@
+# 給与計算（勤怠 > 給与計算）の式のサンプル。金額はすべてダミー。
+# config/payroll.yaml にコピーして自分の値に直す（config/*.yaml は git 管理外）。
+# 書き方の詳細は nakama/work/payroll.py の先頭。式で使える名前:
+#   inputs のキー / 上の行の key / ot_hours・work_hours（勤務表の勤務した月）/ work_<input>（勤務した月の時点の値）
+#   関数: ceil floor round(x, 桁) round50 min max abs piecewise(x, [[上限, 掛け率, 足す値], ...])
+
+work_lag: 1   # 時間外は前月の勤務分が翌月に支給される
+
+inputs:
+  annual_base: 3600000      # 年額の基本給
+  allowance: 10000          # 毎月の手当
+  monthly_hours: 160        # 月平均所定時間（時給 = 月額基本給 ÷ これ）
+  ot_rate: 1.25
+  over60_rate: 1.5
+  std_monthly: 300000       # 標準報酬月額
+  health_rate: 0.05         # 健康保険（本人負担）
+  pension_rate: 0.0915      # 厚生年金（本人負担）
+  employ_rate: 0.005        # 雇用保険（本人負担）
+  resident_tax: 15000       # 住民税
+  dependents: 0
+  bonus: 0
+  bonus_tax_rate: 0.10210
+
+periods:   # この支給月から変わる値
+  "2026-07": {annual_base: 3900000}
+
+months:    # その支給月だけの値
+  "2026-12": {bonus: 500000}
+
+lines:
+  - {key: base, label: 基本給, kind: pay, formula: "ceil(annual_base / 12)"}
+  - {key: hourly, label: 時給換算, kind: info, tile: true, formula: "round(ceil(work_annual_base / 12) / monthly_hours)"}
+  - {key: allowance_pay, label: 手当, kind: pay, formula: "allowance"}
+  - {key: overtime, label: 時間外勤務手当, kind: pay,
+     formula: "ceil(min(ot_hours, 60) * hourly * ot_rate + max(ot_hours - 60, 0) * hourly * over60_rate)"}
+  - {key: gross, label: 支給合計, kind: total, formula: "base + allowance_pay + overtime"}
+  - {key: health, label: 健康保険, kind: deduct, formula: "round50(std_monthly * health_rate)"}
+  - {key: pension, label: 厚生年金, kind: deduct, formula: "round50(std_monthly * pension_rate)"}
+  - {key: employ, label: 雇用保険, kind: deduct, formula: "floor(gross * employ_rate)"}
+  - {key: social, label: 社会保険料合計, kind: info, formula: "health + pension + employ"}
+  - {key: taxable, label: 課税対象額, kind: info, formula: "gross - social"}
+  - {key: salary_ded, label: 給与所得控除（月）, kind: info,
+     formula: "ceil(piecewise(taxable, [[158333, 0, 54167], [299999, 0.3, 6667], [549999, 0.2, 36667], [708330, 0.1, 91667], [inf, 0, 162500]]))"}
+  - {key: tax_base, label: 課税給与所得（月）, kind: info, formula: "max(taxable - salary_ded - 48334 - 31667 * dependents, 0)"}
+  - {key: income_tax, label: 所得税, kind: deduct,
+     formula: "round(floor(piecewise(tax_base, [[162500, 0.05105, 0], [275000, 0.1021, -8296], [579166, 0.2042, -36374], [750000, 0.23483, -54113], [1500000, 0.33693, -130688], [inf, 0.4084, -237893]])), -1)"}
+  - {key: resident, label: 住民税, kind: deduct, formula: "resident_tax"}
+  - {key: deductions, label: 控除合計, kind: total, formula: "social + income_tax + resident"}
+  - {key: net, label: 差引支給額, kind: total, formula: "gross - deductions"}
+  - {key: net_hourly, label: 手取りの実働時給, kind: info, tile: true, formula: "round(net / work_hours) if work_hours > 0 else 0"}
+
+bonus_lines:
+  - {key: b_std, label: 標準賞与額, kind: info, formula: "floor(bonus / 1000) * 1000"}
+  - {key: b_social, label: 社会保険料, kind: deduct, formula: "round50(b_std * health_rate) + round50(b_std * pension_rate) + floor(bonus * employ_rate)"}
+  - {key: b_tax, label: 所得税, kind: deduct, formula: "floor((bonus - b_social) * bonus_tax_rate)"}
+  - {key: b_net, label: 賞与 差引支給額, kind: total, formula: "bonus - b_social - b_tax"}
