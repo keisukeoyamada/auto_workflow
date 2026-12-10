@@ -228,3 +228,27 @@ def test_actuals_check_the_task_and_read_back(monkeypatch):
     assert sheet.grid[(5, 12)] == 2.5
     with pytest.raises(wp.WorkplanError):
         wp.apply_actuals("2026-12-04", {"5": {"actual": 25, "task": "定例"}})    # out of range is still refused
+
+
+def test_meetings_always_come_first(monkeypatch):
+    # whatever the order on screen: タスク外MTG, then the other meetings, then the rest (12/10)
+    assert [wp.mtg_rank(r) for r in ({"task": "各種MTG", "content": "タスク外MTG(朝会、夕会)"}, {"task": "定例会議"},
+                                     {"task": "定常作業", "content": "SLO集計"})] == [0, 1, 2]
+    sheet = _Sheet({5: (_serial("2026-12-04"), "Me"), 6: (_serial("2026-12-04"), "他の人")})
+    monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
+
+    def fake_insert(ws, at, count, like):
+        ws.grid = {((r + count if r >= at else r), c): v for (r, c), v in ws.grid.items()}
+        ws.last += count
+    monkeypatch.setattr(wp, "_insert_rows", fake_insert)
+    rows = [{"task": "定常作業"}, {"task": "顧客MTG"}, {"task": "各種MTG", "content": "タスク外MTG(朝会)"}]
+    wp.append_plan("2026-12-05", rows)                              # a new day, below my 12/4 row
+    assert [sheet.grid[(i, 7)] for i in (6, 7, 8)] == ["各種MTG", "顧客MTG", "定常作業"]
+    assert sheet.grid[(9, 14)] == "他の人"
+    # added later the same day: a meeting goes among the meetings, not below the last row
+    r = wp.append_plan("2026-12-05", [{"task": "別の会議"}, {"task": "調査"}], extra=True)
+    assert [sheet.grid[(i, 7)] for i in range(6, 11)] == ["各種MTG", "顧客MTG", "別の会議", "定常作業", "調査"]
+    assert r["rows"] == [8, 10] and sheet.grid[(11, 14)] == "他の人"
+    # another タスク外MTG added: on top of the day
+    wp.append_plan("2026-12-05", [{"task": "各種MTG", "content": "タスク外MTG(夕会)"}], extra=True)
+    assert sheet.grid[(6, 8)] == "タスク外MTG(朝会)" and sheet.grid[(7, 8)] == "タスク外MTG(夕会)"
