@@ -186,13 +186,20 @@ def _eval_lines(lines: Any, names: dict[str, Any]) -> tuple[list[dict], list[str
     return out, errors
 
 
-def slip(cfg: dict[str, Any], month: str, hours: dict[str, float]) -> dict[str, Any]:
-    """One pay month: the monthly slip and (when `bonus` > 0) the bonus slip, with every formula's value."""
+BASES = {"actual": "勤怠実績のみ", "forecast": "予測込み"}
+
+
+def slip(cfg: dict[str, Any], month: str, hours: dict[str, float], basis: str = "forecast") -> dict[str, Any]:
+    """One pay month: the monthly slip and (when `bonus` > 0) the bonus slip, with every formula's value.
+    basis "actual": ot_hours / work_hours are only what is on 勤務表 so far; "forecast": with the forecast."""
+    basis = basis if basis in BASES else "forecast"
     lag = int(cfg.get("work_lag", 1) or 0)
     work_month = _shift(month, lag)
     names: dict[str, Any] = dict(inputs_for(cfg, month))
     names.update({f"work_{k}": v for k, v in inputs_for(cfg, work_month, one_off=False).items()})
     names.update({k: float(v) for k, v in hours.items()})
+    if basis == "actual":
+        names.update({k: names[f"{k}_actual"] for k in ("ot_hours", "work_hours") if f"{k}_actual" in names})
     names["month_no"] = int(month[5:7])
     # a month can pin the hours too (e.g. the slip already came: months: {"2026-10": {ot_hours: 10}})
     names.update({k: v for k, v in _month_only(cfg, month).items() if k in hours})
@@ -201,43 +208,75 @@ def slip(cfg: dict[str, Any], month: str, hours: dict[str, float]) -> dict[str, 
     if float(names.get("bonus", 0) or 0) > 0 and cfg.get("bonus_lines"):
         blines, berr = _eval_lines(cfg.get("bonus_lines"), dict(names))
         bonus, errors = {"lines": blines}, errors + [f"賞与 {e}" for e in berr]
-    return {"month": month, "work_month": work_month, "lines": lines, "bonus": bonus, "errors": errors,
-            "hours": {k: names.get(k) for k in hours}}
+    return {"month": month, "work_month": work_month, "basis": basis, "lines": lines, "bonus": bonus,
+            "errors": errors, "hours": {k: names.get(k) for k in hours}, "money": _money(cfg, lines, bonus)}
 
 
-def _totals(s: dict[str, Any]) -> dict[str, Any]:
-    tot = [ln for ln in s["lines"] if ln["kind"] == "total"]
-    btot = [ln for ln in (s["bonus"] or {}).get("lines", []) if ln["kind"] == "total"]
-    return {"month": s["month"], "work_month": s["work_month"], "errors": len(s["errors"]),
-            "totals": [{"label": ln["label"], "value": ln["value"]} for ln in tot],
-            "bonus_totals": [{"label": ln["label"], "value": ln["value"]} for ln in btot]}
+def _money(cfg: dict[str, Any], lines: list[dict], bonus: dict | None) -> dict[str, Any]:
+    """額面 / 手取り of the month: the lines named gross_key / net_key (default gross / net), plus the bonus."""
+    val = {ln["key"]: ln["value"] for ln in lines}
+    gross, net = val.get(str(cfg.get("gross_key") or "gross")), val.get(str(cfg.get("net_key") or "net"))
+    b_tot = [ln for ln in (bonus or {}).get("lines", []) if ln["kind"] == "total"]
+    b_gross = next((ln["value"] for ln in (bonus or {}).get("lines", []) if ln["key"] == cfg.get("bonus_gross_key")), None)
+    b_gross = b_gross if b_gross is not None else (b_tot[0]["value"] if b_tot else None)
+    b_net = b_tot[-1]["value"] if b_tot else None  # the last total line of the bonus slip is its take-home
+    add = lambda a, b: None if a is None else a + (b or 0)
+    return {"gross": gross, "net": net, "bonus_gross": b_gross, "bonus_net": b_net,
+            "total_gross": add(gross, b_gross), "total_net": add(net, b_net)}
 
 
-def _work_hours(months: list[str]) -> dict[str, dict[str, float]]:
-    """Overtime / working hours per work month from 勤務表 (actual on the sheet, and with the forecast)."""
+def _work_hours(months: list[str]) -> dict[str, dict[str, Any]]:
+    """Per work month from 勤務表: overtime / working hours (sheet only and with the forecast) and how much
+    of the month is on the sheet."""
     from . import timesheet
 
     data, today, leave = timesheet.load(), timesheet._today(), timesheet.planned_leave()
     out = {}
     for wm in months:
         m = timesheet.month(int(wm[:4]), int(wm[5:7]), data, today, leave)
-        out[wm] = {"ot_hours": m["total"]["overtime"], "ot_hours_actual": m["actual"]["overtime"],
-                   "work_hours": m["total"]["working"], "work_hours_actual": m["actual"]["working"]}
+        ended = wm < today.isoformat()[:7]
+        out[wm] = {"hours": {"ot_hours": m["total"]["overtime"], "ot_hours_actual": m["actual"]["overtime"],
+                             "work_hours": m["total"]["working"], "work_hours_actual": m["actual"]["working"]},
+                   "sheet": {"on_sheet": m["on_sheet"], "business_days": m["business_days"],
+                             "forecast_days": m["basis"]["forecast_days"], "missing_past": m["missing_past"],
+                             "ended": ended, "complete": ended and m["basis"]["forecast_days"] == 0}}
     return out
 
 
-def overview(selected: str = "", today: date | None = None, path: Path | None = None) -> dict[str, Any]:
-    """Pay months around today (6 back, 2 ahead) with their totals, and the selected month in full."""
+def _first_sheet_month() -> str:
+    from . import timesheet
+
+    days = timesheet.load()["days"]
+    return min(days)[:7] if days else ""
+
+
+def overview(selected: str = "", basis: str = "", today: date | None = None, path: Path | None = None) -> dict[str, Any]:
+    """Pay months from the first 勤務表 month (at least 6 back, at most 24) to 2 ahead, each with 額面 / 手取り
+    on both bases, and the selected month in full on the chosen basis (default: actual once the sheet is complete)."""
     path = path or FILE
     cfg = load(path)
-    base = {"file": str(path), "sample": str(SAMPLE), "exists": cfg is not None}
+    base = {"file": str(path), "sample": str(SAMPLE), "exists": cfg is not None, "bases": BASES}
     if cfg is None:
         return base
     today = today or date.today()
     this = f"{today.year:04d}-{today.month:02d}"
-    pay_months = [_shift(this, k) for k in range(6, -3, -1)]
     lag = int(cfg.get("work_lag", 1) or 0)
-    hours = _work_hours(sorted({_shift(m, lag) for m in pay_months}))
-    slips = [slip(cfg, m, hours[_shift(m, lag)]) for m in pay_months]
-    sel = next((s for s in slips if s["month"] == selected[:7]), None) or next(s for s in slips if s["month"] == this)
-    return {**base, "today": today.isoformat(), "months": [_totals(s) for s in slips], "selected": sel}
+    first = _first_sheet_month()
+    back = 6
+    if first:  # reach back to the first month on the sheet, within two years
+        since = (int(this[:4]) * 12 + int(this[5:7])) - (int(first[:4]) * 12 + int(first[5:7]))
+        back = min(24, max(back, since - lag))  # the first work month is paid `lag` months later
+    pay_months = [_shift(this, k) for k in range(back, -3, -1)]
+    work = _work_hours(sorted({_shift(m, lag) for m in pay_months}))
+    months = []
+    for m in pay_months:
+        w = work[_shift(m, lag)]
+        both = {b: slip(cfg, m, w["hours"], b) for b in BASES}
+        months.append({"month": m, "work_month": both["actual"]["work_month"], "sheet": w["sheet"],
+                       "default_basis": "actual" if w["sheet"]["complete"] else "forecast",
+                       "errors": len(both["forecast"]["errors"]), **{b: both[b]["money"] for b in BASES}})
+    row = next((r for r in months if r["month"] == selected[:7]), None) or next(r for r in months if r["month"] == this)
+    chosen = basis if basis in BASES else row["default_basis"]
+    sel = slip(cfg, row["month"], work[row["work_month"]]["hours"], chosen)
+    sel["sheet"] = row["sheet"]
+    return {**base, "today": today.isoformat(), "months": months, "selected": sel}

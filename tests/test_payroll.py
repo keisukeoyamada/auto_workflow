@@ -81,11 +81,33 @@ def test_overview_reads_the_file(tmp_path, monkeypatch):
 
     f = tmp_path / "payroll.yaml"
     f.write_text(yaml.safe_dump(_cfg(), allow_unicode=True), encoding="utf-8")
-    monkeypatch.setattr(payroll, "_work_hours", lambda months: {m: HOURS for m in months})
+    sheet = lambda m: {"on_sheet": 20, "business_days": 20, "forecast_days": 0, "missing_past": 0,
+                       "ended": m < "2026-08", "complete": m < "2026-08"}
+    monkeypatch.setattr(payroll, "_work_hours", lambda months: {m: {"hours": HOURS, "sheet": sheet(m)} for m in months})
+    monkeypatch.setattr(payroll, "_first_sheet_month", lambda: "2025-01")
     d = payroll.overview("2026-07", today=date(2026, 8, 15), path=f)
-    assert d["selected"]["month"] == "2026-07"
-    assert [m["month"] for m in d["months"]][0] == "2026-02" and d["months"][-1]["month"] == "2026-10"
-    assert d["months"][-1]["totals"][-1] == {"label": "差引", "value": d["months"][-1]["totals"][-1]["value"]}
+    sel = d["selected"]
+    assert sel["month"] == "2026-07" and sel["basis"] == "actual"  # the work month (June) is complete on the sheet
+    months = [m["month"] for m in d["months"]]
+    assert months[0] == "2025-02" and months[-1] == "2026-10"  # the first sheet month (2025-01) is paid in 2025-02
+    aug = next(m for m in d["months"] if m["month"] == "2026-08")
+    assert aug["default_basis"] == "actual" and next(m for m in d["months"] if m["month"] == "2026-09")["default_basis"] == "forecast"
+    # actual: 6 h on the sheet so far; forecast: 10 h with the forecast
+    # (paid in August for July, at the raised base: 350000 / 160 = 2188)
+    assert aug["actual"]["gross"] == 350000 + 16410 and aug["forecast"]["gross"] == 350000 + 27350
+    assert payroll.overview("2026-09", "actual", today=date(2026, 8, 15), path=f)["selected"]["basis"] == "actual"
+
+
+def test_money_includes_the_bonus():
+    s = payroll.slip(_cfg(), "2026-12", HOURS)
+    mo = s["money"]
+    assert mo["bonus_net"] == 80000 and mo["bonus_gross"] == 80000  # the only bonus total line
+    assert mo["total_net"] == mo["net"] + 80000
+
+
+def test_actual_basis_uses_sheet_hours_only():
+    v = lambda b: {ln["key"]: ln["value"] for ln in payroll.slip(_cfg(), "2026-07", HOURS, b)["lines"]}
+    assert v("actual")["ot"] == 14063 and v("forecast")["ot"] == 23438  # 6 h vs 10 h at 1875 x 1.25
 
 
 def test_sample_file_evaluates_cleanly():
