@@ -55,6 +55,17 @@ def test_import_cao_csv_merges(tmp_path, monkeypatch):
     assert bizdays.holidays()["2026-12-30"]["note"] == "会社休日"     # company holidays are kept
 
 
+def test_holiday_kind_tells_company_days_apart(tmp_path, monkeypatch):
+    monkeypatch.setattr(bizdays, "HOLIDAYS_FILE", tmp_path / "holidays.json")
+    monkeypatch.setattr(bizdays, "HOLIDAYS_EXAMPLE", tmp_path / "none.json")
+    monkeypatch.setattr(bizdays, "_cache", None)
+    bizdays.upsert_holiday("2026-12-29", "社休日", "年末")
+    bizdays.upsert_holiday("2027-01-01", "元日")
+    assert bizdays.holiday_kind("2026-12-29") == "company"
+    assert bizdays.holiday_kind("2027-01-01") == "national"
+    assert bizdays.holiday_kind("2027-01-04") == ""
+
+
 def test_notes_keys_are_validated(tmp_path, monkeypatch):
     monkeypatch.setattr(routines, "NOTES_DIR", tmp_path)
     key = routines.routine_key("r001", "2026-11")
