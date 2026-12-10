@@ -79,3 +79,18 @@ def test_job_stopped_on_timeout(monkeypatch):
     monkeypatch.setattr(scheduler, "spawn_agent", lambda *a, **k: proc)
     scheduler._job("henji")
     assert killed == [proc]
+
+
+def test_always_run_agent_runs_after_the_wait(monkeypatch):
+    _limits(monkeypatch, always_run_agents=["kihyo"])
+    monkeypatch.setattr(loadguard, "wait_for_memory", lambda name: 700)
+    assert loadguard.always_runs("kihyo") and not loadguard.always_runs("henji")
+    ran = []
+    monkeypatch.setattr(scheduler.sys, "platform", "win32")  # take the child-process path
+
+    def fake_spawn(name, **kwargs):
+        ran.append(name)
+        return SimpleNamespace(wait=lambda timeout=None: 0)
+    monkeypatch.setattr(scheduler, "spawn_agent", fake_spawn)
+    scheduler._job("kihyo")
+    assert ran  # not skipped

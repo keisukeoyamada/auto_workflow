@@ -34,6 +34,8 @@ limits:
   # the run is skipped only if it stays low for low_memory_wait_minutes.
   min_free_memory_mb: 1024
   low_memory_wait_minutes: 30
+  # Agents that still run after that wait even if memory stayed low (never skipped).
+  always_run_agents: [kihyo]
   # Stop a scheduled agent run that takes longer than this, in minutes (0 = off).
   agent_timeout_minutes: 20
 
