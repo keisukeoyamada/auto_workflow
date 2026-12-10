@@ -10,6 +10,10 @@ File layout:
   work_lag: 1                              # overtime paid in month M was worked in month M - work_lag
   lines:       [{key, label, kind, formula}]   # the monthly slip, evaluated top to bottom
   bonus_lines: [{key, label, kind, formula}]   # a bonus slip, only when the month's `bonus` input > 0
+  years:       {YYYY: {gross, net, ...}}  # a whole year's actual (e.g. the withholding slip) when its months are not here
+  projection:  {years, raise_month, growth: {input: rate}, bonus, bonus_months, hours: {...}, events: {"YYYY-MM": {input: x}}}
+months may also hold the slip's actual amounts: actual_gross / actual_net / actual_bonus_gross / actual_bonus_net
+(the annual totals use them before the formulas).
 kind: pay (支給) / deduct (控除) / total (合計, bold) / info (計算用・参考). tile: true also shows the line
 as a tile at the top (total lines always are).
 
@@ -189,7 +193,8 @@ def _eval_lines(lines: Any, names: dict[str, Any]) -> tuple[list[dict], list[str
 BASES = {"actual": "勤怠実績のみ", "forecast": "予測込み"}
 
 
-def slip(cfg: dict[str, Any], month: str, hours: dict[str, float], basis: str = "forecast") -> dict[str, Any]:
+def slip(cfg: dict[str, Any], month: str, hours: dict[str, float], basis: str = "forecast",
+         over: dict[str, float] | None = None) -> dict[str, Any]:
     """One pay month: the monthly slip and (when `bonus` > 0) the bonus slip, with every formula's value.
     basis "actual": ot_hours / work_hours are only what is on 勤務表 so far; "forecast": with the forecast."""
     basis = basis if basis in BASES else "forecast"
@@ -197,6 +202,7 @@ def slip(cfg: dict[str, Any], month: str, hours: dict[str, float], basis: str = 
     work_month = _shift(month, lag)
     names: dict[str, Any] = dict(inputs_for(cfg, month))
     names.update({f"work_{k}": v for k, v in inputs_for(cfg, work_month, one_off=False).items()})
+    names.update(over or {})  # the projection: grown inputs (annual_base, work_annual_base, bonus ...)
     names.update({k: float(v) for k, v in hours.items()})
     if basis == "actual":
         names.update({k: names[f"{k}_actual"] for k in ("ot_hours", "work_hours") if f"{k}_actual" in names})
@@ -274,9 +280,104 @@ def overview(selected: str = "", basis: str = "", today: date | None = None, pat
         both = {b: slip(cfg, m, w["hours"], b) for b in BASES}
         months.append({"month": m, "work_month": both["actual"]["work_month"], "sheet": w["sheet"],
                        "default_basis": "actual" if w["sheet"]["complete"] else "forecast",
-                       "errors": len(both["forecast"]["errors"]), **{b: both[b]["money"] for b in BASES}})
+                       "errors": len(both["forecast"]["errors"]), "slip_actual": slip_actual(cfg, m),
+                       **{b: both[b]["money"] for b in BASES}})
     row = next((r for r in months if r["month"] == selected[:7]), None) or next(r for r in months if r["month"] == this)
     chosen = basis if basis in BASES else row["default_basis"]
     sel = slip(cfg, row["month"], work[row["work_month"]]["hours"], chosen)
     sel["sheet"] = row["sheet"]
-    return {**base, "today": today.isoformat(), "months": months, "selected": sel}
+    return {**base, "today": today.isoformat(), "months": months, "selected": sel,
+            "annual": annual(cfg, today, months, work)}
+
+
+# ---------- the year: actual (slips) + estimate (勤怠 and the formulas) + projection (growth assumptions) ----------
+ACTUAL = {"actual_gross": "gross", "actual_net": "net", "actual_bonus_gross": "bonus_gross", "actual_bonus_net": "bonus_net"}
+
+
+def slip_actual(cfg: dict[str, Any], month: str) -> dict[str, float] | None:
+    """The pay slip's own amounts for the month, when written in months: (else None)."""
+    vals = _month_only(cfg, month)
+    return {v: vals[k] for k, v in ACTUAL.items() if k in vals} or None
+
+
+def _growth(p: dict[str, Any], month: str, this: str) -> dict[str, float]:
+    """Multipliers for the inputs as of `month`: one growth step per raise month after this month, then events."""
+    rm = int(p.get("raise_month") or 6)
+    steps = sum(1 for y in range(int(this[:4]), int(month[:4]) + 1) if this < f"{y:04d}-{rm:02d}" <= month)
+    mult = {str(k): (1 + float(g)) ** steps for k, g in (p.get("growth") or {}).items()}
+    for start, ev in sorted(((str(k), v) for k, v in (p.get("events") or {}).items()), key=lambda kv: kv[0]):
+        if start <= month:
+            for k, x in _num_map(ev).items():
+                mult[k] = mult.get(k, 1.0) * x
+    return mult
+
+
+def _projected(cfg: dict[str, Any], month: str, this: str, hours: dict[str, float]) -> dict[str, Any]:
+    """A month beyond 勤務表's forecast: today's inputs grown by the assumptions, average hours."""
+    p = cfg.get("projection") or {}
+    lag = int(cfg.get("work_lag", 1) or 0)
+    work_month = _shift(month, lag)
+    pay_in, work_in = inputs_for(cfg, month), inputs_for(cfg, work_month, one_off=False)
+    over = {k: pay_in[k] * x for k, x in _growth(p, month, this).items() if k in pay_in}
+    over.update({f"work_{k}": work_in[k] * x for k, x in _growth(p, work_month, this).items() if k in work_in})
+    bonus_months = [int(b) for b in (p.get("bonus_months") or [])]
+    if int(month[5:7]) in bonus_months and "bonus" not in _month_only(cfg, month):
+        over["bonus"] = float(p.get("bonus") or 0) * _growth(p, month, this).get("bonus", 1.0)
+    return slip(cfg, month, hours, "forecast", over)["money"]
+
+
+def _avg_hours(cfg: dict[str, Any], work: dict[str, dict[str, Any]]) -> dict[str, float]:
+    """Hours for projected months: projection.hours, else the average of the last 12 complete months on 勤務表."""
+    done = [w["hours"] for _, w in sorted(work.items()) if w["sheet"]["complete"]][-12:]
+    avg = {k: round(sum(h[f"{k}_actual"] for h in done) / len(done), 1) if done else 0.0 for k in ("ot_hours", "work_hours")}
+    hours = {"ot_hours": avg["ot_hours"], "ot_hours_actual": avg["ot_hours"],
+             "work_hours": avg["work_hours"], "work_hours_actual": avg["work_hours"]}
+    for k, v in _num_map((cfg.get("projection") or {}).get("hours")).items():
+        hours[k] = v
+        if f"{k}_actual" in hours:
+            hours[f"{k}_actual"] = v
+    return hours
+
+
+def annual(cfg: dict[str, Any], today: date, rows: list[dict], work: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Per calendar year of pay dates: 額面 / 手取り of salary and bonus. Each month takes the slip's actual
+    amounts if written, else the estimate (勤怠 + formulas, the month's default basis), else the projection."""
+    p = cfg.get("projection") or {}
+    this = f"{today.year:04d}-{today.month:02d}"
+    by_month = {r["month"]: r for r in rows}
+    last_row = max(by_month) if by_month else this
+    hours = _avg_hours(cfg, work)
+    known = {int(k): _num_map(v) for k, v in (cfg.get("years") or {}).items()}
+    first = min([*known, int(rows[0]["month"][:4]) if rows else today.year])
+    out = []
+    for y in range(first, today.year + int(p.get("years", 3) or 0) + 1):
+        if y in known:  # a whole year from e.g. the withholding slip
+            k = known[y]
+            out.append({"year": y, "source": "year", "gross": k.get("gross"), "net": k.get("net"),
+                        "salary_gross": k.get("salary_gross"), "bonus_gross": k.get("bonus_gross"),
+                        "salary_net": k.get("salary_net"), "bonus_net": k.get("bonus_net"), "counts": {"actual": 12}})
+            continue
+        tot = dict.fromkeys(("salary_gross", "salary_net", "bonus_gross", "bonus_net"), 0.0)
+        counts = dict.fromkeys(("actual", "estimate", "projection", "missing"), 0)
+        for mo in range(1, 13):
+            m = f"{y:04d}-{mo:02d}"
+            act = slip_actual(cfg, m) or {}
+            if m in by_month:
+                est, kind = by_month[m][by_month[m]["default_basis"]], "estimate"
+            elif m > last_row:
+                est, kind = _projected(cfg, m, this, hours), "projection"
+            else:
+                est, kind = None, "missing"
+            if "gross" in act:
+                kind = "actual"
+            counts[kind] += 1
+            for part, g, n in (("salary", "gross", "net"), ("bonus", "bonus_gross", "bonus_net")):
+                src = act if g in act else (est or {})
+                tot[f"{part}_gross"] += src.get(g) or 0
+                tot[f"{part}_net"] += src.get(n) or 0
+        out.append({"year": y, "source": "months", "counts": counts,
+                    "gross": tot["salary_gross"] + tot["bonus_gross"], "net": tot["salary_net"] + tot["bonus_net"],
+                    **{k: round(v) for k, v in tot.items()}})
+    return {"years": out, "assumptions": {"growth": p.get("growth") or {}, "raise_month": int(p.get("raise_month") or 6),
+                                          "bonus": p.get("bonus"), "bonus_months": p.get("bonus_months") or [],
+                                          "events": p.get("events") or {}, "hours": {k: hours[k] for k in ("ot_hours", "work_hours")}}}

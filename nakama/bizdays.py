@@ -142,17 +142,21 @@ def prompt_section(today: date) -> str:
     return "## 営業日・祝日（Nakama の祝日一覧より）\n" + "\n".join(lines)
 
 
-# Company (non-national) days off are told apart by words in their name/note, e.g. "社休日", "独自休暇".
-COMPANY_WORDS = ("社休", "独自", "会社", "休暇", "クライアント")
+# Non-national days off are told apart by words in their name/note:
+# "自社" = our own company's day off; other company words (社休日, 独自休暇, クライアント...) = the client's.
+OWN_WORDS = ("自社",)
+COMPANY_WORDS = ("社休", "独自", "会社", "休暇", "クライアント", "客先")
 
 
 def holiday_kind(day: str) -> str:
-    """'company' for a company day off, 'national' for a public holiday, '' when not a holiday."""
+    """'own' (our company's day off), 'client' (the client's), 'national', or '' when not a holiday."""
     row = holidays().get(day)
     if not row:
         return ""
     text = row.get("name", "") + row.get("note", "")
-    return "company" if any(w in text for w in COMPANY_WORDS) else "national"
+    if any(w in text for w in OWN_WORDS):
+        return "own"
+    return "client" if any(w in text for w in COMPANY_WORDS) else "national"
 
 
 def calendar_month(year: int, month: int) -> list[dict[str, Any]]:
@@ -164,5 +168,5 @@ def calendar_month(year: int, month: int) -> list[dict[str, Any]]:
         d = date(year, month, i)
         out.append({"date": d.isoformat(), "day": i, "wd": "月火水木金土日"[d.weekday()],
                     "weekend": d.weekday() >= 5, "holiday": hol.get(d.isoformat(), {}).get("name", ""),
-                    "bd": business_day_index(d)})
+                    "hol_kind": holiday_kind(d.isoformat()), "bd": business_day_index(d)})
     return out

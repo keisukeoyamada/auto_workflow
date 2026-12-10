@@ -119,3 +119,42 @@ def test_sample_file_evaluates_cleanly():
 def test_shift_crosses_year_both_ways():
     assert payroll._shift("2026-01", 1) == "2025-12"
     assert payroll._shift("2026-12", -2) == "2027-02"
+
+
+def _rows(cfg, months, basis="forecast"):
+    """Month rows as overview builds them (every month on the same hours)."""
+    return [{"month": m, "default_basis": basis, basis: payroll.slip(cfg, m, HOURS, basis)["money"]} for m in months]
+
+
+def test_annual_mixes_actual_estimate_and_projection():
+    cfg = _cfg()
+    cfg["months"]["2026-01"] = {"actual_gross": 111, "actual_net": 100}
+    cfg["years"] = {2025: {"gross": 5000000}}
+    cfg["projection"] = {"years": 1, "raise_month": 6, "growth": {"annual_base": 0.1}, "bonus": 200000, "bonus_months": [12],
+                         "hours": {"ot_hours": 0, "work_hours": 160}}
+    rows = _rows(cfg, [f"2026-{m:02d}" for m in range(2, 11)])  # Feb-Oct estimated; Nov-Dec beyond the rows
+    a = payroll.annual(cfg, date(2026, 8, 15), rows, {})
+    y25, y26, y27 = a["years"]
+    assert y25 == {**y25, "year": 2025, "source": "year", "gross": 5000000}
+    assert y26["counts"] == {"actual": 1, "estimate": 9, "projection": 2, "missing": 0}
+    est = sum(r["forecast"]["gross"] for r in rows)
+    # Nov/Dec projected: base 4200000 / 12 = 350000, no overtime; Dec also has the 2026-12 bonus of 100000 (months)
+    assert y26["salary_gross"] == 111 + est + 2 * 350000 and y26["bonus_gross"] == 80000  # bonus_lines: total = bonus * 0.8
+    # 2027: +10% from June: 5 months at 350000, 7 at 385000; the projected December bonus is 200000
+    # (not grown: growth lists annual_base only)
+    assert y27["counts"]["projection"] == 12 and y27["salary_gross"] == 5 * 350000 + 7 * 385000
+    assert y27["bonus_gross"] == 200000 * 0.8
+
+
+def test_growth_steps_and_events():
+    p = {"raise_month": 6, "growth": {"annual_base": 0.1}, "events": {"2028-01": {"annual_base": 2}}}
+    assert payroll._growth(p, "2026-12", "2026-08") == {"annual_base": 1.0}  # the 2026 raise is already in the inputs
+    assert payroll._growth(p, "2027-06", "2026-08")["annual_base"] == pytest.approx(1.1)
+    assert payroll._growth(p, "2028-07", "2026-08")["annual_base"] == pytest.approx(1.21 * 2)
+
+
+def test_avg_hours_uses_complete_months_or_the_setting():
+    work = {"2026-0%d" % i: {"hours": {"ot_hours_actual": 10.0 * i, "work_hours_actual": 160.0},
+                             "sheet": {"complete": i < 4}} for i in range(1, 6)}
+    assert payroll._avg_hours({}, work)["ot_hours"] == 20.0  # months 1-3 only
+    assert payroll._avg_hours({"projection": {"hours": {"ot_hours": 5}}}, work)["ot_hours_actual"] == 5

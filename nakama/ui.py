@@ -3452,7 +3452,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: routine_month(q.get("month", ""), q.get("all") != "1"))
         elif url.path == "/api/holidays":
             from . import bizdays
-            self._dispatch(lambda: {"holidays": [{"date": d, **v} for d, v in sorted(bizdays.holidays().items())
+            self._dispatch(lambda: {"holidays": [{"date": d, **v, "kind": bizdays.holiday_kind(d)} for d, v in sorted(bizdays.holidays().items())
                                                  if d >= q.get("from", "0000")]})
         elif url.path == "/api/notes":
             from . import routines
