@@ -3594,6 +3594,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/timesheet":
             from .work import timesheet
             self._dispatch(lambda: timesheet.overview(str(q.get("month", ""))[:7]))
+        elif url.path == "/api/study":  # 勉強部屋: the study folder (read only)
+            from .work import study
+            self._dispatch(study.overview)
         elif url.path == "/api/overtime":
             from .work import overtime
             self._dispatch(lambda: overtime.month_summary(_month_or_current(q.get("month", ""))))
