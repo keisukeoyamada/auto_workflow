@@ -5001,6 +5001,25 @@ async function renderAgents() {
   const rd = main.querySelector(".ag-rel"); if (rd) rd.ontoggle = () => { state.agentRelOpen = rd.open; };
   if (state.agentSel) agentDetail(state.agentSel);
 }
+// Recent activity of one agent: runs / skips / errors from the log, and a button per run for its 思考の流れ.
+const AG_EV = { start: ["▶", "開始"], done: ["✅", "完了"], skip: ["⏭", "スキップ"], wait: ["⏳", "待機"], error: ["⚠", "エラー"], info: ["・", ""] };
+const AG_EV_JA = t => t.replace(/^no changes in (.*) since last run; skipping$/, "前回から $1 に変化なし → スキップ")
+  .replace(/^skipped, free memory (\d+) MB < (\d+) MB.*$/, "空きメモリ $1 MB（下限 $2 MB）でスキップ")
+  .replace(/^free memory (\d+) MB < (\d+) MB, waiting up to (\d+) min$/, "空きメモリ $1 MB（下限 $2 MB）→ 最大 $3 分待つ")
+  .replace(/^memory recovered after (\d+) min, starting$/, "$1 分待ってメモリが空いたので開始")
+  .replace(/^done in (\d+) turns, (\$[\d.]+)$/, "完了（$1 ターン・$2）").replace(/^start \(model=([^,]+).*$/, "開始（$1）")
+  .replace(/^stopped after (\d+) min.*$/, "$1 分を超えたので停止").replace(/^run exited with code (\d+).*$/, "異常終了（コード $1）");
+function agentHistoryCard(d) {
+  const rows = (d.history || []).filter(e => e.kind !== "info").slice(0, 30);
+  const today = todayIso(), runs = d.history.filter(e => e.kind === "done" && e.at.startsWith(today)).length;
+  const skips = d.history.filter(e => e.kind === "skip" && e.at.startsWith(today)).length;
+  return `<div class="card"><h2>🕘 直近の動き <button class="btn right" data-ag-trace="${esc(d.name)}">💭 最新の実行の中身を見る</button></h2>
+    <div class="cal-legend">今日: 完了 ${runs} 回・スキップ ${skips} 回　（nakama.log から。新しい順）</div>
+    ${rows.length ? `<div class="tablewrap" style="max-height:320px"><table><tr><th>日時</th><th>できごと</th><th>内容</th></tr>${rows.map(e =>
+      `<tr class="${e.kind === "error" ? "bad" : ""}"><td style="white-space:nowrap">${esc(e.at.slice(5))}</td>
+       <td style="white-space:nowrap">${AG_EV[e.kind][0]} ${AG_EV[e.kind][1]}</td><td title="${esc(e.text)}">${esc(AG_EV_JA(e.text))}</td></tr>`).join("")}</table></div>`
+      : '<div class="empty">記録がまだありません</div>'}</div>`;
+}
 async function agentDetail(name) {
   const host = document.getElementById("ag-detail"); if (!host) return;
   let d; try { d = await api("/api/agents/detail?name=" + encodeURIComponent(name)); } catch (e) { host.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
@@ -5015,6 +5034,7 @@ async function agentDetail(name) {
     ${d.reports.length ? `<div class="cal-legend">直近のレポート: ${d.reports.map(esc).join("、")}　<button class="linkish" data-tab="reports">レポートを開く</button></div>` : ""}
     <details style="margin-top:6px"><summary>指示を見る（読み取りのみ）</summary><div class="ag-pre">${esc(d.instructions)}${d.local ? "\n\n--- 個別チューニング ---\n" + esc(d.local) : ""}</div>
       <div class="cal-legend">編集は <button class="linkish" data-tab="settings">設定</button> から。</div></details></div>
+    ${d.in_fleet ? agentHistoryCard(d) : ""}
     <div class="card"><h2>📝 ${esc(d.name)} への追加指示（LOCAL.md）</h2>
       <div class="cal-legend">このマシンだけの個別チューニング（Git には入らない）。AGENT.md より優先され、ほかのエージェントから呼ばれたときにも効きます。保存前の版は自動でバックアップ。</div>
       <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><input id="ag-note" placeholder="ひとこと指示（例: 出典は公式サイトを優先して）" style="flex:1;min-width:220px" maxlength="1000">
@@ -5048,6 +5068,7 @@ async function agentDetail(name) {
     if (!confirm(`${name} を${turnOn ? "有効" : "停止"}にします（config/fleet.yaml を書き換え。元の版はバックアップ）。${turnOn ? sched + where : ""}`)) return;
     try { toast((await api("/api/agents/enable", { name, enabled: turnOn, space: curSpace() })).message); renderAgents(); } catch (e) { toast(e.message); }
   };
+  host.querySelectorAll("[data-ag-trace]").forEach(b => b.onclick = () => openTrace(b.dataset.agTrace));
   if (!d.in_fleet) { bindLocal(); return; }
   document.getElementById("ag-go").onclick = go;
   function bindLocal() {
