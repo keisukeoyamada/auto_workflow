@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 from . import cronja
-from .config import AGENTS_DIR, CONFIG_DIR, KNOWLEDGE_DIR, WORKSPACE_DIR, AgentSpec, _load_yaml, load_fleet
+from .config import AGENTS_DIR, CONFIG_DIR, KNOWLEDGE_DIR, LOGS_DIR, WORKSPACE_DIR, AgentSpec, _load_yaml, load_fleet
 from .state import last_success
 
 GOURMET = "gurume"
@@ -162,9 +162,44 @@ def detail(name: str) -> dict[str, Any]:
         "schedule": spec.schedule, "schedule_ja": [cronja.describe(e) for e in spec.schedule],
         "last_success": last.isoformat(timespec="minutes") if last else "",
         "instructions": _read(AGENTS_DIR / name / "AGENT.md"), "local": _read(AGENTS_DIR / name / "LOCAL.md"),
-        "reports": reports, "shops": name == GOURMET,
+        "reports": reports, "shops": name == GOURMET, "history": history(name),
         "can_call": callable_agents(name), "web": spec.web, "coordinator_ok": coordinator_can_edit(name), "in_fleet": True,
         "called_by": [n for n, s in load_fleet().agents.items() if name in s.can_call]}
+
+
+# ---------- recent activity: what the scheduler/runner logged for one agent ----------
+
+LOG_FILE = LOGS_DIR / "nakama.log"
+LOG_TAIL_BYTES = 3 * 1024 * 1024  # the last ~3 MB covers several days
+_LOG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ (\w+) nakama\.(?:runner|scheduler): (\S+?): (.*)$")
+
+
+def _event_kind(level: str, text: str) -> str:
+    """start / done / skip (nothing new, holiday, low memory...) / wait / error."""
+    if level in ("ERROR", "CRITICAL") or text.startswith("unexpected failure"):
+        return "error"
+    if text.startswith("start"):
+        return "start"
+    if text.startswith("done"):
+        return "done"
+    if "waiting" in text or "recovered" in text:
+        return "wait"
+    return "skip" if "skip" in text else "info"
+
+
+def history(name: str, limit: int = 40) -> list[dict[str, str]]:
+    """Newest first: [{at, kind, text}] from the tail of logs/nakama.log (no file -> empty list)."""
+    if not LOG_FILE.exists():
+        return []
+    with LOG_FILE.open("rb") as fh:
+        fh.seek(max(0, LOG_FILE.stat().st_size - LOG_TAIL_BYTES))
+        tail = fh.read().decode("utf-8", errors="replace")
+    out = []
+    for line in tail.splitlines():
+        m = _LOG_LINE.match(line)
+        if m and m.group(3) == name:
+            out.append({"at": m.group(1)[:16], "kind": _event_kind(m.group(2), m.group(4)), "text": m.group(4)[:300]})
+    return out[::-1][:limit]
 
 
 # ---------- turning an agent on / off from the screen (a line edit of fleet.yaml that keeps its comments) ----------
