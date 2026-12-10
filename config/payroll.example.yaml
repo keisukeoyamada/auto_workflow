@@ -24,8 +24,21 @@ inputs:
 periods:   # この支給月から変わる値
   "2026-07": {annual_base: 3900000}
 
-months:    # その支給月だけの値
-  "2026-12": {bonus: 500000}
+months:    # その支給月だけの値。actual_* = 明細の実額（年間の集計で式の見込みより優先）
+  "2026-01": {actual_gross: 320000, actual_net: 250000}
+  "2026-12": {bonus: 500000, actual_bonus_gross: 500000, actual_bonus_net: 400000}
+
+years:     # 年の実績（月ごとの明細がない年。源泉徴収票の支払金額など）
+  2025: {gross: 4200000}
+
+projection:   # 数年後の予測（仮定）
+  years: 3
+  raise_month: 6
+  growth: {annual_base: 0.03, bonus: 0.03}
+  bonus: 500000
+  bonus_months: [12]
+  # hours: {ot_hours: 20, work_hours: 180}   # 省略時は勤務表の直近 12 か月の平均
+  # events: {"2027-06": {annual_base: 1.1}}  # 昇進など、その月から先に掛ける倍率
 
 lines:
   - {key: base, label: 基本給, kind: pay, formula: "ceil(annual_base / 12)"}
