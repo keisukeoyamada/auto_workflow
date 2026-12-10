@@ -402,7 +402,7 @@ def month(year: int, mon: int, data: dict | None = None, today: date | None = No
         d = (first + timedelta(days=i)).isoformat()
         r, lv = data["days"].get(d), leave.get(d)
         row = {"date": d, "wd": "月火水木金土日"[(first + timedelta(days=i)).weekday()], "business": d in biz,
-               "holiday": (hol.get(d) or {}).get("name", ""), "leave": lv, "actual": r, "forecast": None}
+               "holiday": (hol.get(d) or {}).get("name", ""), "hol_kind": holiday_kind(d), "leave": lv, "actual": r, "forecast": None}
         if r:
             for k in ("schedule", "working", "overtime"):
                 tot[k] += _num(r.get(k))
