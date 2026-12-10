@@ -30,8 +30,10 @@ limits:
   daily_budget_usd: 5.0
   # How late a missed run (PC asleep etc.) may still start, in seconds.
   misfire_grace_seconds: 3600
-  # Skip a scheduled agent run while free RAM is below this, in MB (0 = off).
-  min_free_memory_mb: 2048
+  # Hold a scheduled agent run while free RAM is below this, in MB (0 = off). Re-checked every 2 min;
+  # the run is skipped only if it stays low for low_memory_wait_minutes.
+  min_free_memory_mb: 1024
+  low_memory_wait_minutes: 30
   # Stop a scheduled agent run that takes longer than this, in minutes (0 = off).
   agent_timeout_minutes: 20
 

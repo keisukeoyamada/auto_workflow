@@ -20,9 +20,10 @@ log = logging.getLogger(__name__)
 
 def _job(name: str) -> None:
     # Each job gets its own event loop; failures are logged, never crash the scheduler.
-    free = loadguard.low_memory()
-    if free is not None:  # the PC is already struggling: wait for the next slot instead of adding to it
-        log.warning("%s: skipped, free memory %d MB < %d MB (limits.min_free_memory_mb)", name, free, loadguard.min_free_mb())
+    free = loadguard.wait_for_memory(name)  # low RAM: wait a while for it to recover, then give up on this slot
+    if free is not None:
+        log.warning("%s: skipped, free memory %d MB < %d MB (limits.min_free_memory_mb) after waiting", name, free,
+                    loadguard.min_free_mb())
         return
     timeout = loadguard.timeout_seconds() or None
     try:
