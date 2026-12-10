@@ -380,6 +380,13 @@ agents:
 #       color: pink
 #   model: claude-opus-5-5     # 写真の読み取りに使うモデル（手書きなので既定は Opus）
 
+# 勉強部屋（Work）: 資格の勉強フォルダをタブで表示（読み取りのみ。フォルダが正本）
+#   ics/*.ics → 試験までの残り日数、*.md の「開始・終了」列のある表 → 今日やること、URL → リンク一覧
+# study:
+#   enabled: true
+#   title: "資格の勉強"
+#   root: "C:/path/to/study"
+
 # 家の計画（Family）: NAS の書類フォルダ（.env の NAKAMA_HOUSE_DOCS_DIR・読み取り専用）＋ ToDo ＋ メモ。家族のログインでも使える
 # house:
 #   enabled: true

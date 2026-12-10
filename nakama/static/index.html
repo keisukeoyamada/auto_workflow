@@ -1176,6 +1176,7 @@ const TABS = [
   { id: "timesheet", label: "勤務表", desc: "勤務表のスクショ（半月分）を貼ると、実働・残業を月ごとに集計。営業日から先の月の予測（15P / 30P 別も）。報告用の 1 行と Excel 出力。" },
   { id: "workplan", label: "稼働予定/実績", desc: "共有の作業実績 Excel の自分の行: 今日の予定（前日をもとに）・実績（勤怠の実働に合わせた案）・差異・タスク別の集計。OK で Excel に書き込み、または貼り付け用をコピー。" },
   { id: "pay", label: "給与計算", desc: "給与明細の見込み（額面・手取り・時給換算）を月ごとに。勤怠実績のみ／予測込みを月ごとに選べる。年収の実績・見込みと数年後の予測も。式と金額はローカルの config/payroll.yaml（git 管理外）、残業は勤務表から。" },
+  { id: "study", label: "勉強部屋", feature: "study", space: "work", desc: "資格の勉強フォルダ（fleet.yaml の study.root）を一画面に: 試験日までの残り日数、今日やること・期限切れ・この先 1 週間の学習計画、必要なリンク、メモ本文。編集はフォルダ側（ここは読み取りのみ）。" },
   { id: "askai", label: "調べ物", desc: "ホームの「AI に聞く」で保存したもの。開いて続けて質問（深掘り）できる。Family では家族に見せるかを選べる。" },
   { id: "agents", label: "エージェント", desc: "エージェントの一覧。この画面で動いているものが上、使っていない・ほかのスペースのものはグレーで下（押して「有効にする」で fleet.yaml に書き込み）。「つながり」で誰が誰に依頼するかを表示。押すと役割・スケジュール・指示・追加指示（LOCAL.md の編集）と質問欄。グルメにはお店リストの編集もある。ウェブ検索はリサーチエージェント（research）が担当し、can_call に research を持つエージェント（グルメなど）が必要なときだけ依頼する。オーナー専用。" },
   { id: "fhome", label: "ホーム", desc: "家族のホーム。AI に聞く欄と、家事・クレジット精算への入口。" },
@@ -1215,6 +1216,7 @@ const GROUPS = [
   { id: "g-team", label: "勤怠", tabs: ["attendance", "overtime", "timesheet", "workplan", "pay"] },
   { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks", "deckprep", "slidereq"] },
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
+  { id: "g-study", label: "勉強部屋", tabs: ["study"] },
   { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
   // Personal / Family: a group whose tabs are all off (fleet.yaml) is not shown at all.
   { id: "g-personal", label: "ホーム", tabs: ["personal", "askai", "agents", "rongo", "mtg"] },
@@ -1225,7 +1227,7 @@ const GROUPS = [
 // Three spaces on top, their groups below. The server says which spaces this instance serves
 // (overview.spaces, e.g. ["personal", "family"] on the home NAS); the rest can be links (space_links).
 const SPACES = [
-  { id: "work", label: "Work", icon: "💼", home: "home", groups: ["g-home", "g-work", "g-inbox", "g-team", "g-meet", "g-sales", "g-rec"] },
+  { id: "work", label: "Work", icon: "💼", home: "home", groups: ["g-home", "g-work", "g-inbox", "g-team", "g-meet", "g-sales", "g-study", "g-rec"] },
   { id: "personal", label: "Personal", icon: "🌱", home: "personal", groups: ["g-personal", "g-ptask"] },
   { id: "family", label: "Family", icon: "🏡", home: "fhome", groups: ["g-family"] },
 ];
@@ -2941,6 +2943,34 @@ function payAnnualHtml(a, thisYear) {
       ${g}・賞与 ${tsYen(as.bonus)}（${(as.bonus_months || []).join("・")} 月）・残業 ${tsH(as.hours.ot_hours)} h／月（勤務表の直近の平均）${ev ? "・イベント " + ev : ""}。
       住民税は今の額のまま（実際は前年の所得で 6 月に変わる）。仮定は config/payroll.yaml の projection で直す。</div>`;
 }
+// ---------- 勉強部屋: the study folder (exam countdown, today's plan, links, notes); read only ----------
+async function renderStudy() {
+  const main = document.getElementById("main");
+  let d; try { d = await api("/api/study"); } catch (e) { main.innerHTML = `<div class="card"><div class="empty">${esc(e.message)}</div></div>`; return; }
+  if (state.tab !== "study") return;
+  const md = s => esc(s.slice(5).replace("-", "/"));
+  const when = iso => { const t = new Date(iso); return `${t.getMonth() + 1}/${t.getDate()}（${"日月火水木金土"[t.getDay()]}）${iso.slice(11, 16)}`; };
+  const exams = d.events.map(e => `<tr class="${e.past ? "muted" : ""}"><td style="white-space:nowrap">${esc(when(e.start))}</td>
+      <td><b style="font-size:18px">${e.past ? "済" : e.days_left === 0 ? "今日" : e.days_left}</b>${e.past || e.days_left === 0 ? "" : " 日"}</td>
+      <td>${esc(e.title)}${e.location ? ` <span class="muted">${esc(e.location)}</span>` : ""}${e.detail ? `<details><summary class="cal-legend" style="margin:0">詳細</summary><div style="white-space:pre-wrap;font-size:12px">${esc(e.detail)}</div></details>` : ""}</td></tr>`).join("");
+  const rowsOf = (rs, empty) => rs.length ? `<table><tr><th>No</th><th>タスク</th><th>期間</th><th>工数</th><th>完了条件</th></tr>${rs.map(r =>
+      `<tr><td>${esc(r.id)}</td><td>${esc(r.task.replace(/\*\*/g, ""))}<div class="cal-legend" style="margin:0">${esc(r.section)}</div></td>
+       <td style="white-space:nowrap">${md(r.start)}${r.end !== r.start ? "〜" + md(r.end) : ""}</td><td>${esc(r.hours)}</td><td>${esc(r.goal)}</td></tr>`).join("")}</table>` : `<div class="empty">${empty}</div>`;
+  const links = d.links.map(l => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} ↗</a></li>`).join("");
+  const docs = d.docs.map(x => `<details><summary><b>${esc(x.name)}</b></summary><div class="md">${renderMarkdown(x.content)}</div></details>`).join("");
+  const pct = d.plan_total ? Math.round(d.plan_done / d.plan_total * 100) : 0;
+  main.innerHTML = `<div class="card"><h2>📚 ${esc(d.title)} <span class="cal-legend" style="display:inline;margin-left:8px">学習計画 ${d.plan_done}/${d.plan_total} 完了（${pct}%）</span>
+      <button class="btn right" id="study-reload">↻ 読み直す</button></h2>
+      <div class="cal-legend">フォルダ: <code>${esc(d.root)}</code>（ここは読み取りのみ。計画の状態 ✅ やメモはフォルダの .md を直すと反映）</div></div>
+    <div class="card"><h2>🗓 試験までのスケジュール</h2>${exams ? `<table><tr><th>日時（ics の開始）</th><th>あと</th><th>予定</th></tr>${exams}</table>` : '<div class="empty">ics がありません</div>'}</div>
+    <div class="card"><h2>✏️ 今日やること <span class="pill">${d.now.length}</span></h2>${rowsOf(d.now, "今日が期間のタスクはありません")}
+      ${d.overdue.length ? `<h2 style="margin-top:12px;color:var(--bad)">⏳ 期限を過ぎて未完了 <span class="pill">${d.overdue.length}</span></h2>${rowsOf(d.overdue, "")}` : ""}
+      <details style="margin-top:10px"><summary>この先 1 週間（${d.next.length}）</summary>${rowsOf(d.next, "なし")}</details></div>
+    <div class="card"><h2>🔗 リンク</h2>${links ? `<ul class="study-links">${links}</ul>` : '<div class="empty">リンクがありません</div>'}</div>
+    <div class="card"><h2>📄 メモ</h2>${docs || '<div class="empty">.md がありません</div>'}</div>`;
+  document.getElementById("study-reload").onclick = renderStudy;
+}
+
 async function renderPay() {
   const main = document.getElementById("main");
   let d;
@@ -3042,7 +3072,7 @@ document.addEventListener("paste", ev => {
 // Personal: always shown; lists the personal tabs that are enabled, otherwise explains how to add one.
 function renderPersonal() {
   const o = state.overview || {}, f = o.features || {};
-  const on = TABS.filter(t => t.feature && f[t.feature]);
+  const on = TABS.filter(t => t.feature && f[t.feature] && t.space !== "work");  // Work features live in Work
   askPark();
   const pAgents = (o.agents || []).filter(a => a.space === "personal");
   document.getElementById("main").innerHTML = (f.morning && !GUEST_TABS.length ? '<div id="morning-card"></div>' : "")
@@ -7591,6 +7621,7 @@ async function render() {
   else if (tab.id === "timesheet") renderTimesheet();
   else if (tab.id === "workplan") renderWorkplan();
   else if (tab.id === "pay") renderPay();
+  else if (tab.id === "study") renderStudy();
   else if (tab.id === "personal") renderPersonal();
   else if (tab.id === "credit") renderCredit();
   else if (tab.id === "kaji") renderKaji();

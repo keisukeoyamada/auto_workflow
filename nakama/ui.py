@@ -426,7 +426,8 @@ def overview(samples: bool = True) -> dict:
                      "kaji": spaces.feature_on("kaji", fleet.kaji),
                      "sysmon": spaces.feature_on("sysmon", fleet.sysmon),
                      "mtg": spaces.feature_on("mtg", fleet.mtg),
-                     "house": spaces.feature_on("house", fleet.house)},
+                     "house": spaces.feature_on("house", fleet.house),
+                     "study": spaces.feature_on("study", fleet.study)},
         **spaces.info(),
         "family_devreq": family_devreq(),
         "queues": _queues(fleet, samples),
@@ -3598,6 +3599,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/timesheet":
             from .work import timesheet
             self._dispatch(lambda: timesheet.overview(str(q.get("month", ""))[:7]))
+        elif url.path == "/api/study":  # 勉強部屋: the study folder (read only)
+            from .work import study
+            self._dispatch(study.overview)
         elif url.path == "/api/payroll":  # 給与計算: formulas from the local config/payroll.yaml
             from .work import payroll
             self._dispatch(lambda: payroll.overview(str(q.get("month", ""))[:7], str(q.get("basis", ""))[:10]))
