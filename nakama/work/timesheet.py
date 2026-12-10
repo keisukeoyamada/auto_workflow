@@ -386,7 +386,7 @@ def pay(overtime_hours: float) -> dict[str, Any] | None:
 def month(year: int, mon: int, data: dict | None = None, today: date | None = None,
           leave: dict | None = None) -> dict[str, Any]:
     """One month: actual hours from the sheet, forecast for business days not on it yet, overtime pay."""
-    from ..bizdays import business_days_of_month, holidays
+    from ..bizdays import business_days_of_month, holiday_kind, holidays
 
     data, today = data or load(), today or _today()
     leave = planned_leave() if leave is None else leave
