@@ -256,7 +256,9 @@ __NAKAMA_ICON_HEAD__
   svg.flow .play:hover circle { fill: var(--accent); } svg.flow .play:hover path { fill: #fff; }
   /* notification feed */
   .nhead { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
-  .ngroup { color: var(--muted); font-size: 11px; margin: 10px 0 2px; text-transform: none; }
+  .ngroup { color: var(--muted); font-size: 11px; margin: 10px 0 2px; text-transform: none; display: flex; align-items: center; gap: 6px; }
+  .ngroup .ok { margin-left: auto; border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 6px; font-size: 11px; padding: 0 6px; cursor: pointer; }
+  .ngroup .ok:hover { color: var(--ok); border-color: var(--ok); }
   .nrow { display: flex; align-items: center; gap: 6px; padding: 5px 4px; border-radius: 6px; cursor: pointer; }
   .nrow:hover { background: var(--accent-soft); }
   .nrow .ic { width: 20px; text-align: center; flex: none; }
@@ -1851,7 +1853,11 @@ function notifHtml(r) {
   if (!r.items.length) return `<div class="empty">${r.total ? "すべて確認済みです 🎉" : "通知はありません"}</div>`;
   let group = "", out = "";
   for (const it of r.items) {
-    if (it.group !== group) { group = it.group; out += `<div class="ngroup">${esc(group)}</div>`; }
+    if (it.group !== group) {  // group heading (e.g. "Kihyo 2026-12-10 pm") with one button to OK all of its rows
+      group = it.group;
+      const open = r.items.filter(x => x.group === group && !x.acked).length;
+      out += `<div class="ngroup"><span>${esc(group)}</span>${open > 1 ? `<button class="ok" data-ackgroup="${esc(group)}" title="このグループの ${open} 件をまとめて確認済みにする">まとめて OK（${open}）</button>` : ""}</div>`;
+    }
     const open = state.notifOpen.has(it.id);
     out += `<div class="nrow ${it.acked ? "acked" : ""} ${it.hot && !it.acked ? "hot" : ""}" data-nid="${it.id}" title="${esc(N_LABEL[it.kind] || it.kind)}">
       <span class="ic">${N_ICON[it.kind] || "•"}</span><span class="tt">${esc(it.title)}</span>
@@ -7965,7 +7971,7 @@ function closeQuick() { if (!state.qOpen) return; state.qOpen = false; document.
 
 // ---------- events ----------
 document.addEventListener("click", async ev => {
-  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],[data-remsnooze],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,[data-dqst],#dq-back,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-req,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend],#dq-bulk");
+  const t = ev.target.closest("[data-answer],[data-dqfilter],#dq-more,[data-answer-other],#answer-send,[data-tab],[data-run],[data-path],[data-status],[data-copyblock],#copy,#reqsend,#logreload,#att-add,#att-paste,#agents-toggle,#samples-toggle,#tasks-done,[data-openitem],#memo-save,[data-ganttbig],[data-taskstar],[data-donego],#rem-add,[data-remdone],[data-remsnooze],#brief-run,[data-deckjob],[data-decktpl],[data-deckreview],#ag-add,[data-agst],[data-agsug],[data-wbsopen],[data-wbsdate],#wbs-listtoggle,[data-wbsflush],[data-wbsdiscard],[data-gowbs],[data-vdir],[data-vfile],#v-root-save,#v-unlock,#v-edit,#v-save,#v-cancel,#pj-save,[data-pjdel],#vp-save,[data-duecell],#run-all,#pf-save,#notify-test,#ot-add,[data-omonth],[data-otcopy],[data-otdel],#memo-hist,#r-due-save,#r-due-reset,[data-taskdue],#dq-add,#dq-view,[data-dqst],#dq-back,#dq-save,#dq-triage,[data-dqflow],[data-dqimpl],[data-dqrow],[data-tmonth],[data-taskdone],[data-assist],[data-goroutine],[data-gonote],#nt-add,[data-notechild],#show-done,#note-reload,#note-savebtn,[data-rid],[data-rmonth],[data-rstatus],#r-all,#h-add,#h-import,[data-hdel],[data-note],#note-save,#chat-toggle,#chat-close,#chat-new,#chat-send,[data-memo],[data-memo-open],[data-memoapply],[data-memodismiss],[data-job],[data-klog],#kh-start,#kh-cycle-am,#kh-cycle-pm,#kh-approve,[data-ack],[data-ackgroup],[data-nid],#ack-all,#notif-acked,[data-copydraft],[data-runscript],[data-saveplan],[data-react],#qmemo-btn,#qmemo-save,#qmemo-task,#qmemo-req,#qmemo-close,[data-copyscript],[data-fbsend],[data-setting],#setting-save,[data-dqdel],[data-dqimg],[data-dqturnsend],#dq-bulk");
   if (!t) return;
   if (t.dataset.duecell !== undefined) {
     ev.stopPropagation();
@@ -8420,6 +8426,13 @@ document.addEventListener("click", async ev => {
     const n = (state.notif?.items || []).find(x => x.id === t.dataset.copydraft);
     if (n) { try { await navigator.clipboard.writeText(n.draft); toast("文面をコピーしました"); } catch { toast("コピーできませんでした（文面を選択してコピーしてください）"); } }
     return;
+  }
+  if (t.dataset.ackgroup !== undefined) {
+    ev.stopPropagation();
+    const ids = (state.notif?.items || []).filter(i => !i.acked && i.group === t.dataset.ackgroup).map(i => i.id);
+    if (!ids.length) return;
+    try { await api("/api/notifications/ack", { ids }); toast(`${t.dataset.ackgroup} の ${ids.length} 件を確認済みにしました`); } catch (e) { toast(e.message); }
+    loadNotifications(); return;
   }
   if (t.id === "ack-all") {
     const ids = (state.notif?.items || []).filter(i => !i.acked).map(i => i.id);
