@@ -2703,9 +2703,13 @@ def attendance_calendar(days: int = 14, offset: int = 0, past_all: bool = False,
     else:
         days, offset = max(1, min(days, 120)), max(-120, min(offset, 120))
     span = [today.fromordinal(today.toordinal() + offset + i) for i in range(days)]
+    from . import bizdays
+    hol = bizdays.holidays()
     result = {
+        # holiday / hol_kind: public holidays and company days off from config/holidays.json
         "days": [{"date": d.isoformat(), "label": f"{d.month}/{d.day}", "wd": WEEKDAYS_JA[d.weekday()],
-                  "weekend": d.weekday() >= 5} for d in span],
+                  "weekend": d.weekday() >= 5, "holiday": hol.get(d.isoformat(), {}).get("name", ""),
+                  "hol_kind": bizdays.holiday_kind(d.isoformat())} for d in span],
         "members": [], "entries": [], "generated": None, "error": None,
     }
     if not CALENDAR_JSON.exists():
@@ -3448,7 +3452,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: routine_month(q.get("month", ""), q.get("all") != "1"))
         elif url.path == "/api/holidays":
             from . import bizdays
-            self._dispatch(lambda: {"holidays": [{"date": d, **v} for d, v in sorted(bizdays.holidays().items())
+            self._dispatch(lambda: {"holidays": [{"date": d, **v, "kind": bizdays.holiday_kind(d)} for d, v in sorted(bizdays.holidays().items())
                                                  if d >= q.get("from", "0000")]})
         elif url.path == "/api/notes":
             from . import routines
