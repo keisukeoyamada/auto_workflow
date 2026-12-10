@@ -168,6 +168,13 @@ def load_fleet(path: Path | None = None) -> Fleet:
         if bad:
             raise ConfigError(f"agents.{name}.can_call: unknown agents {bad} ({path})")
 
+    # shared_writes: places every agent may write (share with each other, add to memos...). Agents that read the
+    # web - or can call one that does - are left out: a page could carry instructions, so they keep their own writes.
+    shared = [str(w) for w in raw.get("shared_writes") or []]
+    for a in agents.values():
+        if shared and not a.web and not any(agents[c].web for c in a.can_call):
+            a.writes = list(dict.fromkeys([*a.writes, *shared]))
+
     auth = str(raw.get("auth", "auto"))
     if auth not in AUTH_MODES:
         raise ConfigError(f"auth must be one of {AUTH_MODES}, got '{auth}' ({path})")
