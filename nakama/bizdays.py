@@ -142,6 +142,19 @@ def prompt_section(today: date) -> str:
     return "## 営業日・祝日（Nakama の祝日一覧より）\n" + "\n".join(lines)
 
 
+# Company (non-national) days off are told apart by words in their name/note, e.g. "社休日", "独自休暇".
+COMPANY_WORDS = ("社休", "独自", "会社", "休暇", "クライアント")
+
+
+def holiday_kind(day: str) -> str:
+    """'company' for a company day off, 'national' for a public holiday, '' when not a holiday."""
+    row = holidays().get(day)
+    if not row:
+        return ""
+    text = row.get("name", "") + row.get("note", "")
+    return "company" if any(w in text for w in COMPANY_WORDS) else "national"
+
+
 def calendar_month(year: int, month: int) -> list[dict[str, Any]]:
     """Every day of the month with weekday, holiday name and business-day index, for grids."""
     last = calendar.monthrange(year, month)[1]

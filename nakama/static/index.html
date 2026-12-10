@@ -13,6 +13,7 @@ __NAKAMA_ICON_HEAD__
     --accent: #0071e3; --accent-soft: #e8f1fc; --ok: #248a3d; --warn: #b25000; --bad: #d70015;
     --code: #f5f5f7; --radius: 12px;
     --off: rgba(196, 53, 43, .22); --partial: rgba(178, 107, 0, .20); --remote: rgba(0, 113, 227, .14);
+    --hol: rgba(215, 0, 21, .10); --hol-text: #c4352b; --chol: rgba(124, 58, 237, .14); --chol-text: #6d3fd1;
     --mon0: #e9ecf1; --mon1: #fbd9a5; --mon2: #f3a64a; --mon3: #d9731a; --mon4: #9a4a0c;
   }
   :root[data-theme="dark"] {
@@ -20,6 +21,7 @@ __NAKAMA_ICON_HEAD__
       --accent: #6b9cff; --accent-soft: #1e2a42; --ok: #4cc583; --warn: #f0a63a; --bad: #ff6b60;
       --code: #222733;
       --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26); --remote: rgba(107, 156, 255, .22);
+      --hol: rgba(255, 107, 96, .14); --hol-text: #ff8a80; --chol: rgba(167, 139, 250, .20); --chol-text: #c4b5fd;
       --mon0: #2c323e; --mon1: #6b4a1f; --mon2: #b06f22; --mon3: #ec962f; --mon4: #ffd08a;
   }
   @media (prefers-color-scheme: dark) {
@@ -28,6 +30,7 @@ __NAKAMA_ICON_HEAD__
       --accent: #6b9cff; --accent-soft: #1e2a42; --ok: #4cc583; --warn: #f0a63a; --bad: #ff6b60;
       --code: #222733;
       --off: rgba(255, 107, 96, .30); --partial: rgba(240, 166, 58, .26); --remote: rgba(107, 156, 255, .22);
+      --hol: rgba(255, 107, 96, .14); --hol-text: #ff8a80; --chol: rgba(167, 139, 250, .20); --chol-text: #c4b5fd;
       --mon0: #2c323e; --mon1: #6b4a1f; --mon2: #b06f22; --mon3: #ec962f; --mon4: #ffd08a;
     }
   }
@@ -189,6 +192,8 @@ __NAKAMA_ICON_HEAD__
   .cal .past { opacity: .55; }
   textarea.editor { min-height: 60vh; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
   .cal .we { background: var(--code); color: var(--muted); }
+  .cal .hol { background: var(--hol); color: var(--hol-text); } .cal .chol { background: var(--chol); color: var(--chol-text); }
+  .cal th small.holn { display: block; font-size: 10px; font-weight: 600; max-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   table.tasks tr.just-added td { background: var(--accent-soft); } table.tasks tr.just-added td:nth-child(3)::before { content: "🆕 "; }
   .cal .off { background: var(--off); font-weight: 600; } .cal .partial { background: var(--partial); } .cal .remote { background: var(--remote); }
   .cal .today { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -378,6 +383,7 @@ __NAKAMA_ICON_HEAD__
   table tr:first-child > th { position: sticky; top: 0; z-index: 2; background: var(--panel); box-shadow: 0 1px 0 var(--line); }
   table.cal tr:first-child > th.name, table.rgrid tr:first-child > th.nm { z-index: 4; left: 0; }
   table.cal tr:first-child > th.we { background: var(--code); }
+  table.cal tr:first-child > th.hol { background: var(--hol); } table.cal tr:first-child > th.chol { background: var(--chol); }
   table.rgrid tr:first-child > th { background: #f3f5f8; color: #1d2330; box-shadow: 0 1px 0 #dfe3e8; }
   table.rgrid tr:first-child > th.we { background: #eef0f3; color: #8a93a3; }
   table.rgrid tr:first-child > th.today { background: #dbe7fb; }
@@ -1333,9 +1339,13 @@ function sendableBody(text) {
 
 // ---------- attendance calendar ----------
 const todayIso = () => state.overview ? state.overview.now.slice(0, 10) : "";
-const dayHead = d => `<th class="${d.weekend ? "we" : ""} ${d.date === todayIso() ? "today" : ""} ${d.date < todayIso() ? "past" : ""}">${esc(d.label)}<br>${esc(d.wd)}</th>`;
+// Holiday class: public holiday (hol) / company day off (chol); both override the weekend shade.
+const holCls = d => d.hol_kind === "company" ? "chol" : d.hol_kind ? "hol" : d.weekend ? "we" : "";
+const holTip = d => d.holiday ? ` title="${esc((d.hol_kind === "company" ? "社休日: " : "祝日: ") + d.holiday)}"` : "";
+const dayHead = d => `<th class="${holCls(d)} ${d.date === todayIso() ? "today" : ""} ${d.date < todayIso() ? "past" : ""}"${holTip(d)}>${esc(d.label)}<br>${esc(d.wd)}${d.holiday ? `<small class="holn">${esc(d.hol_kind === "company" ? "社休" : d.holiday)}</small>` : ""}</th>`;
 const LEGEND = `<div class="cal-legend"><span><i style="background:var(--off)"></i>終日不在</span>
-  <span><i style="background:var(--partial)"></i>一部不在（半休・時間変更・早退）</span><span><i style="background:var(--remote)"></i>在宅（不在には数えない）</span><span>枠線 = 今日</span></div>`;
+  <span><i style="background:var(--partial)"></i>一部不在（半休・時間変更・早退）</span><span><i style="background:var(--remote)"></i>在宅（不在には数えない）</span>
+  <span><i style="background:var(--hol)"></i>祝日</span><span><i style="background:var(--chol)"></i>社休日</span><span>枠線 = 今日</span></div>`;
 
 // Full grid for the attendance tab: one row per member, one column per day.
 function calendarGrid(cal) {
@@ -1348,7 +1358,7 @@ function calendarGrid(cal) {
       const level = es.some(e => e.level === "off") ? "off" : es.some(e => e.level !== "remote") ? "partial" : es.length ? "remote" : "";
       const tip = es.map(e => `${e.kind} ${e.hours}`.trim()).join(" / ");
       const lead = es.find(e => e.level === level) || es[0];
-      return `<td class="${level} ${d.weekend ? "we" : ""} ${d.date < todayIso() ? "past" : ""}" title="${esc(tip)}">${lead ? esc(lead.kind.slice(0, 2)) : ""}</td>`;
+      return `<td class="${holCls(d)} ${level} ${d.date < todayIso() ? "past" : ""}" title="${esc(tip || (d.holiday ? d.holiday : ""))}">${lead ? esc(lead.kind.slice(0, 2)) : ""}</td>`;
     }).join("") + "</tr>").join("");
   return `<div class="tablewrap"><table class="cal"><tr><th class="name">メンバー</th>${cal.days.map(dayHead).join("")}</tr>${rows}</table></div>
     ${LEGEND}<div class="cal-legend">Kintai 更新: ${esc((cal.generated || "—").replace("T", " ").slice(0, 16))}（マスにカーソルで詳細）</div>`;
@@ -1371,11 +1381,12 @@ function calendarStrip(cal) {
     const home = new Set(es.filter(e => e.level === "remote").map(e => e.member));
     const cls = off.size ? "off" : part.size ? "partial" : home.size ? "remote" : "";
     const tip = [...off].map(n => n + " 終日").concat([...part].map(n => n + " 一部"), [...home].map(n => n + " 在宅")).join(" / ");
-    return `<td class="${cls} ${d.weekend ? "we" : ""}" title="${esc(tip)}">${off.size || part.size ? `${off.size}${part.size ? `<small>+${part.size}</small>` : ""}` : ""}</td>`;
+    return `<td class="${holCls(d)} ${cls}" title="${esc(tip || d.holiday || "")}">${off.size || part.size ? `${off.size}${part.size ? `<small>+${part.size}</small>` : ""}` : ""}</td>`;
   }).join("");
   return `<div class="tablewrap"><table class="cal"><tr>${cal.days.map(dayHead).join("")}</tr><tr>${cells}</tr></table></div>
     <div class="cal-legend"><span>数字 = 終日不在の人数（+一部不在）</span><span><i style="background:var(--off)"></i>終日あり</span>
-    <span><i style="background:var(--partial)"></i>一部のみ</span><span><i style="background:var(--remote)"></i>在宅のみ</span><span>マスにカーソルで名前</span></div>`;
+    <span><i style="background:var(--partial)"></i>一部のみ</span><span><i style="background:var(--remote)"></i>在宅のみ</span>
+    <span><i style="background:var(--hol)"></i>祝日</span><span><i style="background:var(--chol)"></i>社休日</span><span>マスにカーソルで名前</span></div>`;
 }
 
 // q196: 勤怠の提出物 (休暇予定の記入など): reminders with category "勤怠", so they also show in the escalation feed
