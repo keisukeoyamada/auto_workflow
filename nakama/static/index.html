@@ -1163,7 +1163,7 @@ const TABS = [
   { id: "overtime", label: "残業", desc: "残業の記録と申請文。" },
   { id: "timesheet", label: "勤務表", desc: "勤務表のスクショ（半月分）を貼ると、実働・残業を月ごとに集計。営業日から先の月の予測（15P / 30P 別も）。報告用の 1 行と Excel 出力。" },
   { id: "workplan", label: "稼働予定/実績", desc: "共有の作業実績 Excel の自分の行: 今日の予定（前日をもとに）・実績（勤怠の実働に合わせた案）・差異・タスク別の集計。OK で Excel に書き込み、または貼り付け用をコピー。" },
-  { id: "pay", label: "給与計算", desc: "給与明細の見込み（支給・控除・手取り・時給換算）を月ごとに。式と金額はローカルの config/payroll.yaml（git 管理外）、残業は勤務表から。" },
+  { id: "pay", label: "給与計算", desc: "給与明細の見込み（額面・手取り・時給換算）を月ごとに。勤怠実績のみ／予測込みを月ごとに選べる。式と金額はローカルの config/payroll.yaml（git 管理外）、残業は勤務表から。" },
   { id: "askai", label: "調べ物", desc: "ホームの「AI に聞く」で保存したもの。開いて続けて質問（深掘り）できる。Family では家族に見せるかを選べる。" },
   { id: "agents", label: "エージェント", desc: "エージェントの一覧。この画面で動いているものが上、使っていない・ほかのスペースのものはグレーで下（押して「有効にする」で fleet.yaml に書き込み）。「つながり」で誰が誰に依頼するかを表示。押すと役割・スケジュール・指示・追加指示（LOCAL.md の編集）と質問欄。グルメにはお店リストの編集もある。ウェブ検索はリサーチエージェント（research）が担当し、can_call に research を持つエージェント（グルメなど）が必要なときだけ依頼する。オーナー専用。" },
   { id: "fhome", label: "ホーム", desc: "家族のホーム。AI に聞く欄と、家事・クレジット精算への入口。" },
@@ -2886,10 +2886,20 @@ function payLinesHtml(lines) {
       <td><code style="font-size:11px;white-space:normal">${esc(l.formula)}</code>${l.note ? `<div class="s" style="font-size:11px;color:var(--muted)">${esc(l.note)}</div>` : ""}</td></tr>`).join("");
   return `<div class="tablewrap"><table><tr><th>区分</th><th>項目</th><th>金額</th><th>式</th></tr>${rows}</table></div>`;
 }
+// per pay month: which hours to use (勤怠実績のみ / 予測込み), remembered per month in this browser
+const payBasisOf = row => store.get("pay-basis:" + row.month) || row.default_basis;
+function paySheetHtml(sh) {
+  if (!sh) return "";
+  return sh.complete ? '<span title="勤務表に全営業日が入っている">✓ 実績確定</span>'
+    : sh.forecast_days ? `未入力の営業日 ${sh.forecast_days} 日${sh.missing_past ? `<span class="wp-gap">（うち過去 ${sh.missing_past} 日）</span>` : ""}`
+    : "勤務表 入力済み（月の途中）";
+}
 async function renderPay() {
   const main = document.getElementById("main");
   let d;
-  try { d = await api("/api/payroll?month=" + encodeURIComponent(state.payMonth || "")); }
+  const wanted = state.payMonth || "";
+  const basis = wanted ? store.get("pay-basis:" + wanted) || "" : "";
+  try { d = await api(`/api/payroll?month=${encodeURIComponent(wanted)}&basis=${encodeURIComponent(basis)}`); }
   catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (state.tab !== "pay") return;
   if (!d.exists) {
@@ -2897,23 +2907,43 @@ async function renderPay() {
       <code>${esc(d.sample)}</code> を <code>${esc(d.file)}</code> にコピーして、自分の金額・率に直してください（git 管理外）。</div></div>`;
     return;
   }
-  const s = d.selected, hrs = s.hours || {};
-  const tiles = [...s.lines.filter(l => l.kind === "total" || l.tile), ...((s.bonus || {}).lines || []).filter(l => l.kind === "total" && /差引/.test(l.label))]
-    .map(l => `<div class="t"><div class="s">${esc(l.label)}</div><div class="v">${tsYen(l.value)}</div></div>`).join("");
-  const heads = (d.months.find(m => m.totals.length) || { totals: [] }).totals.map(t => `<th>${esc(t.label)}</th>`).join("");
-  const rows = d.months.map(m => `<tr data-paymonth="${m.month}" style="cursor:pointer${m.month === s.month ? ";background:var(--accent-soft)" : ""}">
-      <td>${esc(m.month)}${m.month > d.today.slice(0, 7) ? " <span class=\"s\">見込み</span>" : ""}</td><td>${esc(m.work_month)}</td>
-      ${m.totals.map(t => `<td>${tsYen(t.value)}</td>`).join("")}<td>${m.bonus_totals.length ? tsYen(m.bonus_totals[m.bonus_totals.length - 1].value) : ""}</td>
-      <td>${m.errors ? "⚠ " + m.errors : ""}</td></tr>`).join("");
-  main.innerHTML = `<div class="card"><h2>給与計算（${esc(s.month)} 支給） ${tipi("式と金額はローカルの config/payroll.yaml（git 管理外）。直したら 🔄 で読み直し")}</h2>
+  const s = d.selected, hrs = s.hours || {}, row = d.months.find(m => m.month === s.month);
+  if (!basis && store.get("pay-basis:" + s.month) && store.get("pay-basis:" + s.month) !== s.basis) { state.payMonth = s.month; return renderPay(); }
+  const other = s.basis === "actual" ? "forecast" : "actual", mo = s.money, alt = row[other];
+  const tile = (label, v, sub) => `<div class="t"><div class="s">${esc(label)}</div><div class="v">${tsYen(v)}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
+  const tiles = [tile("額面（支給合計）", mo.gross, `${esc(d.bases[other])}なら ${tsYen(alt.gross)}`),
+    tile("手取り（差引支給額）", mo.net, `${esc(d.bases[other])}なら ${tsYen(alt.net)}`),
+    ...(mo.bonus_net !== null ? [tile("賞与 手取り", mo.bonus_net, `額面 ${tsYen(mo.bonus_gross)}`), tile("月の手取り 合計", mo.total_net, `額面 ${tsYen(mo.total_gross)}`)] : []),
+    ...s.lines.filter(l => l.tile).map(l => tile(l.label, l.value))].join("");
+  const opts = d.months.map(m => `<option value="${m.month}"${m.month === s.month ? " selected" : ""}>${esc(m.month)} 支給（${esc(m.work_month)} 勤務）</option>`).join("");
+  const radios = Object.entries(d.bases).map(([k, v]) => `<label style="margin-right:10px"><input type="radio" name="pay-basis" value="${k}"${k === s.basis ? " checked" : ""}> ${esc(v)}</label>`).join("");
+  const rows = d.months.map(m => {
+    const b = payBasisOf(m), x = m[b];
+    return `<tr data-paymonth="${m.month}" style="cursor:pointer${m.month === s.month ? ";background:var(--accent-soft)" : ""}">
+      <td>${esc(m.month)}</td><td>${esc(m.work_month)}</td><td>${paySheetHtml(m.sheet)}</td>
+      <td><select data-paybasis="${m.month}">${Object.entries(d.bases).map(([k, v]) => `<option value="${k}"${k === b ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></td>
+      <td>${tsYen(x.gross)}</td><td><b>${tsYen(x.net)}</b></td><td>${x.bonus_net !== null ? tsYen(x.bonus_net) : ""}</td>
+      <td>${x.bonus_net !== null ? tsYen(x.total_net) : ""}</td><td>${m.errors ? "⚠ " + m.errors : ""}</td></tr>`;
+  }).join("");
+  main.innerHTML = `<div class="card"><h2>給与計算 ${tipi("式と金額はローカルの config/payroll.yaml（git 管理外）。残業・実働は勤務表（勤怠実績）から。直したら 🔄 で読み直し")}</h2>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><select id="pay-month">${opts}</select><span>算出: ${radios}</span></div>
     <div class="ts-tiles">${tiles}</div>
-    <div class="cal-legend" style="margin:0">勤務した月 ${esc(s.work_month)}: 残業 ${tsH(hrs.ot_hours)} h（勤務表の実績 ${tsH(hrs.ot_hours_actual)} h、残りは予測）・実働 ${tsH(hrs.work_hours)} h</div>
+    <div class="cal-legend" style="margin:0">勤務月 ${esc(s.work_month)} の勤怠: ${paySheetHtml(s.sheet)}・残業 実績 ${tsH(hrs.ot_hours_actual)} h／予測込み ${tsH(hrs.ot_hours)} h・実働 実績 ${tsH(hrs.work_hours_actual)} h／予測込み ${tsH(hrs.work_hours)} h
+      （この月は「${esc(d.bases[s.basis])}」で計算）</div>
     ${s.errors.length ? `<div class="empty" style="color:var(--danger,#c00)">${s.errors.map(esc).join("<br>")}</div>` : ""}
-    <h3>月の明細</h3>${payLinesHtml(s.lines)}
+    <h3>月の明細（${esc(s.month)} 支給）</h3>${payLinesHtml(s.lines)}
     ${s.bonus ? `<h3>賞与の明細</h3>${payLinesHtml(s.bonus.lines)}` : ""}
-    <h3>月ごと</h3><div class="tablewrap"><table><tr><th>支給月</th><th>勤務月</th>${heads}<th>賞与 手取り</th><th></th></tr>${rows}</table></div>
-    <div class="cal-legend">見込みの残業は「勤務表」タブの予測と同じ数字。式に入っていない手当・控除・年末調整は含みません。</div></div>`;
-  main.querySelectorAll("[data-paymonth]").forEach(el => el.addEventListener("click", () => { state.payMonth = el.dataset.paymonth; renderPay(); }));
+    <h3>月ごと</h3><div class="tablewrap"><table><tr><th>支給月</th><th>勤務月</th><th>勤怠</th><th>算出</th><th>額面</th><th>手取り</th><th>賞与 手取り</th><th>手取り 合計</th><th></th></tr>${rows}</table></div>
+    <div class="cal-legend">勤怠実績のみ = 勤務表に入っている時間だけ（月の途中なら今日までの分）。予測込み = 未入力の営業日を勤務表タブと同じ予測で足す。
+      算出は月ごとにこのブラウザに覚えます（未選択なら、勤務表が全営業日そろった月は実績、それ以外は予測込み）。式に入っていない手当・控除・年末調整は含みません。</div></div>`;
+  const pick = m => { state.payMonth = m; renderPay(); };
+  document.getElementById("pay-month").addEventListener("change", e => pick(e.target.value));
+  main.querySelectorAll('input[name="pay-basis"]').forEach(el => el.addEventListener("change", () => { store.set("pay-basis:" + s.month, el.value); pick(s.month); }));
+  main.querySelectorAll("[data-paybasis]").forEach(el => {
+    el.addEventListener("click", ev => ev.stopPropagation());
+    el.addEventListener("change", () => { store.set("pay-basis:" + el.dataset.paybasis, el.value); pick(el.dataset.paybasis); });
+  });
+  main.querySelectorAll("[data-paymonth]").forEach(el => el.addEventListener("click", () => pick(el.dataset.paymonth)));
 }
 // 勤務表: read a period straight from the timesheet site (fleet.yaml timesheet.reader; hidden when not set)
 function tsReaderHtml(r, missing) {
