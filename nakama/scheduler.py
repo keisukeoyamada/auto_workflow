@@ -21,6 +21,9 @@ log = logging.getLogger(__name__)
 def _job(name: str) -> None:
     # Each job gets its own event loop; failures are logged, never crash the scheduler.
     free = loadguard.wait_for_memory(name)  # low RAM: wait a while for it to recover, then give up on this slot
+    if free is not None and loadguard.always_runs(name):  # must not be dropped: run anyway after the wait
+        log.warning("%s: free memory still %d MB after waiting; running anyway (limits.always_run_agents)", name, free)
+        free = None
     if free is not None:
         log.warning("%s: skipped, free memory %d MB < %d MB (limits.min_free_memory_mb) after waiting", name, free,
                     loadguard.min_free_mb())

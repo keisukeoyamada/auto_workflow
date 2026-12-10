@@ -3,6 +3,7 @@
 Two guards, both set in fleet.yaml `limits` (standard library only):
   min_free_memory_mb: 1024     # hold a scheduled run while free RAM is below this (0 = off)
   low_memory_wait_minutes: 30  # how long to keep re-checking before the run is skipped (0 = skip at once)
+  always_run_agents: [kihyo]   # these still run after the wait, even if memory stayed low (never skipped)
   agent_timeout_minutes: 20    # stop a scheduled agent run that takes longer than this (0 = off)
 
 Why the wait (2026-12-10): free RAM on this PC swings between ~700 and ~1900 MB minute to minute, so
@@ -98,6 +99,15 @@ def wait_for_memory(name: str) -> int | None:
     if free is None and waited:
         log.info("%s: memory recovered after %d min, starting", name, waited // 60)
     return free
+
+
+def always_runs(name: str) -> bool:
+    """True for agents listed in limits.always_run_agents (e.g. the ticketing run must not be dropped)."""
+    try:
+        names = (load_fleet().limits or {}).get("always_run_agents") or []
+    except ConfigError:
+        return False
+    return name in names if isinstance(names, list) else False
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
