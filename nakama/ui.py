@@ -4360,6 +4360,10 @@ class _Handler(BaseHTTPRequestHandler):
             }[url.path])
         elif url.path == "/api/notifications/ack":
             self._dispatch(lambda: {"acked": ack_notifications(list(body.get("ids") or []))})
+        elif url.path == "/api/study/status":  # 勉強部屋: ⬜ / 🟦 / ✅ in the plan's 状態 cell
+            from .work import study
+            self._dispatch(lambda: study.set_status(int(body.get("room") or 0), str(body.get("file", "")),
+                                                    str(body.get("id", "")), str(body.get("status", ""))))
         elif url.path == "/api/icon":
             self._dispatch(lambda: icon_save(body))
         elif url.path == "/api/icon/reset":

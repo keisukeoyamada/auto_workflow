@@ -57,3 +57,19 @@ def test_rooms_and_the_old_single_folder_form(tmp_path):
     assert [(r["title"], r["exists"]) for r in got] == [("A", True), ("B", False)]
     assert study.rooms({"enabled": True, "title": "Old", "root": str(a)})[0]["title"] == "Old"
     assert study.rooms({"enabled": False, "rooms": cfg["rooms"]}) == []
+
+
+def test_set_status_rewrites_only_that_cell(tmp_path, monkeypatch):
+    plan = tmp_path / "plan.md"
+    plan.write_bytes(PLAN.replace("\n", "\r\n").encode("utf-8"))
+    monkeypatch.setattr(study, "_config", lambda room: {"title": "t", "root": tmp_path})
+    study.set_status(0, "plan.md", "1.1", "✅")
+    text = plan.read_bytes().decode("utf-8")
+    assert "| 1.1 | 診断 | 12/10 | 12/10 | 0.5h | メモ | ✅ |" in text
+    assert "| 2.1 | 年明け | 1/3 | 1/5 | 2h | 模試 | ⬜ |" in text and "\r\n" in text  # other rows and line ends kept
+    for bad in [("../x.md", "1.1", "✅"), ("plan.md", "9.9", "✅"), ("plan.md", "1.1", "done")]:
+        try:
+            study.set_status(0, *bad)
+        except study.StudyError:
+            continue
+        raise AssertionError(bad)

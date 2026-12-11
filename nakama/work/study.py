@@ -8,7 +8,8 @@ fleet.yaml (one sub tab per room, up to MAX_ROOMS):
       - {title: "英語", root: "C:/path/to/study/english"}
   (the older single-folder form `title:` + `root:` is read as one room)
 
-Read only. The folder is the source of truth (edit it in your editor / Obsidian):
+The folder is the source of truth (edit it in your editor / Obsidian). The page only writes one thing:
+the 状態 cell of a plan row (⬜ / 🟦 / ✅), via set_status.
   - ics/*.ics           exam (or any) appointments -> countdown list
   - *.md                notes; tables with 開始 / 終了 columns are read as the plan (WBS),
                         URLs anywhere become the link list
@@ -172,6 +173,40 @@ def links(md: str) -> list[dict[str, str]]:
     return unique
 
 
+# ---------- the one write: a plan row's 状態 cell ----------
+
+STATUSES = ("⬜", "🟦", "✅")
+
+
+def set_status(room: int, file: str, row_id: str, status: str) -> dict[str, Any]:
+    """Set the 状態 cell of the plan row whose first cell is row_id in <root>/<file>, keeping the rest of the line."""
+    if status not in STATUSES:
+        raise StudyError("状態は ⬜ / 🟦 / ✅ のどれかです")
+    root = _config(room)["root"]
+    path = root / file
+    if path.parent != root or path.suffix != ".md" or not path.is_file():  # only a .md directly in the room folder
+        raise StudyError("そのファイルは更新できません")
+    raw = path.read_bytes().decode("utf-8")
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    lines = raw.split(newline)
+    header: list[str] | None = None
+    for i, line in enumerate(lines):
+        if not line.lstrip().startswith("|"):
+            header = None
+            continue
+        cells = _cells(line)
+        if header is None:
+            header = cells if "開始" in cells and "終了" in cells and "状態" in cells else []
+            continue
+        if header and cells and cells[0] == row_id.strip():
+            parts = line.split("|")  # parts[0] is what is left of the first "|"
+            parts[header.index("状態") + 1] = f" {status} "
+            lines[i] = "|".join(parts)
+            path.write_bytes(newline.join(lines).encode("utf-8"))
+            return {"ok": True, "id": row_id, "status": status}
+    raise StudyError(f"{file} に {row_id} の行（状態の列つき）が見つかりません")
+
+
 # ---------- the tab ----------
 
 def overview(room: int = 0) -> dict[str, Any]:
@@ -193,7 +228,7 @@ def overview(room: int = 0) -> dict[str, Any]:
     for path in sorted(root.glob("*.md")):
         text = path.read_text(encoding="utf-8", errors="replace")[:MAX_MD_BYTES]
         docs.append({"name": path.name, "content": text})
-        plan += plan_rows(text, today)
+        plan += [r | {"file": path.name} for r in plan_rows(text, today)]
         link_list += links(text)
     seen = set()
     link_list = [x for x in link_list if not (x["url"] in seen or seen.add(x["url"]))]

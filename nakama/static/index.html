@@ -2969,8 +2969,11 @@ async function renderStudy(room = 0) {
       <td><b style="font-size:18px">${e.past ? "済" : e.days_left === 0 ? "今日" : e.days_left}</b>${e.past || e.days_left === 0 ? "" : " 日"}</td>
       <td>${esc(e.title)}${e.location ? ` <span class="muted">${esc(e.location)}</span>` : ""}${e.detail ? `<details><summary class="cal-legend" style="margin:0">詳細</summary><div style="white-space:pre-wrap;font-size:12px">${esc(e.detail)}</div></details>` : ""}</td></tr>`).join("");
   const plain = t => t.replace(/\*\*/g, "");
-  const rowsOf = (rs, empty) => rs.length ? `<table><tr><th>No</th><th>タスク</th><th>期間</th><th>工数</th><th>完了条件</th></tr>${rs.map(r =>
-      `<tr><td>${esc(r.id)}</td><td>${esc(plain(r.task))}<div class="cal-legend" style="margin:0">${esc(r.section)}</div></td>
+  // 状態 button: ⬜ → 🟦 → ✅ → ⬜, written into the .md's 状態 cell
+  const stBtn = r => `<button class="btn" style="padding:0 6px" data-studyst="${esc(r.id)}" data-file="${esc(r.file)}" data-st="${esc((r.status.match(/⬜|🟦|✅/) || ["⬜"])[0])}"
+      title="押すと ⬜ 未着手 → 🟦 進行中 → ✅ 完了 の順に変わります（${esc(r.file)} の状態の列を書き換え）">${esc((r.status.match(/⬜|🟦|✅/) || [r.status || "⬜"])[0])}</button>`;
+  const rowsOf = (rs, empty) => rs.length ? `<table><tr><th>状態</th><th>No</th><th>タスク</th><th>期間</th><th>工数</th><th>完了条件</th></tr>${rs.map(r =>
+      `<tr><td>${stBtn(r)}</td><td>${esc(r.id)}</td><td>${esc(plain(r.task))}<div class="cal-legend" style="margin:0">${esc(r.section)}</div></td>
        <td style="white-space:nowrap">${md(r.start)}${r.end !== r.start ? "〜" + md(r.end) : ""}</td><td>${esc(r.hours)}</td><td>${esc(r.goal)}</td></tr>`).join("")}</table>` : `<div class="empty">${empty}</div>`;
   // the plan as a Gantt (same drawing as the WBS tab): one group per section, exams as red bands on top
   const today = d.today;
@@ -2988,11 +2991,19 @@ async function renderStudy(room = 0) {
     `<div class="card"><h2>🗓 試験までのスケジュール</h2>${exams ? `<table><tr><th>日時（ics の開始）</th><th>あと</th><th>予定</th></tr>${exams}</table>` : '<div class="empty">ics がありません</div>'}</div>
     <div class="card"><h2>✏️ 今日やること <span class="pill">${d.now.length}</span></h2>${rowsOf(d.now, "今日が期間のタスクはありません")}
       ${d.overdue.length ? `<h2 style="margin-top:12px;color:var(--bad)">⏳ 期限を過ぎて未完了 <span class="pill">${d.overdue.length}</span></h2>${rowsOf(d.overdue, "")}` : ""}
-      <details style="margin-top:10px"><summary>この先 1 週間（${d.next.length}）</summary>${rowsOf(d.next, "なし")}</details></div>
+      <details style="margin-top:10px"><summary>この先 1 週間（${d.next.length}）</summary>${rowsOf(d.next, "なし")}</details>
+      <details style="margin-top:6px" ${state.studyAllOpen ? "open" : ""} id="study-all"><summary>すべてのタスク（${d.plan.length}）</summary>${rowsOf(d.plan, "なし")}</details></div>
     ${gantt}
     <div class="card"><h2>🔗 リンク</h2>${links ? `<ul class="study-links">${links}</ul>` : '<div class="empty">リンクがありません</div>'}</div>
     <div class="card"><h2>📄 メモ</h2>${docs || '<div class="empty">.md がありません</div>'}</div>`;
   document.getElementById("study-reload").onclick = () => renderStudy(room);
+  main.querySelectorAll("[data-studyst]").forEach(b => b.onclick = async () => {
+    const next = { "⬜": "🟦", "🟦": "✅", "✅": "⬜" }[b.dataset.st] || "🟦";
+    state.studyAllOpen = document.getElementById("study-all")?.open;
+    try { await api("/api/study/status", { room, file: b.dataset.file, id: b.dataset.studyst, status: next }); toast(`${b.dataset.studyst} を ${next} にしました`); }
+    catch (e) { toast(e.message); }
+    renderStudy(room);
+  });
   const bigBtn = document.getElementById("study-big");
   if (bigBtn) bigBtn.onclick = () => { state.studyGanttBig = !state.studyGanttBig; renderStudy(room); };
 }
