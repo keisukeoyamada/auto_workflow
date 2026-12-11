@@ -1208,6 +1208,10 @@ const store = {  // per-browser UI preferences; storage may be unavailable (priv
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
 // Two-level navigation: groups on top, the group's tabs below.
+// 勉強部屋: one sub tab per room in fleet.yaml study.rooms (slots study1..6; labels come from overview.study_rooms)
+for (let i = 1; i <= 6; i++) TABS.push({ id: "study" + i, label: "勉強" + i, feature: "study" + i, space: "work",
+  desc: "勉強部屋: フォルダ（fleet.yaml の study.rooms）を一画面に。試験までの残り日数、学習スケジュールの図、今日やること・期限切れ・この先 1 週間、リンク、メモ本文。編集はフォルダ側（ここは読み取りのみ）。" });
+function studyLabels(o) { (o && o.study_rooms || []).forEach((r, i) => { const t = TABS.find(x => x.id === "study" + (i + 1)); if (t) t.label = r.title; }); }
 const GROUPS = [
   { id: "g-home", label: "ダッシュボード", tabs: ["home", "askai", "agents"] },
   { id: "g-work", label: "タスク", tabs: ["tasks", "completed", "wbs", "note", "vault", "routine", "kihyo"] },
@@ -1215,6 +1219,7 @@ const GROUPS = [
   { id: "g-team", label: "勤怠", tabs: ["attendance", "overtime", "timesheet", "workplan", "pay"] },
   { id: "g-meet", label: "定例", tabs: ["prompts", "agenda", "decks", "deckprep", "slidereq"] },
   { id: "g-sales", label: "営業", tabs: ["leads", "opportunities", "assignments"] },
+  { id: "g-study", label: "勉強部屋", tabs: ["study1", "study2", "study3", "study4", "study5", "study6"] },
   { id: "g-rec", label: "記録", tabs: ["reports", "knowledge", "costs", "log"] },
   // Personal / Family: a group whose tabs are all off (fleet.yaml) is not shown at all.
   { id: "g-personal", label: "ホーム", tabs: ["personal", "askai", "agents", "rongo", "mtg"] },
@@ -1225,7 +1230,7 @@ const GROUPS = [
 // Three spaces on top, their groups below. The server says which spaces this instance serves
 // (overview.spaces, e.g. ["personal", "family"] on the home NAS); the rest can be links (space_links).
 const SPACES = [
-  { id: "work", label: "Work", icon: "💼", home: "home", groups: ["g-home", "g-work", "g-inbox", "g-team", "g-meet", "g-sales", "g-rec"] },
+  { id: "work", label: "Work", icon: "💼", home: "home", groups: ["g-home", "g-work", "g-inbox", "g-team", "g-meet", "g-sales", "g-study", "g-rec"] },
   { id: "personal", label: "Personal", icon: "🌱", home: "personal", groups: ["g-personal", "g-ptask"] },
   { id: "family", label: "Family", icon: "🏡", home: "fhome", groups: ["g-family"] },
 ];
@@ -2941,6 +2946,68 @@ function payAnnualHtml(a, thisYear) {
       ${g}・賞与 ${tsYen(as.bonus)}（${(as.bonus_months || []).join("・")} 月）・残業 ${tsH(as.hours.ot_hours)} h／月（勤務表の直近の平均）${ev ? "・イベント " + ev : ""}。
       住民税は今の額のまま（実際は前年の所得で 6 月に変わる）。仮定は config/payroll.yaml の projection で直す。</div>`;
 }
+// ---------- 勉強部屋: the study folder (exam countdown, today's plan, links, notes); read only ----------
+async function renderStudy(room = 0) {
+  const main = document.getElementById("main"), tabId = "study" + (room + 1);
+  if (!state.holidayList) { try { state.holidayList = (await api("/api/holidays?from=" + (todayIso().slice(0, 4) - 1) + "-01-01")).holidays; } catch { /* no shading */ } }
+  let d; try { d = await api("/api/study?room=" + room); } catch (e) { main.innerHTML = `<div class="card"><div class="empty">${esc(e.message)}</div></div>`; return; }
+  if (state.tab !== tabId) return;
+  const head = `<div class="card"><h2>📚 ${esc(d.title)} ${d.plan_total ? `<span class="cal-legend" style="display:inline;margin-left:8px">学習計画 ${d.plan_done}/${d.plan_total} 完了（${Math.round(d.plan_done / d.plan_total * 100)}%）</span>` : ""}
+      <button class="btn right" id="study-reload">↻ 読み直す</button></h2>
+      <div class="cal-legend">フォルダ: <code>${esc(d.root)}</code>（ここは読み取りのみ。計画の状態 ✅ やメモはフォルダの .md を直すと反映）</div></div>`;
+  const guide = `<div class="card"><h2>はじめ方</h2><div class="md">${renderMarkdown(`このフォルダに置いたものが、この画面に出ます。
+- \`ics/*.ics\` … 試験日（Outlook などの予定ファイル）→ 残り日数と、図の赤い帯
+- \`学習計画.md\` など … 「開始」「終了」列のある表（| WBS | タスク | 開始 | 終了 | 工数 | 完了条件 | 状態 |）→ スケジュール図と今日やること。状態に ✅ で完了、🟦 で進行中
+- .md の中の URL → リンク一覧`)}</div></div>`;
+  if (d.missing || (!d.events.length && !d.plan.length && !d.docs.length)) {
+    main.innerHTML = head + (d.missing ? `<div class="card"><div class="empty">フォルダがまだありません: ${esc(d.root)}</div></div>` : "") + guide;
+    document.getElementById("study-reload").onclick = () => renderStudy(room); return;
+  }
+  const md = s => esc(s.slice(5).replace("-", "/"));
+  const when = iso => { const t = new Date(iso); return `${t.getMonth() + 1}/${t.getDate()}（${"日月火水木金土"[t.getDay()]}）${iso.slice(11, 16)}`; };
+  const exams = d.events.map(e => `<tr class="${e.past ? "muted" : ""}"><td style="white-space:nowrap">${esc(when(e.start))}</td>
+      <td><b style="font-size:18px">${e.past ? "済" : e.days_left === 0 ? "今日" : e.days_left}</b>${e.past || e.days_left === 0 ? "" : " 日"}</td>
+      <td>${esc(e.title)}${e.location ? ` <span class="muted">${esc(e.location)}</span>` : ""}${e.detail ? `<details><summary class="cal-legend" style="margin:0">詳細</summary><div style="white-space:pre-wrap;font-size:12px">${esc(e.detail)}</div></details>` : ""}</td></tr>`).join("");
+  const plain = t => t.replace(/\*\*/g, "");
+  // 状態 button: ⬜ → 🟦 → ✅ → ⬜, written into the .md's 状態 cell
+  const stBtn = r => `<button class="btn" style="padding:0 6px" data-studyst="${esc(r.id)}" data-file="${esc(r.file)}" data-st="${esc((r.status.match(/⬜|🟦|✅/) || ["⬜"])[0])}"
+      title="押すと ⬜ 未着手 → 🟦 進行中 → ✅ 完了 の順に変わります（${esc(r.file)} の状態の列を書き換え）">${esc((r.status.match(/⬜|🟦|✅/) || [r.status || "⬜"])[0])}</button>`;
+  const rowsOf = (rs, empty) => rs.length ? `<table><tr><th>状態</th><th>No</th><th>タスク</th><th>期間</th><th>工数</th><th>完了条件</th></tr>${rs.map(r =>
+      `<tr><td>${stBtn(r)}</td><td>${esc(r.id)}</td><td>${esc(plain(r.task))}<div class="cal-legend" style="margin:0">${esc(r.section)}</div></td>
+       <td style="white-space:nowrap">${md(r.start)}${r.end !== r.start ? "〜" + md(r.end) : ""}</td><td>${esc(r.hours)}</td><td>${esc(r.goal)}</td></tr>`).join("")}</table>` : `<div class="empty">${empty}</div>`;
+  // the plan as a Gantt (same drawing as the WBS tab): one group per section, exams as red bands on top
+  const today = d.today;
+  const bars = d.plan.map(r => ({ group: r.section, no: r.id, title: plain(r.task) + (r.hours && r.hours !== "-" ? `（${r.hours}）` : ""),
+    start: r.start, end: r.end, late: !r.done && r.end < today,
+    state: r.done ? "done" : /🟦|進行/.test(r.status) || (r.start <= today && today <= r.end) ? "doing" : "todo" }));
+  const bands = d.events.map(e => ({ kind: "試験", name: e.title.replace(/^【[^】]*】/, "").trim().split(/\s+/)[0], start: e.start.slice(0, 10), end: e.start.slice(0, 10), note: when(e.start) }));
+  const big = state.studyGanttBig;
+  const gantt = d.plan.length ? `<div class="card"><h2>📊 学習スケジュール <button class="btn right" id="study-big">${big ? "縮小" : "拡大"}</button></h2>
+      <div style="overflow:auto">${ganttSvg({ schedule: { bars, groups: {}, deadline: "" } }, big, bands)}</div>
+      <div class="cal-legend"><span>■ 青 = 進行中（期間に今日を含む・🟦）</span><span>□ 点線 = 未着手</span><span>■ 灰 = 完了 ✅</span><span style="color:var(--bad)">赤枠 = 期限切れ</span><span style="color:#e11d48">赤い帯 = 試験日</span></div></div>` : "";
+  const links = d.links.map(l => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} ↗</a></li>`).join("");
+  const docs = d.docs.map(x => `<details><summary><b>${esc(x.name)}</b></summary><div class="md">${renderMarkdown(x.content)}</div></details>`).join("");
+  main.innerHTML = head +
+    `<div class="card"><h2>🗓 試験までのスケジュール</h2>${exams ? `<table><tr><th>日時（ics の開始）</th><th>あと</th><th>予定</th></tr>${exams}</table>` : '<div class="empty">ics がありません</div>'}</div>
+    <div class="card"><h2>✏️ 今日やること <span class="pill">${d.now.length}</span></h2>${rowsOf(d.now, "今日が期間のタスクはありません")}
+      ${d.overdue.length ? `<h2 style="margin-top:12px;color:var(--bad)">⏳ 期限を過ぎて未完了 <span class="pill">${d.overdue.length}</span></h2>${rowsOf(d.overdue, "")}` : ""}
+      <details style="margin-top:10px"><summary>この先 1 週間（${d.next.length}）</summary>${rowsOf(d.next, "なし")}</details>
+      <details style="margin-top:6px" ${state.studyAllOpen ? "open" : ""} id="study-all"><summary>すべてのタスク（${d.plan.length}）</summary>${rowsOf(d.plan, "なし")}</details></div>
+    ${gantt}
+    <div class="card"><h2>🔗 リンク</h2>${links ? `<ul class="study-links">${links}</ul>` : '<div class="empty">リンクがありません</div>'}</div>
+    <div class="card"><h2>📄 メモ</h2>${docs || '<div class="empty">.md がありません</div>'}</div>`;
+  document.getElementById("study-reload").onclick = () => renderStudy(room);
+  main.querySelectorAll("[data-studyst]").forEach(b => b.onclick = async () => {
+    const next = { "⬜": "🟦", "🟦": "✅", "✅": "⬜" }[b.dataset.st] || "🟦";
+    state.studyAllOpen = document.getElementById("study-all")?.open;
+    try { await api("/api/study/status", { room, file: b.dataset.file, id: b.dataset.studyst, status: next }); toast(`${b.dataset.studyst} を ${next} にしました`); }
+    catch (e) { toast(e.message); }
+    renderStudy(room);
+  });
+  const bigBtn = document.getElementById("study-big");
+  if (bigBtn) bigBtn.onclick = () => { state.studyGanttBig = !state.studyGanttBig; renderStudy(room); };
+}
+
 async function renderPay() {
   const main = document.getElementById("main");
   let d;
@@ -3042,7 +3109,7 @@ document.addEventListener("paste", ev => {
 // Personal: always shown; lists the personal tabs that are enabled, otherwise explains how to add one.
 function renderPersonal() {
   const o = state.overview || {}, f = o.features || {};
-  const on = TABS.filter(t => t.feature && f[t.feature]);
+  const on = TABS.filter(t => t.feature && f[t.feature] && t.space !== "work");  // Work features live in Work
   askPark();
   const pAgents = (o.agents || []).filter(a => a.space === "personal");
   document.getElementById("main").innerHTML = (f.morning && !GUEST_TABS.length ? '<div id="morning-card"></div>' : "")
@@ -4341,7 +4408,7 @@ document.addEventListener("click", async e => {
 // strips on top plus translucent columns behind the tasks they constrain.
 const GANTT_C = { text: "#1d2330", muted: "#667085", grid: "#e3e6eb", off: "#eef0f3", group: "#f6f7f9",
                   todo: "#e8f0fd", accent: "#2f6fde", done: "#a7b0bd", hold: "#b26b00", bad: "#c4352b", warn: "#b26b00" };
-const BAND_COLOR = k => /ジョブ|job|バッチ|実行/i.test(k) ? "#f59e0b" : /リリース|release|デプロイ/i.test(k) ? "#7c3aed"
+const BAND_COLOR = k => /試験|exam/i.test(k) ? "#e11d48" : /ジョブ|job|バッチ|実行/i.test(k) ? "#f59e0b" : /リリース|release|デプロイ/i.test(k) ? "#7c3aed"
   : /静観|凍結|freeze|停止/i.test(k) ? "#dc2626" : /営業日|締め|期限/.test(k) ? "#0d9488" : "#0891b2";
 function ganttSvg(sh, big, events = []) {
   const sc = sh.schedule, bars = sc.bars.filter(b => b.start && b.end);
@@ -7570,6 +7637,7 @@ async function render() {
   else if (tab.id === "timesheet") renderTimesheet();
   else if (tab.id === "workplan") renderWorkplan();
   else if (tab.id === "pay") renderPay();
+  else if (/^study\d$/.test(tab.id)) renderStudy(Number(tab.id.slice(5)) - 1);
   else if (tab.id === "personal") renderPersonal();
   else if (tab.id === "credit") renderCredit();
   else if (tab.id === "kaji") renderKaji();
@@ -7811,7 +7879,7 @@ async function refreshOverview(force = false) {
   if ((o.deploy || {}).deploying) state.deployPoll = setTimeout(refreshOverview, 5000);
   const key = JSON.stringify({ ...o, now: o.now.slice(0, 10) });  // ignore the clock, keep the date
   const changed = force || key !== state.overviewKey;
-  state.overview = o; state.overviewKey = key;
+  state.overview = o; state.overviewKey = key; studyLabels(o);
   if (changed && !GUEST_TABS.length) store.set(OV_KEY, JSON.stringify(o));  // drawn at once on the next page load
   renderHeader();                                   // only patches what differs (see setHTML)
   if (changed && state.tab === "home") renderHome();
@@ -8505,7 +8573,7 @@ if (!VISITOR) {
   // a first visit waits for the server as before.
   let cached = null;
   try { cached = GUEST_TABS.length ? null : JSON.parse(store.get(OV_KEY) || "null"); } catch { cached = null; }
-  if (cached && cached.agents) { state.overview = cached; state.overviewKey = ""; render(); refreshOverview(); }
+  if (cached && cached.agents) { studyLabels(cached); state.overview = cached; state.overviewKey = ""; render(); refreshOverview(); }
   else refreshOverview().then(render);
   setInterval(refreshOverview, 15000);  // keep agent status / counts fresh
 }
