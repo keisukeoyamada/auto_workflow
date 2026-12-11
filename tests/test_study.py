@@ -47,3 +47,13 @@ def test_links_from_lines_and_tables():
     got = {x["url"]: x["label"] for x in study.links(PLAN)}
     assert got["https://example.com/docs"] == "Docs"
     assert got["https://example.com/apply"] == "申し込み"
+
+
+def test_rooms_and_the_old_single_folder_form(tmp_path):
+    a = tmp_path / "a"
+    a.mkdir()
+    cfg = {"enabled": True, "rooms": [{"title": "A", "root": str(a)}, {"title": "B", "root": str(tmp_path / "none")}]}
+    got = study.rooms(cfg)
+    assert [(r["title"], r["exists"]) for r in got] == [("A", True), ("B", False)]
+    assert study.rooms({"enabled": True, "title": "Old", "root": str(a)})[0]["title"] == "Old"
+    assert study.rooms({"enabled": False, "rooms": cfg["rooms"]}) == []

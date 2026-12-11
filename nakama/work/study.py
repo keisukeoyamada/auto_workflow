@@ -1,10 +1,12 @@
 """勉強部屋: one study folder (exam prep etc.) shown as a tab - exam dates, today's plan, links, notes.
 
-fleet.yaml:
+fleet.yaml (one sub tab per room, up to MAX_ROOMS):
   study:
     enabled: true
-    title: "資格の勉強"            # tab heading (optional)
-    root: "C:/path/to/study/folder"
+    rooms:
+      - {title: "資格 A", root: "C:/path/to/study/a"}
+      - {title: "英語", root: "C:/path/to/study/english"}
+  (the older single-folder form `title:` + `root:` is read as one room)
 
 Read only. The folder is the source of truth (edit it in your editor / Obsidian):
   - ics/*.ics           exam (or any) appointments -> countdown list
@@ -22,6 +24,7 @@ from zoneinfo import ZoneInfo
 from ..config import ConfigError, load_fleet
 
 MAX_MD_BYTES = 300_000
+MAX_ROOMS = 6  # the page has this many sub tab slots
 DONE_MARKS = ("✅", "完了", "done")
 _URL = re.compile(r"https?://[^\s)|<>」）]+")
 _MD_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
@@ -32,17 +35,31 @@ class StudyError(ValueError):  # shown to the user as a 400 by the UI dispatcher
     pass
 
 
-def _config() -> dict[str, Any]:
-    try:
-        cfg = load_fleet().study or {}
-    except ConfigError as exc:
-        raise StudyError(str(exc)) from exc
+def rooms(cfg: dict | None = None) -> list[dict[str, Any]]:
+    """[{title, root, exists}] from fleet.yaml study (empty when off)."""
+    if cfg is None:
+        try:
+            cfg = load_fleet().study or {}
+        except ConfigError:
+            return []
     if not cfg.get("enabled"):
-        raise StudyError("fleet.yaml の study で enabled: true と root（フォルダ）を書くと使えます")
-    root = Path(str(cfg.get("root") or ""))
-    if not root.is_dir():
-        raise StudyError(f"study.root のフォルダが見つかりません: {root}")
-    return {"title": str(cfg.get("title") or root.name), "root": root}
+        return []
+    raw = cfg.get("rooms") or ([{"title": cfg.get("title"), "root": cfg.get("root")}] if cfg.get("root") else [])
+    out = []
+    for r in raw[:MAX_ROOMS]:
+        if isinstance(r, dict) and r.get("root"):
+            root = Path(str(r["root"]))
+            out.append({"title": str(r.get("title") or root.name), "root": str(root), "exists": root.is_dir()})
+    return out
+
+
+def _config(room: int) -> dict[str, Any]:
+    all_rooms = rooms()
+    if not all_rooms:
+        raise StudyError("fleet.yaml の study で enabled: true と rooms（タイトルとフォルダ）を書くと使えます")
+    if not 0 <= room < len(all_rooms):
+        raise StudyError("その勉強部屋はありません")
+    return {"title": all_rooms[room]["title"], "root": Path(all_rooms[room]["root"])}
 
 
 # ---------- ics: appointments ----------
@@ -157,12 +174,15 @@ def links(md: str) -> list[dict[str, str]]:
 
 # ---------- the tab ----------
 
-def overview() -> dict[str, Any]:
-    cfg = _config()
+def overview(room: int = 0) -> dict[str, Any]:
+    cfg = _config(room)
     tz = ZoneInfo(load_fleet().timezone)
     now = datetime.now(tz)
     today = now.date()
     root: Path = cfg["root"]
+    if not root.is_dir():  # not made yet: the page explains what to put there
+        return {"title": cfg["title"], "root": str(root), "missing": True, "today": today.isoformat(), "events": [], "plan": [],
+                "now": [], "overdue": [], "next": [], "plan_total": 0, "plan_done": 0, "links": [], "docs": []}
     events = []
     for path in sorted(root.glob("**/*.ics")):
         for ev in parse_ics(path.read_text(encoding="utf-8", errors="replace"), tz):
@@ -180,8 +200,8 @@ def overview() -> dict[str, Any]:
     iso, week = today.isoformat(), (today + timedelta(days=7)).isoformat()
     open_rows = [r for r in plan if not r["done"]]
     return {
-        "title": cfg["title"], "root": str(root), "today": iso,
-        "events": events,
+        "title": cfg["title"], "root": str(root), "today": iso, "missing": False,
+        "events": events, "plan": plan,
         "now": [r for r in open_rows if r["start"] <= iso <= r["end"]],
         "overdue": [r for r in open_rows if r["end"] < iso],
         "next": [r for r in open_rows if iso < r["start"] <= week],

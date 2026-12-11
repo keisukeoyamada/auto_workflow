@@ -372,6 +372,19 @@ def _inbox_counts(items: list[dict], now: datetime) -> dict:
     }
 
 
+def _study_rooms(fleet) -> list[dict]:
+    """勉強部屋の部屋（fleet.yaml study.rooms）: only when the Work space is served here."""
+    from .work import study
+    return study.rooms(fleet.study) if spaces.feature_on("study", fleet.study) else []
+
+
+def _study_features(fleet) -> dict[str, bool]:
+    """One optional tab per room: study1 .. study6."""
+    from .work import study
+    n = len(_study_rooms(fleet))
+    return {f"study{i + 1}": i < n for i in range(study.MAX_ROOMS)}
+
+
 def overview(samples: bool = True) -> dict:
     fleet = load_fleet()
     tz = ZoneInfo(fleet.timezone)
@@ -426,7 +439,9 @@ def overview(samples: bool = True) -> dict:
                      "kaji": spaces.feature_on("kaji", fleet.kaji),
                      "sysmon": spaces.feature_on("sysmon", fleet.sysmon),
                      "mtg": spaces.feature_on("mtg", fleet.mtg),
-                     "house": spaces.feature_on("house", fleet.house)},
+                     "house": spaces.feature_on("house", fleet.house),
+                     **_study_features(fleet)},
+        "study_rooms": [{"title": r["title"]} for r in _study_rooms(fleet)],
         **spaces.info(),
         "family_devreq": family_devreq(),
         "queues": _queues(fleet, samples),
@@ -3598,12 +3613,16 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/timesheet":
             from .work import timesheet
             self._dispatch(lambda: timesheet.overview(str(q.get("month", ""))[:7]))
+<<<<<<< HEAD
+=======
+        elif url.path == "/api/study":  # 勉強部屋: the study folder (read only)
+            from .work import study
+            room = str(q.get("room", "0"))
+            self._dispatch(lambda: study.overview(int(room) if room.isdigit() else 0))
+>>>>>>> d95ecdc (勉強部屋: 部屋ごとのサブタブ（study.rooms・最大 6）と、学習計画のガント図（試験日を赤い帯で）)
         elif url.path == "/api/payroll":  # 給与計算: formulas from the local config/payroll.yaml
             from .work import payroll
             self._dispatch(lambda: payroll.overview(str(q.get("month", ""))[:7], str(q.get("basis", ""))[:10]))
-        elif url.path == "/api/study":  # 勉強部屋: the study folder (read only)
-            from .work import study
-            self._dispatch(study.overview)
         elif url.path == "/api/overtime":
             from .work import overtime
             self._dispatch(lambda: overtime.month_summary(_month_or_current(q.get("month", ""))))
