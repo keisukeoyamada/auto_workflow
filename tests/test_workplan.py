@@ -154,33 +154,45 @@ def test_extra_rows_are_inserted_below_my_rows_of_the_day(monkeypatch):
         wp.append_plan("2026-12-05", [row], extra=True)          # no plan yet for that day
 
 
-def test_a_new_day_goes_right_below_my_latest_rows(monkeypatch):
-    # my 12/3 and 12/4 rows, then someone else's 12/4 / 12/5 rows: my 12/5 plan goes below my 12/4 row, not at the end
-    sheet = _Sheet({5: (_serial("2026-12-03"), "Me"), 6: (_serial("2026-12-04"), "Me"), 7: (_serial("2026-12-04"), "他の人"),
-                    8: (_serial("2026-12-05"), "他の人")})
+def _inserting(monkeypatch, sheet):
     monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
     inserted = []
 
-    def fake_insert(ws, at, count, like):
+    def fake_insert(ws, at, count, like):  # shift everything from `at` down, like Excel's 行の挿入
         inserted.append((at, count, like))
         ws.grid = {((r + count if r >= at else r), c): v for (r, c), v in ws.grid.items()}
         ws.last += count
     monkeypatch.setattr(wp, "_insert_rows", fake_insert)
-    rows = [{"task": "A", "plan": 1}, {"task": "B", "plan": 2}]
-    r = wp.append_plan("2026-12-05", rows)
-    assert inserted == [(7, 2, 6)] and r["first_row"] == 7
-    assert [sheet.grid[(i, 14)] for i in (5, 6, 7, 8, 9, 10)] == ["Me", "Me", "Me", "Me", "他の人", "他の人"]
-    assert sheet.grid[(7, 10)] == _serial("2026-12-05") and sheet.grid[(8, 7)] == "B"
-    inserted.clear()
-    wp.append_plan("2026-12-02", [{"task": "C", "plan": 1}])     # nothing of mine on or before 12/2: the old place
-    assert inserted == []
+    return inserted
 
 
-def test_first_plan_ever_goes_below_the_last_dated_row(monkeypatch):
+def test_a_new_day_goes_at_the_end_of_its_date_block(monkeypatch):
+    # 12/10: Me, 原口 / 12/11: 原口 only, then a blank row and 大輝 12/11, then 12/12: my 12/11 goes below 大輝's 12/11 row
+    sheet = _Sheet({5: (_serial("2026-12-10"), "Me"), 6: (_serial("2026-12-10"), "原口"), 7: (_serial("2026-12-11"), "原口"),
+                    8: (_serial("2026-12-11"), "原口"), 10: (_serial("2026-12-11"), "大輝"), 11: (_serial("2026-12-12"), "原口")})
+    inserted = _inserting(monkeypatch, sheet)
+    r = wp.append_plan("2026-12-11", [{"task": "A", "plan": 1}, {"task": "各種MTG", "plan": 2}])
+    assert inserted == [(11, 2, 10)] and r["first_row"] == 11          # inserted, the row above lends its format
+    assert [sheet.grid[(i, 14)] for i in (7, 8, 10, 11, 12, 13)] == ["原口", "原口", "大輝", "Me", "Me", "原口"]
+    assert sheet.grid[(11, 7)] == "各種MTG" and sheet.grid[(12, 7)] == "A"  # meetings first
+    with pytest.raises(wp.WorkplanError):
+        wp.append_plan("2026-12-11", [{"task": "B", "plan": 1}])         # the day's plan exists: refused
+
+
+def test_a_day_without_rows_goes_in_date_order(monkeypatch):
+    sheet = _Sheet({5: (_serial("2026-12-03"), "原口"), 6: (_serial("2026-12-05"), "原口")})
+    inserted = _inserting(monkeypatch, sheet)
+    wp.append_plan("2026-12-04", [{"task": "A", "plan": 1}])             # between 12/3 and 12/5
+    assert inserted == [(6, 1, 5)] and sheet.grid[(6, 14)] == "Me" and sheet.grid[(7, 14)] == "原口"
+    wp.append_plan("2026-12-01", [{"task": "B", "plan": 1}])             # before every date: above the first one
+    assert inserted[-1] == (5, 1, 5) and sheet.grid[(5, 7)] == "B"
+
+
+def test_first_plan_ever_is_inserted_below_the_last_dated_row(monkeypatch):
     sheet = _Sheet({5: (_serial("2026-12-04"), "他の人")})
-    monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
-    monkeypatch.setattr(wp, "_insert_rows", lambda *a, **k: pytest.fail("no insert without a row of mine"))
+    inserted = _inserting(monkeypatch, sheet)
     assert wp.append_plan("2026-12-05", [{"task": "A", "plan": 1}])["first_row"] == 6
+    assert inserted == [(6, 1, 5)]                                       # inserted, never written over a row
 
 
 def test_columns_come_from_the_header_row(monkeypatch):
@@ -253,13 +265,13 @@ def test_meetings_always_come_first(monkeypatch):
         ws.last += count
     monkeypatch.setattr(wp, "_insert_rows", fake_insert)
     rows = [{"task": "定常作業"}, {"task": "顧客MTG"}, {"task": "各種MTG", "content": "タスク外MTG(朝会)"}]
-    wp.append_plan("2026-12-05", rows)                              # a new day, below my 12/4 row
-    assert [sheet.grid[(i, 7)] for i in (6, 7, 8)] == ["各種MTG", "顧客MTG", "定常作業"]
-    assert sheet.grid[(9, 14)] == "他の人"
+    wp.append_plan("2026-12-05", rows)                              # a new day, below the last 12/4 row
+    assert [sheet.grid[(i, 7)] for i in (7, 8, 9)] == ["各種MTG", "顧客MTG", "定常作業"]
+    assert sheet.grid[(6, 14)] == "他の人"
     # added later the same day: a meeting goes among the meetings, not below the last row
     r = wp.append_plan("2026-12-05", [{"task": "別の会議"}, {"task": "調査"}], extra=True)
-    assert [sheet.grid[(i, 7)] for i in range(6, 11)] == ["各種MTG", "顧客MTG", "別の会議", "定常作業", "調査"]
-    assert r["rows"] == [8, 10] and sheet.grid[(11, 14)] == "他の人"
+    assert [sheet.grid[(i, 7)] for i in range(7, 12)] == ["各種MTG", "顧客MTG", "別の会議", "定常作業", "調査"]
+    assert r["rows"] == [9, 11] and sheet.grid[(6, 14)] == "他の人"
     # another タスク外MTG added: on top of the day
     wp.append_plan("2026-12-05", [{"task": "各種MTG", "content": "タスク外MTG(夕会)"}], extra=True)
-    assert sheet.grid[(6, 8)] == "タスク外MTG(朝会)" and sheet.grid[(7, 8)] == "タスク外MTG(夕会)"
+    assert sheet.grid[(7, 8)] == "タスク外MTG(朝会)" and sheet.grid[(8, 8)] == "タスク外MTG(夕会)"
