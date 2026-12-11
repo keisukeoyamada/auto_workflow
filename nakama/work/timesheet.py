@@ -386,7 +386,7 @@ def pay(overtime_hours: float) -> dict[str, Any] | None:
 def month(year: int, mon: int, data: dict | None = None, today: date | None = None,
           leave: dict | None = None) -> dict[str, Any]:
     """One month: actual hours from the sheet, forecast for business days not on it yet, overtime pay."""
-    from ..bizdays import business_days_of_month, holidays
+    from ..bizdays import business_days_of_month, holiday_kind, holidays
 
     data, today = data or load(), today or _today()
     leave = planned_leave() if leave is None else leave
@@ -402,7 +402,7 @@ def month(year: int, mon: int, data: dict | None = None, today: date | None = No
         d = (first + timedelta(days=i)).isoformat()
         r, lv = data["days"].get(d), leave.get(d)
         row = {"date": d, "wd": "月火水木金土日"[(first + timedelta(days=i)).weekday()], "business": d in biz,
-               "holiday": (hol.get(d) or {}).get("name", ""), "leave": lv, "actual": r, "forecast": None}
+               "holiday": (hol.get(d) or {}).get("name", ""), "hol_kind": holiday_kind(d), "leave": lv, "actual": r, "forecast": None}
         if r:
             for k in ("schedule", "working", "overtime"):
                 tot[k] += _num(r.get(k))
