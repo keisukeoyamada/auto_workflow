@@ -536,12 +536,12 @@ def mtg_rank(row: dict[str, Any]) -> int:
 
 
 def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> dict[str, Any]:
-    """Write a day's new plan rows so the member's rows stay together (no one else's name in between, 12/9):
-    they are INSERTED right below the member's latest row dated on or before `day` (rows below shift down, with
-    that row's format and formulas). With no such row yet, they go into the formula-only rows right below the last
-    dated row (no blank row: rule 10).
-    extra=True: add rows to a day the member already has (a task that came up during the day), right below the
-    member's last row of that day.
+    """Write a day's new plan rows by the sheet's order (12/11): the date blocks come first, then the members.
+    The rows are always INSERTED (行の挿入, nothing is overwritten) and get the format and formulas of the row above:
+    - the day already has someone's rows (e.g. 原口 12/11): right below the last row of that date;
+    - no row of that date yet: right below the last row of an earlier date (or above the first later one).
+    extra=True: add rows to a day the member already has (a task that came up during the day), among the member's
+    rows of that day (member unit kept).
     Whatever the order on screen, meetings come first (mtg_rank): a new day is written in that order, and an added
     meeting goes in among the day's meetings (タスク外MTG at the very top) instead of below the last row."""
     if not rows:
@@ -549,45 +549,36 @@ def append_plan(day: str, rows: list[dict[str, Any]], extra: bool = False) -> di
     rows = sorted(rows, key=mtg_rank)  # stable: the screen's order is kept within each group
     s, ws = _sheet_for_write()
     last = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
-    r, mine, day_rows = s["header_row"] + 1, 0, []
-    before, before_date = 0, ""  # the member's latest row dated on or before `day` (the last one of that date)
-    vals = ws.Range(ws.Cells(1, COLS["date"]), ws.Cells(last, COLS["who"])).Value  # J..N
+    same, mine, earlier, later = [], [], [], []  # rows of the day (anyone's / mine), of earlier and of later dates
+    vals = ws.Range(ws.Cells(1, COLS["date"]), ws.Cells(last, COLS["who"])).Value  # 対応日 .. 作業者
     for i, v in enumerate(vals, start=1):
-        d = _as_date(v[0])
-        if d:
-            r = i
-            if s["member"] not in str(v[-1] or ""):
-                continue
-            if d.isoformat() == day:
-                if not extra:  # never write the same day's plan twice
-                    raise WorkplanError(f"{day} の {s['member']} さんの行はもうあります（{i} 行目）。読み直してください")
-                mine = i
-                day_rows.append(i)
-            elif d.isoformat() < day and d.isoformat() >= before_date:
-                before, before_date = i, d.isoformat()
-    if extra and not mine:
-        raise WorkplanError(f"{day} の行がまだありません。先に「今日の予定」を書き込んでください")
+        d = _as_date(v[0]) if i > s["header_row"] else None
+        if not d:
+            continue
+        iso = d.isoformat()
+        if iso == day:
+            same.append(i)
+            if s["member"] in str(v[-1] or ""):
+                mine.append(i)
+        (earlier if iso < day else later if iso > day else []).append(i)
     if extra:
-        return _insert_into_day(ws, s, day, rows, day_rows)
-    elif before:  # right below my own rows: nobody else's row ends up between mine
-        start = before + 1
-        _insert_rows(ws, start, len(rows), like=before)
-    else:
-        start = r + 1  # the sheet's rule 10: no blank rows (the rows below the last one are pre-filled formula rows)
-    for k in range(len(rows) if not (extra or before) else 0):  # every target row must be empty in B..L and N
-        rr = start + k
-        if any(ws.Cells(rr, c).Value not in (None, "") for c in set(COLS.values())):
-            raise WorkplanError(f"{rr} 行目が空いていません（誰かが書き込み中かもしれません）。読み直してください")
+        if not mine:
+            raise WorkplanError(f"{day} の行がまだありません。先に「今日の予定」を書き込んでください")
+        return _insert_into_day(ws, s, day, rows, mine)
+    if mine:  # never write the same day's plan twice
+        raise WorkplanError(f"{day} の {s['member']} さんの行はもうあります（{mine[0]} 行目）。読み直してください")
+    if same:                      # the date block exists: at its end (below the other members of the day)
+        start, like = max(same) + 1, max(same)
+    elif earlier:                 # date order: below the last row of an earlier date
+        start, like = max(earlier) + 1, max(earlier)
+    elif later:                   # only later dates on the sheet: above the first of them
+        start = like = min(later)
+    else:                         # an empty sheet: the first row under the header
+        start = like = s["header_row"] + 1
+    _insert_rows(ws, start, len(rows), like=like)
     serial = (date.fromisoformat(day) - date(1899, 12, 30)).days  # a serial day: pywin32 shifts datetimes by the timezone
     for k, row in enumerate(rows):
-        rr = start + k
-        for key in TEXT_KEYS:
-            if key in COLS:
-                ws.Cells(rr, COLS[key]).Value = row.get(key) or ""
-        ws.Cells(rr, COLS["date"]).Value = serial
-        ws.Cells(rr, COLS["plan"]).Value = float(row.get("plan") or 0)
-        ws.Cells(rr, COLS["actual"]).Value = float(row.get("actual") or 0)
-        ws.Cells(rr, COLS["who"]).Value = s["member"]
+        _write_row(ws, start + k, row, serial, s["member"])
     bad = [start + k for k, row in enumerate(rows)  # read back
            if str(ws.Cells(start + k, COLS["task"]).Value or "") != (row.get("task") or "")
            or s["member"] not in str(ws.Cells(start + k, COLS["who"]).Value or "")]
