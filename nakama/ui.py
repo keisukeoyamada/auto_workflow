@@ -3613,13 +3613,10 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/timesheet":
             from .work import timesheet
             self._dispatch(lambda: timesheet.overview(str(q.get("month", ""))[:7]))
-<<<<<<< HEAD
-=======
         elif url.path == "/api/study":  # 勉強部屋: the study folder (read only)
             from .work import study
             room = str(q.get("room", "0"))
             self._dispatch(lambda: study.overview(int(room) if room.isdigit() else 0))
->>>>>>> d95ecdc (勉強部屋: 部屋ごとのサブタブ（study.rooms・最大 6）と、学習計画のガント図（試験日を赤い帯で）)
         elif url.path == "/api/payroll":  # 給与計算: formulas from the local config/payroll.yaml
             from .work import payroll
             self._dispatch(lambda: payroll.overview(str(q.get("month", ""))[:7], str(q.get("basis", ""))[:10]))
