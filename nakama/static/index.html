@@ -2609,6 +2609,9 @@ async function renderWorkplan() {
       <ul style="margin:4px 0 8px">${hd.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>
       <div class="cal-legend" style="margin:0 0 6px">読み込みは見出しの名前で列を探して続けています。書き込み（Excel に反映・追加）は、確認するまで止めています。</div>
       <button class="btn primary" id="wp-headerok">✓ この構成で確認した（書き込みを再開）</button></div>` : ""}
+    ${!hd.changed && (hd.auto || []).length && Date.now() - new Date(hd.auto_at) < 3 * 864e5 ? `<details class="cal-legend" style="margin:0 0 8px">
+      <summary>ℹ ${esc(hd.auto_at.slice(5, 16).replace("T", " "))} 共有 Excel の列が変わりましたが、このアプリが使う列（作業者まで）は同じなので、そのまま書き込みを続けています</summary>
+      <ul style="margin:4px 0">${hd.auto.map(c => `<li>${esc(c)}</li>`).join("")}</ul></details>` : ""}
     <div class="card"><h2>📝 今日の予定 <input type="date" id="wp-pdate" value="${state.wpPlanDate}"></h2><div id="wp-plan">読み込み中…</div></div>
     <div class="card"><h2>⏱ 実績 <input type="date" id="wp-adate" value="${state.wpActDate}"></h2><div id="wp-act">読み込み中…</div></div>
     <div class="card"><h2>📊 ${esc(s.month)} の集計
