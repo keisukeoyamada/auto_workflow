@@ -9,9 +9,11 @@ Only scripts listed in config/fleet.yaml `scripts:` can run (fixed command, no a
       command: ["{python}", "get_forecast_aws_cost.py"]   # {python} = Nakama's python
       timeout: 180
       routine: r016                          # show the run button on this routine (optional)
+      schedule: ["0 8 * * mon"]              # also run automatically (cron, fleet timezone); the message then
+                                             # appears in the escalation feed, ready to copy (optional)
       extract_after: 報告メール貼り付け用      # keep only the output after this line (optional)
       plan_values: {SIT: 3000, PRD: 17000}   # cost_forecast: fill 計画値 and pick 内着地/超過 (optional)
-      template: |                            # {output} {name} {month} {today}
+      template: |                            # {output} {name} {month} {today} {last_week}
         〇〇さん
         ...{output}...
       checklist: ["金額のオーダーが前月と大きく乖離していない", ...]
@@ -27,7 +29,7 @@ import re
 import subprocess
 import sys
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -60,15 +62,25 @@ def get(sid: str) -> dict[str, Any]:
 
 
 def _runs(sid: str) -> list[Path]:
+    """Newest first. Ids are YYYYMMDD-HHMMSS[-n]; sort on (timestamp, n) so -2 comes after the plain id."""
     d = RUNS_DIR / sid
-    return sorted(d.glob("*.json"), reverse=True) if d.exists() else []
+    if not d.exists():
+        return []
+    def key(p: Path) -> tuple[str, int]:
+        n = p.stem[16:]
+        return (p.stem[:15], int(n) if n.isdigit() else 1)
+    # only run records: plans.json sits in the same folder and would otherwise sort first
+    return sorted((p for p in d.glob("*.json") if p.stem[:8].isdigit()), key=key, reverse=True)
 
 
 def listing() -> list[dict[str, Any]]:
     rows = []
     for s in registry():
         last = _runs(s["id"])[:1]
-        rows.append({"id": s["id"], "name": s.get("name") or s["id"], "routine": s.get("routine") or "",
+        routine = s.get("routine") or ""  # one id, or a list (the same button on several routines)
+        rows.append({"id": s["id"], "name": s.get("name") or s["id"],
+                     "routine": ",".join(map(str, routine)) if isinstance(routine, list) else str(routine),
+                     "schedule": list(s.get("schedule") or []),
                      "cwd": str(s.get("cwd") or ""), "running": s["id"] in _running,
                      "last": _with_message(s, json.loads(last[0].read_text(encoding="utf-8"))) if last else None,
                      "checklist": list(s.get("checklist") or []),
@@ -158,8 +170,11 @@ def build_message(spec: dict[str, Any], stdout: str) -> str:
     fleet = load_fleet()
     name = str((fleet.owner or {}).get("name") or "")
     now = datetime.now()
+    monday = now.date() - timedelta(days=now.weekday() + 7)  # last week, Monday-Sunday
+    sunday = monday + timedelta(days=6)
+    last_week = f"{monday.month}/{monday.day}〜{sunday.month}/{sunday.day}"
     return tpl.replace("{output}", text.strip()).replace("{name}", name if name and name != "Your Name" else "<自分の名前>") \
-        .replace("{month}", f"{now.month}月").replace("{today}", now.strftime("%Y-%m-%d"))
+        .replace("{month}", f"{now.month}月").replace("{today}", now.strftime("%Y-%m-%d")).replace("{last_week}", last_week)
 
 
 def _command(spec: dict[str, Any]) -> list[str]:
@@ -167,6 +182,16 @@ def _command(spec: dict[str, Any]) -> list[str]:
     if not cmd:
         raise ScriptError("command が空です")
     return cmd
+
+
+def _new_run_id(sid: str) -> str:
+    """Timestamp id that does not overwrite an earlier run of the same second (an automatic and a manual run)."""
+    rid = base = datetime.now().strftime("%Y%m%d-%H%M%S")
+    n = 1
+    while (RUNS_DIR / sid / f"{rid}.json").exists():
+        n += 1
+        rid = f"{base}-{n}"
+    return rid
 
 
 def run(sid: str) -> dict[str, Any]:
@@ -178,15 +203,51 @@ def run(sid: str) -> dict[str, Any]:
     with _lock:
         if sid in _running:
             raise ScriptError("実行中です。終わるまでお待ちください")
-        rid = datetime.now().strftime("%Y%m%d-%H%M%S")
+        rid = _new_run_id(sid)
         _running[sid] = rid
     threading.Thread(target=_work, args=(spec, cwd, rid), daemon=True).start()
     return {"id": sid, "run": rid}
 
 
-def _work(spec: dict[str, Any], cwd: Path, rid: str) -> None:
+def run_scheduled(sid: str) -> dict[str, Any]:
+    """Called by the scheduler (spec `schedule`): run now in this thread and keep the run marked as automatic,
+    so the escalation feed shows its message (auto_runs)."""
+    spec = get(sid)
+    cwd = Path(str(spec.get("cwd") or "."))
+    if not cwd.is_dir():
+        raise ScriptError(f"作業フォルダがありません: {cwd}")
+    with _lock:
+        if sid in _running:
+            raise ScriptError("実行中です")
+        rid = _new_run_id(sid)
+        _running[sid] = rid
+    _work(spec, cwd, rid, auto=True)
+    return {"id": sid, "run": rid}
+
+
+def auto_runs(days: int = 7) -> list[dict[str, Any]]:
+    """The latest automatic run of each scheduled script within `days`, with its message rebuilt."""
+    out = []
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y%m%d")
+    for s in registry():
+        if not s.get("schedule"):
+            continue
+        for path in _runs(s["id"])[:10]:
+            if path.stem[:8] < cutoff:
+                break
+            try:
+                rec = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if rec.get("auto"):
+                out.append({"spec": s, "run": _with_message(s, rec)})
+                break
+    return out
+
+
+def _work(spec: dict[str, Any], cwd: Path, rid: str, auto: bool = False) -> None:
     sid = spec["id"]
-    rec: dict[str, Any] = {"run": rid, "started": datetime.now().isoformat(timespec="seconds"), "cwd": str(cwd)}
+    rec: dict[str, Any] = {"run": rid, "started": datetime.now().isoformat(timespec="seconds"), "cwd": str(cwd), "auto": auto}
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}  # Japanese output from python scripts
     try:
         p = subprocess.run(_command(spec), cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",

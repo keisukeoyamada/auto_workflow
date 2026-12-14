@@ -2019,6 +2019,23 @@ def _more_notices(add, today, samples: bool) -> None:
                 group="WBS", extra=[{"title": f"{p['file_name']} {p['no']}", "detail": p["error"], "link": ""} for p in bad[:10]])
     except Exception:  # noqa: BLE001
         pass
+    try:  # scheduled ops scripts: the message is ready to send (or the run failed)
+        from . import scripts
+
+        for a in scripts.auto_runs():
+            s, r = a["spec"], a["run"]
+            when = str(r.get("finished") or r.get("started") or "")[:16]
+            checks = "\n".join("□ " + c for c in (s.get("checklist") or []))
+            if r.get("failed") or not r.get("message"):
+                add("script", f"{s.get('name') or s['id']}: 自動実行が失敗（{when[5:].replace('T', ' ')}）", key=f"auto-{s['id']}-{r['run']}",
+                    when=when, tab="routine", group="おしらせ",
+                    detail=(str(r.get("stderr") or "")[-600:] or "出力がありません") + "\nルーティンの 🛠 カードから「▶ 実行」でやり直せます。")
+            else:
+                add("script", f"{s.get('name') or s['id']}: 送る文面ができました（{when[5:].replace('T', ' ')} 自動実行）",
+                    key=f"auto-{s['id']}-{r['run']}", when=when, tab="routine", group="おしらせ", draft=r["message"],
+                    detail=("送る前の確認:\n" + checks) if checks else "文面をコピーして、自分のメーラー / Teams から送ってください。")
+    except Exception:  # noqa: BLE001
+        pass
     try:  # q116: ask for this month's budget before the ops script is run
         from . import scripts
 
