@@ -215,7 +215,7 @@ def _reload_if_changed(scheduler: BlockingScheduler, seen: dict) -> None:
         log.error("fleet.yaml changed but is invalid; keeping the current schedule: %s", exc)
         return
     for job in scheduler.get_jobs():
-        if job.id not in (RELOAD_JOB_ID, REMIND_JOB_ID):
+        if job.id not in (RELOAD_JOB_ID, REMIND_JOB_ID, WBS_SYNC_JOB_ID):  # fixed jobs that _add_agent_jobs does not re-add
             job.remove()
     _add_agent_jobs(scheduler)
     log.info("fleet.yaml changed: schedule reloaded (%d jobs)", len(scheduler.get_jobs()) - 1)
