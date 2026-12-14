@@ -62,8 +62,15 @@ def get(sid: str) -> dict[str, Any]:
 
 
 def _runs(sid: str) -> list[Path]:
+    """Newest first. Ids are YYYYMMDD-HHMMSS[-n]; sort on (timestamp, n) so -2 comes after the plain id."""
     d = RUNS_DIR / sid
-    return sorted(d.glob("*.json"), reverse=True) if d.exists() else []
+    if not d.exists():
+        return []
+    def key(p: Path) -> tuple[str, int]:
+        n = p.stem[16:]
+        return (p.stem[:15], int(n) if n.isdigit() else 1)
+    # only run records: plans.json sits in the same folder and would otherwise sort first
+    return sorted((p for p in d.glob("*.json") if p.stem[:8].isdigit()), key=key, reverse=True)
 
 
 def listing() -> list[dict[str, Any]]:
@@ -177,6 +184,16 @@ def _command(spec: dict[str, Any]) -> list[str]:
     return cmd
 
 
+def _new_run_id(sid: str) -> str:
+    """Timestamp id that does not overwrite an earlier run of the same second (an automatic and a manual run)."""
+    rid = base = datetime.now().strftime("%Y%m%d-%H%M%S")
+    n = 1
+    while (RUNS_DIR / sid / f"{rid}.json").exists():
+        n += 1
+        rid = f"{base}-{n}"
+    return rid
+
+
 def run(sid: str) -> dict[str, Any]:
     """Start the script in the background; poll result(sid) for the outcome."""
     spec = get(sid)
@@ -186,7 +203,7 @@ def run(sid: str) -> dict[str, Any]:
     with _lock:
         if sid in _running:
             raise ScriptError("実行中です。終わるまでお待ちください")
-        rid = datetime.now().strftime("%Y%m%d-%H%M%S")
+        rid = _new_run_id(sid)
         _running[sid] = rid
     threading.Thread(target=_work, args=(spec, cwd, rid), daemon=True).start()
     return {"id": sid, "run": rid}
@@ -202,7 +219,7 @@ def run_scheduled(sid: str) -> dict[str, Any]:
     with _lock:
         if sid in _running:
             raise ScriptError("実行中です")
-        rid = datetime.now().strftime("%Y%m%d-%H%M%S")
+        rid = _new_run_id(sid)
         _running[sid] = rid
     _work(spec, cwd, rid, auto=True)
     return {"id": sid, "run": rid}

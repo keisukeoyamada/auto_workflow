@@ -44,3 +44,15 @@ def test_scheduler_adds_a_job_per_script_schedule(monkeypatch):
     except Exception:  # noqa: BLE001 - later parts of the function need more of the real fleet
         pass
     assert "script:weekly#0" in added and "script:weekly#1" not in added
+
+
+def test_runs_in_the_same_second_do_not_overwrite(tmp_path, monkeypatch):
+    monkeypatch.setattr(scripts, "RUNS_DIR", tmp_path)
+    (tmp_path / "s").mkdir()
+    first = scripts._new_run_id("s")
+    (tmp_path / "s" / f"{first}.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "s" / "plans.json").write_text("{}", encoding="utf-8")
+    second = scripts._new_run_id("s")
+    assert second != first
+    (tmp_path / "s" / f"{second}.json").write_text("{}", encoding="utf-8")
+    assert [p.stem for p in scripts._runs("s")] == [second, first]  # newest first, no plans.json
