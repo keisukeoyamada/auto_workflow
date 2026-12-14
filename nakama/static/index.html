@@ -466,7 +466,8 @@ __NAKAMA_ICON_HEAD__
   .hs-aibar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 6px; }
   .hs-ai .hs-todo { cursor: default; }
   .hs-note { padding: 6px 0; border-top: 1px solid var(--line); } .hs-note-h { font-size: 12px; color: var(--muted); }
-  body.mob .hs-grid { grid-template-columns: 1fr 1fr; } body.mob .hs-grid label:first-child { grid-column: 1 / -1; }
+  body.mob .hs-grid, body.gmob .hs-grid { grid-template-columns: 1fr 1fr; }
+  body.mob .hs-grid label:first-child, body.gmob .hs-grid label:first-child { grid-column: 1 / -1; }
   /* mtg: the MTG Tracker in a frame (Personal) */
   .mtg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 8px; }
   .mtg-frame { display: block; width: 100%; height: calc(100dvh - 200px); min-height: 420px; border: 1px solid var(--line);
@@ -4884,7 +4885,7 @@ function askThreadBox(box, t, { owner = true, onChange = () => {} } = {}) {
 async function mountAsk(tabId) {
   const host = document.getElementById("askhost"), space = ASK_HOMES[tabId];
   askPark();
-  if (!space || GUEST_TABS.length) { host.innerHTML = ""; host.dataset.space = ""; return; }
+  if (!space || GUEST_TABS.length) { host.innerHTML = ""; host.dataset.space = ""; return; }  // guests may not ask (server refuses)
   if (host.dataset.space === space && host.firstChild) return;   // already there: keep the draft
   host.dataset.space = space;
   const web = space !== "work";
@@ -7682,7 +7683,10 @@ const MOBILE_MQ = window.matchMedia("(max-width: 640px)");
 MOBILE_MQ.addEventListener("change", () => { if (state.tab === "devreq") renderDevreq(); });
 const isMobile = () => MOBILE_MQ.matches && !GUEST_TABS.length;
 const BOTTOM_GROUPS = ["g-home", "g-work", "g-inbox", "g-team"];  // the rest live under 「その他」
-function syncMobileClass() { document.body.classList.toggle("mob", isMobile()); }
+function syncMobileClass() {
+  document.body.classList.toggle("mob", isMobile());
+  document.body.classList.toggle("gmob", MOBILE_MQ.matches && GUEST_TABS.length > 0);  // family login on a phone
+}
 syncMobileClass();
 MOBILE_MQ.addEventListener("change", () => { syncMobileClass(); closeMore(); render(); });
 
