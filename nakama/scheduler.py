@@ -112,9 +112,29 @@ def _teams_job() -> None:
         mailtriage.triage()
 
 
+def _script_job(sid: str) -> None:
+    from . import scripts
+
+    try:
+        log.info("script %s (scheduled): %s", sid, scripts.run_scheduled(sid))
+    except Exception:  # noqa: BLE001 - keep the daemon alive
+        log.exception("script %s (scheduled): failed", sid)
+
+
 def _add_agent_jobs(scheduler: BlockingScheduler) -> None:
     fleet = load_fleet()
     grace = int(fleet.limits.get("misfire_grace_seconds") or 3600)
+    from . import scripts
+
+    for spec in scripts.registry():  # ops scripts with `schedule`: run, then the message waits in the escalation feed
+        for i, expr in enumerate(spec.get("schedule") or []):
+            try:
+                trigger = CronTrigger.from_crontab(str(expr), timezone=fleet.timezone)
+            except ValueError:
+                log.error("script %s: bad schedule %r", spec["id"], expr)
+                continue
+            scheduler.add_job(_script_job, trigger, args=[spec["id"]], id=f"script:{spec['id']}#{i}",
+                              max_instances=1, coalesce=True, misfire_grace_time=grace)
     rongo_cfg = fleet.rongo or {}
     if spaces.feature_on("rongo", rongo_cfg):  # not an agent: one short Claude call per chapter, a few chapters ahead
         from .personal.rongo import DEFAULT_SCHEDULE
