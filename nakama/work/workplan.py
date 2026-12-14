@@ -201,13 +201,27 @@ def _header_state() -> dict[str, Any]:
         return {}
 
 
+def _used_width(texts: list[str]) -> int:
+    """The last column this app reads or writes: the rightmost header it knows (作業者 etc.)."""
+    width = 0
+    for c, text in enumerate(texts, start=1):
+        if any((n.endswith("*") and text.startswith(n[:-1])) or text == n for n in HEADERS.values()):
+            width = c
+    return width
+
+
 def _note_header(texts: list[str]) -> None:
-    """First read: remember the header. Later reads: a different header becomes a pending change (writes stop)."""
+    """First read: remember the header. Later reads: a different header becomes a pending change (writes stop),
+    unless only columns right of the ones this app uses changed: then it is adopted at once and just noted."""
     st = _header_state()
+    now = datetime.now().isoformat(timespec="seconds")
+    width = _used_width(st.get("header") or [])
     if not st.get("header"):
-        st = {"header": texts, "at": datetime.now().isoformat(timespec="seconds")}
+        st = {"header": texts, "at": now}
     elif texts == st["header"]:
         st.pop("pending", None)
+    elif width and texts[:width] == st["header"][:width]:  # e.g. columns added / removed after 備考
+        st = {"header": texts, "at": now, "auto": {"changes": header_diff(st["header"], texts), "at": now}}
     elif (st.get("pending") or {}).get("header") != texts:
         st["pending"] = {"header": texts, "changes": header_diff(st["header"], texts), "at": datetime.now().isoformat(timespec="seconds")}
     else:
@@ -219,7 +233,9 @@ def _note_header(texts: list[str]) -> None:
 def header_status() -> dict[str, Any]:
     """{changed, changes, at}: a header change seen and not yet confirmed (writes are stopped while changed)."""
     p = _header_state().get("pending")
-    return {"changed": bool(p), "changes": (p or {}).get("changes", []), "at": (p or {}).get("at", "")}
+    auto = _header_state().get("auto") or {}  # the last change adopted without asking (outside the used columns)
+    return {"changed": bool(p), "changes": (p or {}).get("changes", []), "at": (p or {}).get("at", ""),
+            "auto": auto.get("changes", []), "auto_at": auto.get("at", "")}
 
 
 def confirm_header() -> dict[str, Any]:

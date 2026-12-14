@@ -214,6 +214,17 @@ def test_a_header_change_is_reported_and_confirmed(tmp_path, monkeypatch):
     assert not wp.header_status()["changed"]                                  # the confirmed layout is the new normal
 
 
+def test_a_change_right_of_the_used_columns_is_adopted_without_stopping(tmp_path, monkeypatch):
+    monkeypatch.setattr(wp, "HEADER_FILE", tmp_path / "header.json")
+    used = ["#", "作業分類", "大分類", "小分類", "作業概要", "作業名", "内容", "対応日", "見込工数(h)", "実績工数(h)", "GAP", "作業者", "備考"]
+    wp._note_header(used + ["移管作業", "SB支援", "計上年月"])
+    wp._note_header(used + ["移管作業", "計上年月"])                          # a column after 備考 removed
+    st = wp.header_status()
+    assert not st["changed"] and "O 列「SB支援」が無くなった" in st["auto"]
+    wp._note_header(["#", "追加"] + used[1:] + ["移管作業", "計上年月"])        # a column inside the used ones: stop
+    assert wp.header_status()["changed"]
+
+
 def test_actuals_check_the_task_and_read_back(monkeypatch):
     sheet = _Sheet({5: (_serial("2026-12-04"), "Me")})
     sheet.grid[(5, 7)] = "定例"
