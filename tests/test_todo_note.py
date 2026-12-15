@@ -39,9 +39,29 @@ def test_set_done_detects_concurrent_edit(note):
 
 
 def test_add_item_goes_to_section_end(note):
-    todo_note.add_item("new task", star=True)
+    todo_note.add_item("new task", star=True, due="")
     lines = note.read_text(encoding="utf-8").splitlines()
     assert lines.index("★□new task") == lines.index("△(NICE)□prefixed") + 1
+
+
+def test_new_item_is_due_the_next_business_day(note, monkeypatch):
+    from datetime import date
+
+    from nakama import bizdays
+    monkeypatch.setattr(bizdays, "holidays", lambda: {"2026-12-21": {"name": "x"}})
+    assert todo_note.default_due(date(2026, 12, 17)) == "2026-12-18"   # Thu -> Fri
+    assert todo_note.default_due(date(2026, 12, 18)) == "2026-12-22"   # Fri -> (weekend, holiday) -> Tue
+    monkeypatch.setattr(todo_note, "default_due", lambda today=None: "2026-12-18")
+    todo_note.add_item("auto")
+    todo_note.add_item("given 📅 2027-01-05")
+    text = note.read_text(encoding="utf-8")
+    assert "□auto 📅 2026-12-18" in text and "□given 📅 2027-01-05\n" in text
+    assert next(i for i in todo_note.load()["items"] if i["text"].startswith("auto"))["due"] == "2026-12-18"
+
+
+def test_add_due_off(note, monkeypatch):
+    monkeypatch.setattr(todo_note, "config", lambda: {"add_section": "ASAP", "add_due": "off"})
+    assert todo_note.default_due() == ""
 
 
 def test_save_raw_refuses_stale_editor(note):

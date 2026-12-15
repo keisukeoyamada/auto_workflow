@@ -537,6 +537,8 @@ __NAKAMA_ICON_HEAD__
   table.tasks tr.trow-review td { background: color-mix(in srgb, var(--warn, #b7791f) 16%, transparent); }
   table.tasks tr.trow-pending td { background: color-mix(in srgb, var(--muted) 12%, transparent); }
   table.tasks tr.trow-done td { opacity: .6; }
+  table.tasks tr.tgroup td { background: var(--panel2, rgba(127,127,127,.08)); font-weight: 600; font-size: 12px; padding-top: 8px; border-bottom: 2px solid var(--line); cursor: default; }
+  table.tasks tr.tgroup-overdue td { color: var(--bad); } table.tasks tr.tgroup-today td { color: var(--accent); }
   .taskst-menu { position: fixed; z-index: 2147482600; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
     padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
   .home-core { align-items: start; margin: 12px 0; }
@@ -3307,8 +3309,36 @@ function pinJustAdded(tasks) {
   if (i < 0) return tasks;
   return [{ ...tasks[i], justAdded: true }, ...tasks.slice(0, i), ...tasks.slice(i + 1)];
 }
+// q212: the list split under headings by when it is due (★ first), so today's work stands out from the backlog.
+// A note row's subtasks stay with their parent; the server's order is kept inside each group.
+const TASK_GROUPS = [["star", "★ 優先"], ["overdue", "⚠ 期限切れ"], ["today", "今日"], ["tomorrow", "明日"], ["week", "1 週間以内"],
+  ["later", "それ以降"], ["nodue", "期日なし"], ["done", "完了"]];
+function isoPlus(iso, n) {
+  const t = new Date(iso + "T00:00:00"); t.setDate(t.getDate() + n);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+}
+function taskGroup(r, today) {
+  if (r.justAdded) return "new";
+  if (DONE_STATUS.has(r.status)) return "done";
+  if (r.star) return "star";
+  if (!r.due) return "nodue";
+  if (r.due < today) return "overdue";
+  if (r.due === today) return "today";
+  if (r.due === isoPlus(today, 1)) return "tomorrow";
+  return r.due <= isoPlus(today, 7) ? "week" : "later";
+}
+function groupTasks(tasks, today) {
+  const blocks = [];
+  tasks.forEach(r => { if (r.depth && blocks.length) blocks[blocks.length - 1].rows.push(r); else blocks.push({ g: taskGroup(r, today), rows: [r] }); });
+  const order = ["new", ...TASK_GROUPS.map(x => x[0])];
+  return blocks.sort((a, b) => order.indexOf(a.g) - order.indexOf(b.g));  // stable: server order inside a group
+}
 function unifiedTable(d, compact = false) {
   d = { ...d, tasks: pinJustAdded(d.tasks || []) };
+  const blocks = groupTasks(d.tasks, d.today);
+  d.tasks = blocks.flatMap(b => b.rows);
+  const startOf = new Map(), counts = {};
+  blocks.forEach(b => { if (!(b.g in counts)) { startOf.set(b.rows[0], b.g); counts[b.g] = 0; } counts[b.g] += b.rows.length; });
   if (!d.tasks.length) return `<div class="empty">${d.current === false ? "この月の未完了タスクはありません" : "未完了のタスクはありません 🎉（すべて対応済み）"}</div>`;
   const today = d.today;
   const md = x => x ? x.slice(5).replace("-", "/").replace(/^0/, "").replace("/0", "/") : "—";
@@ -3337,7 +3367,9 @@ function unifiedTable(d, compact = false) {
       const bd = r.source === "routine" ? `${esc(r.window)}${r.bd ? `（期日 ${r.bd}営）` : ""}` : (r.bd ? `${r.bd}営` : r.source === "note" ? esc(r.section || "") : "");
       const rel = (r.related || []).map(w => ` <a href="#wbs" data-gowbs="${esc(w.id)}" data-wbsrow="0" title="関連する WBS: ${esc(w.name)}">🧩</a>`).join("");
       const tint = { urgent: "trow-urgent", doing: "trow-doing", review: "trow-review", pending: "trow-pending" }[r.status] || (done ? "trow-done" : "");
-      return `<tr class="${r.star ? "star" : ""} ${tint}${r.justAdded ? " just-added" : ""}"${r.source === "note" && r.depth ? " data-attach" : ""} data-note="${esc(r.key)}" data-notetitle="${esc(r.title)}" title="${esc(src)}${r.memo ? " / " + esc(r.memo) : ""}" style="cursor:pointer">
+      const gh = startOf.get(r), gl = gh && gh !== "new" ? (TASK_GROUPS.find(x => x[0] === gh) || [])[1] : "";
+      const ghead = gl ? `<tr class="tgroup tgroup-${gh}"><td colspan="${compact ? 5 : 8}">${gl}<span class="muted" style="font-weight:400">（${counts[gh]}）</span></td></tr>` : "";
+      return ghead + `<tr class="${r.star ? "star" : ""} ${tint}${r.justAdded ? " just-added" : ""}"${r.source === "note" && r.depth ? " data-attach" : ""} data-note="${esc(r.key)}" data-notetitle="${esc(r.title)}" title="${esc(src)}${r.memo ? " / " + esc(r.memo) : ""}" style="cursor:pointer">
         <td class="src"><button class="ok-btn" data-taskstar="${i}" title="${r.star ? "★ を外す" : "★ で一番上に"}" style="border:0;padding:0 2px">${r.star ? "★" : "☆"}</button>${icon}</td>
         <td><button class="ok-btn task-st" data-taskst="${i}" title="押すと状態を変える（未着手・優先対応・作業中・レビュー中・保留）${r.source !== "routine" ? "。このアプリ上だけの記録" : ""}" style="border:0;padding:0;background:none">${pill(label, cls)}</button></td><td>${name}${rel}${compact && r.notes ? ` <span class="muted">📝${r.notes}</span>` : ""}</td>
         <td class="due pick" data-duecell="${i}" title="${r.source === "planner" ? "押すと期日を変更（このアプリ上のみ。Planner 側も直すこと！）" : r.source === "wbs" ? "押すと終了予定を変更（WBS タブの転記で Excel へ）" : "押すとカレンダーで期日を変更"}" style="${overdue ? "color:var(--bad);font-weight:600" : ""}">${esc(md(r.due))}${overdue ? " ⚠" : ""}${r.planner_due !== undefined && r.planner_due !== r.due ? `<span title="Planner 上は ${esc(r.planner_due || "期日なし")}。Planner 側も直すこと！" style="color:var(--warn,#b7791f)"> ✎</span>` : ""}${compact && r.bd ? `<span class="muted"> ${r.bd}営</span>` : ""}</td>
@@ -3410,7 +3442,7 @@ async function renderTasks() {
       <label style="cursor:pointer;margin-left:8px"><input type="checkbox" id="tasks-done" ${state.tasksDone ? "checked" : ""}> 完了も表示</label>
       <button class="btn" id="tasks-hidden" title="🗑 で一覧から外した Planner / WBS のタスク（戻せます）">🙈 非表示</button></span></h2>
     <div id="hiddenbox"></div>
-    <div class="row" style="margin-bottom:8px"><input id="nt-text" placeholder="ノートに ToDo を追加（□ として書き込み）" style="flex:1;min-width:200px">
+    <div class="row" style="margin-bottom:8px"><input id="nt-text" placeholder="ノートに ToDo を追加（□ として書き込み・期日は翌営業日で入るので、期日セルで調整）" style="flex:1;min-width:200px">
       <label class="cal-legend" style="margin:0;cursor:pointer"><input type="checkbox" id="nt-star"> ★</label>
       <button class="btn primary" id="nt-add">追加</button>
       <button class="btn" data-assist="overall" title="タスク・通知・勤怠を見て総合的にアシスト">🤖 総合アシスト</button></div>
