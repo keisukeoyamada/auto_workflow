@@ -123,6 +123,42 @@ def test_alert_tags_hide_kinds_and_board_memos(ws, monkeypatch):
         mt.kind_memo("no such kind", "x")
 
 
+def test_purge_old_alerts_counts_then_deletes_here_and_in_outlook(ws, monkeypatch):
+    monkeypatch.setattr(mt, "ALERT_TRASH", ws / "trash")
+    old, new = "2026-11-01T09:00:00+09:00", "2026-12-14T09:00:00+09:00"
+    a = put("e1", "[SYS-IF:ALERT] job 1 failed", status="monitor", folder="監視", kind="[SYS-IF:ALERT] job # failed", date=old)
+    b = put("e2", "[SYS-IF:ALERT] job 2 failed", status="monitor", folder="監視", kind="[SYS-IF:ALERT] job # failed", date=new)
+    c = put("e3", "[DB] slow", status="monitor", folder="監視", kind="[DB] slow", date=old)
+    d = put("e4", "見積の件", date=old)  # not an alert: never touched
+    (ws / "seen.json").write_text(json.dumps({"e1": a, "e2": b, "e3": c, "e4": d}), encoding="utf-8")
+    mt.index_monitor(ask=lambda p, s: json.dumps({"summary": "ジョブ失敗"}))
+    mt.kind_memo("[SYS-IF:ALERT] job # failed", "夜間バッチの既知事象")
+    now = datetime(2026, 12, 15, 9, tzinfo=ZoneInfo("Asia/Tokyo"))
+
+    p = mt.purge_alerts(30, now=now)  # dry run, no filter: the picker's counts
+    assert (p["all"], p["count"]) == (2, 2) and p["by_tag"] == [{"tag": "DB", "count": 1}, {"tag": "SYS-IF", "count": 1}]
+
+    deleted = []
+    item = lambda eid: SimpleNamespace(Delete=lambda: deleted.append(eid))
+    def get(eid):
+        if eid == "gone":
+            raise RuntimeError("not found")
+        return item(eid)
+    app = SimpleNamespace(GetNamespace=lambda n: SimpleNamespace(GetItemFromID=get))
+    r = mt.purge_alerts(30, tags=["SYS-IF"], dry_run=False, now=now, app=app)
+    assert (r["deleted"], r["outlook_deleted"], r["outlook_missing"]) == (1, 1, 0) and deleted == ["e1"]
+    assert not (ws / "inbox" / f"{a}.md").exists() and (ws / "trash" / f"{a}.md").exists()
+    assert (ws / "inbox" / f"{b}.md").exists() and (ws / "inbox" / f"{c}.md").exists() and (ws / "inbox" / f"{d}.md").exists()
+    row = mt._kinds()["[SYS-IF:ALERT] job # failed"]
+    assert [o[1] for o in row["seen"]] == [b] and row["memos"] and row["summary"]  # memo and summary stay
+
+    # Outlook closed: nothing is deleted on either side
+    monkeypatch.setattr(om, "_app", lambda: (_ for _ in ()).throw(om.OutlookError("Outlook が起動していません")))
+    with pytest.raises(ValueError, match="Outlook"):
+        mt.purge_alerts(30, tags=None, dry_run=False, now=now)
+    assert (ws / "inbox" / f"{c}.md").exists()
+
+
 def test_goyoukiki_digest_shares_files_devreq_and_rule(ws, monkeypatch):
     added, rules = [], []
     import nakama.devreq as devreq
