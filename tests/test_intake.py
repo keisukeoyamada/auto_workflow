@@ -106,3 +106,30 @@ def test_a_throw_cut_off_by_a_restart_is_recovered_or_marked(tmp_path, monkeypat
     a, b, c = intake.load()
     assert (a["status"], a["wbs_file"].endswith("コスト削減_WBS.xlsx"), a["plan"]["name"]) == ("done", True, "コスト削減")
     assert (b["status"], b["stale"], c["status"]) == ("error", True, "running")
+
+
+def test_images_go_to_claude_and_into_the_folder(env, tmp_path, monkeypatch):
+    import base64
+    monkeypatch.setattr(intake, "IMG_DIR", tmp_path / "img")
+    seen = {}
+
+    async def ask(prompt):
+        seen["prompt"] = prompt
+        return _plan(long=False), 0.01
+
+    png = base64.b64encode(b"\x89PNG fake").decode()
+    it = intake.throw("", ask=ask, background=False, today=TODAY, images=[{"data": png, "type": "image/png"}])
+    assert it["status"] == "done" and it["text"] == "（画像のみ）"
+    assert "画像が 1 枚" in seen["prompt"]
+    folder = env.root / it["folder"].split("\\")[-1].split("/")[-1]
+    assert (folder / "添付" / "画像1.png").read_bytes() == b"\x89PNG fake"
+    assert "![](添付/画像1.png)" in (folder / "README.md").read_text(encoding="utf-8")
+    assert not list((tmp_path / "img").iterdir())  # the kept copy is gone once it is in the folder
+
+
+def test_bad_images_are_refused(env, tmp_path, monkeypatch):
+    monkeypatch.setattr(intake, "IMG_DIR", tmp_path / "img")
+    with pytest.raises(intake.IntakeError):
+        intake.throw("x", background=False, images=[{"data": "aGk=", "type": "application/zip"}])
+    with pytest.raises(intake.IntakeError):
+        intake.throw("x", background=False, images=[{"data": "aGk=", "type": "image/png"}] * 5)

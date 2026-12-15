@@ -8,11 +8,15 @@ One throw:
    (todo_note, so they show in タスク), and for long work writes `<作業名>_WBS.xlsx` there (picked up by the WBS tab).
 3. The item is kept in workspace/intake/items.json; the dashboard links the folder (Explorer / VS Code).
 
+Images (screenshots of a chat, a photo of a memo) can go with the text: Claude reads them too, and they are copied
+into the folder's 添付/ (kept in workspace/intake/img/ until then, so a retry still has them).
+
 Config (fleet.yaml, git-ignored): intake: {root: "C:/path/to/work", model: claude-opus-5-5}
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -31,6 +35,10 @@ log = logging.getLogger(__name__)
 FILE = WORKSPACE_DIR / "intake" / "items.json"
 DEFAULT_MODEL = "claude-opus-5-5"
 MAX_TEXT = 20000
+IMG_DIR = WORKSPACE_DIR / "intake" / "img"
+MAX_IMAGES = 4
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+IMAGE_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
 BAD_CHARS = re.compile(r'[\\/:*?"<>|\r\n\t]+')
 WBS_HEADER = ["WBS", "タスク", "担当", "開始", "終了", "状態", "完了条件", "備考"]
 Ask = Callable[[str], Awaitable[tuple[str, float]]]
@@ -94,8 +102,10 @@ def safe_name(name: str) -> str:
     return s[:40] or "作業"
 
 
-def _prompt(text: str, today: date) -> str:
-    return f"""今日は {today.isoformat()}（{"月火水木金土日"[today.weekday()]}）です。次の依頼文を読んでください。
+def _prompt(text: str, today: date, images: int = 0) -> str:
+    seen = (f"依頼には画像が {images} 枚付いています。画像の中の文面（チャットやメールのスクリーンショットなど）も"
+            "依頼の内容として読んでください。\n\n") if images else ""
+    return f"""今日は {today.isoformat()}（{"月火水木金土日"[today.weekday()]}）です。{seen}次の依頼文を読んでください。
 
 <依頼文>
 {text}
@@ -177,6 +187,9 @@ def _build(item: dict[str, Any], plan: dict[str, Any], base: Path, today: date) 
               + f"\n\n{plan['summary']}\n\n{plan['readme']}\n\n## ToDo\n" + "".join(
                   f"- [ ] {t['title']}" + (f" 📅 {t['due']}" if t["due"] else "") + "\n" for t in plan["tasks"])
               + f"\n## 依頼原文\n\n```text\n{item['text']}\n```\n\n## 追記\n")
+    attached = _copy_images(item, folder)
+    if attached:
+        readme += "".join(f"\n![]({a})" for a in attached) + "\n"
     (folder / "README.md").write_text(readme, encoding="utf-8")
     (folder / "CLAUDE.md").write_text(
         f"# この作業フォルダについて\n\n- 作業: {plan['name']}（{today:%Y-%m-%d} 受付）\n- 依頼の内容・ゴール・ToDo は README.md を読むこと\n"
@@ -206,6 +219,57 @@ def _build(item: dict[str, Any], plan: dict[str, Any], base: Path, today: date) 
     return {"folder": str(folder), "wbs_file": wbs_file, "tasks_added": added, "note_error": note_err}
 
 
+def _save_images(iid: str, images: list[dict[str, Any]] | None) -> list[str]:
+    """Check and keep the thrown images until the folder is made; returns their file names (in IMG_DIR)."""
+    images = [i for i in (images or []) if isinstance(i, dict) and i.get("data")]
+    if len(images) > MAX_IMAGES:
+        raise IntakeError(f"画像は {MAX_IMAGES} 枚までにしてください")
+    decoded = []
+    for n, img in enumerate(images, 1):
+        ext = IMAGE_EXT.get(str(img.get("type") or "").lower())
+        if not ext:
+            raise IntakeError("画像は PNG / JPEG / WebP / GIF にしてください")
+        try:
+            raw = base64.b64decode(str(img["data"]), validate=True)
+        except ValueError as exc:
+            raise IntakeError("画像を読めませんでした") from exc
+        if not raw or len(raw) > MAX_IMAGE_BYTES:
+            raise IntakeError("画像が空か大きすぎます（1 枚 5 MB まで）")
+        decoded.append((f"{iid}_{n}.{ext}", raw))
+    if decoded:
+        IMG_DIR.mkdir(parents=True, exist_ok=True)
+    for name, raw in decoded:
+        (IMG_DIR / name).write_bytes(raw)
+    return [name for name, _ in decoded]
+
+
+def _load_images(item: dict[str, Any]) -> list[tuple[bytes, str]]:
+    mime = {v: k for k, v in IMAGE_EXT.items()}
+    out = []
+    for name in item.get("images") or []:
+        path = IMG_DIR / name
+        if path.is_file():
+            out.append((path.read_bytes(), mime.get(path.suffix.lstrip("."), "image/png")))
+    return out
+
+
+def _copy_images(item: dict[str, Any], folder: Path) -> list[str]:
+    """Copy the thrown images into <folder>/添付/ and drop the kept copies; returns paths relative to the folder."""
+    names = [n for n in item.get("images") or [] if (IMG_DIR / n).is_file()]
+    if not names:
+        return []
+    dest = folder / "添付"
+    dest.mkdir(exist_ok=True)
+    out = []
+    for n, name in enumerate(names, 1):
+        target = dest / f"画像{n}{Path(name).suffix}"
+        shutil.copy2(IMG_DIR / name, target)
+        out.append(f"添付/{target.name}")
+    for name in names:
+        (IMG_DIR / name).unlink(missing_ok=True)
+    return out
+
+
 async def _ask(prompt: str) -> tuple[str, float]:
     from ..devtriage import _ask_claude
     return await _ask_claude(prompt, SYSTEM_PROMPT, str(settings().get("model") or DEFAULT_MODEL))
@@ -219,7 +283,13 @@ def process(iid: str, ask: Ask | None = None, today: date | None = None) -> dict
     item = next(x for x in load() if x["id"] == iid)
     try:
         base = root()
-        text, cost = asyncio.run((ask or _ask)(_prompt(item["text"], today)))
+        files = _load_images(item)
+        prompt = _prompt(item["text"], today, len(files))
+        if ask is None and files:  # images go to Claude as image blocks (same model as text-only throws)
+            from ..vision import ask_files
+            text, cost = asyncio.run(ask_files(files, prompt, SYSTEM_PROMPT, str(settings().get("model") or DEFAULT_MODEL)))
+        else:
+            text, cost = asyncio.run((ask or _ask)(prompt))
         record_cost("intake", datetime.now().astimezone(), cost, 1, False)
         plan = parse(text)
         out = _build(item, plan, base, today)
@@ -286,16 +356,21 @@ def retry(iid: str, ask: Ask | None = None) -> dict[str, Any]:
     return {"id": iid, "status": "running"}
 
 
-def throw(text: str, ask: Ask | None = None, background: bool = True, today: date | None = None) -> dict[str, Any]:
+def throw(text: str, ask: Ask | None = None, background: bool = True, today: date | None = None,
+          images: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """images: [{"data": base64, "type": "image/png"}] (screenshots of the request), at most MAX_IMAGES."""
     text = str(text or "").strip()
-    if not text:
+    if not text and not images:
         raise IntakeError("依頼の内容が空です")
     if len(text) > MAX_TEXT:
         raise IntakeError(f"{MAX_TEXT} 字までにしてください")
     root()  # fail fast when the folder root is not set
     now = datetime.now()
-    item = {"id": now.strftime("%Y%m%d%H%M%S%f")[:17], "at": now.isoformat(timespec="minutes"), "text": text,
-            "status": "running"}
+    iid = now.strftime("%Y%m%d%H%M%S%f")[:17]
+    saved = _save_images(iid, images)
+    item = {"id": iid, "at": now.isoformat(timespec="minutes"), "text": text or "（画像のみ）", "status": "running"}
+    if saved:
+        item["images"] = saved
     with _lock:
         items = load()
         items.append(item)

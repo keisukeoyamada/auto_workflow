@@ -3814,7 +3814,7 @@ class _Handler(BaseHTTPRequestHandler):
         if url.path == "/api/devreq/attach" and int(self.headers.get("Content-Length") or 0) > 12 * 1024 * 1024:
             self._send(413, {"error": "ファイルが大きすぎます（1 件 8 MB まで）"})
             return
-        body = self._json_body(12 * 1024 * 1024 if url.path in ("/api/kaji/photo", "/api/devreq/attach", "/api/timesheet/import") else 1024 * 1024)
+        body = self._json_body(12 * 1024 * 1024 if url.path in ("/api/kaji/photo", "/api/devreq/attach", "/api/timesheet/import") else 28 * 1024 * 1024 if url.path == "/api/intake/throw" else 1024 * 1024)
         if url.path == "/api/guest/restore" and not self._role():
             self._visitor_restore(body)
             return
@@ -4216,7 +4216,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(404, {"error": "not found"})
         elif url.path == "/api/intake/throw":
             from .work import intake
-            self._dispatch(lambda: intake.throw(str(body.get("text", ""))))
+            self._dispatch(lambda: intake.throw(str(body.get("text", "")), images=body.get("images") if isinstance(body.get("images"), list) else None))
         elif url.path == "/api/intake/append":
             from .work import intake
             self._dispatch(lambda: intake.append(str(body.get("id", "")), str(body.get("text", ""))))
