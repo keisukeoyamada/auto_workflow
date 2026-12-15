@@ -6,12 +6,17 @@ import sys
 def _hide_child_consoles() -> None:
     """Without a console of our own, every console program we start (the Claude CLI behind the
     Agent SDK, git, ...) gets a new visible window. CREATE_NO_WINDOW gives it a hidden one instead.
-    The SDK calls anyio.open_process without creationflags, so set the default on Popen itself."""
+    The SDK calls anyio.open_process without creationflags, so set the default on Popen itself.
+    After FreeConsole our own std handles are dead: a child that would inherit one (e.g. stdin left unset next to
+    capture_output=True) fails with WinError 50 while duplicating it, so unset streams go to DEVNULL instead."""
     original = subprocess.Popen.__init__
 
     def init(self, *args, **kwargs):
         if not kwargs.get("creationflags"):
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        for stream in ("stdin", "stdout", "stderr") if len(args) <= 1 else ():  # streams given positionally: left as is
+            if kwargs.get(stream) is None:
+                kwargs[stream] = subprocess.DEVNULL
         original(self, *args, **kwargs)
 
     subprocess.Popen.__init__ = init
