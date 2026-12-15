@@ -2273,7 +2273,7 @@ async function mailPanel(mid, given) {
 async function monitorBoard() {
   const box = document.getElementById("olk-mon"); if (!box) return;
   let r; try { r = await api("/api/mail/monitor?hours=24"); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  if (!r.kinds.length) { box.innerHTML = '<div class="cal-legend" style="margin:0">監視メール: 過去 24 時間はありません</div>'; return; }
+  if (!r.kinds.length && !r.hidden) { box.innerHTML = '<div class="cal-legend" style="margin:0">監視メール: 過去 24 時間はありません</div>'; return; }
   const maxv = Math.max(1, ...r.kinds.flatMap(k => k.hours));
   const h0 = new Date(r.start).getHours();
   // 0 = empty, 1..4 = share of the busiest hour (discrete steps read better than opacity)
@@ -2285,18 +2285,21 @@ async function monitorBoard() {
   const recent = kinds.reduce((n, k) => n + k.recent, 0), bursts = kinds.filter(k => k.burst).length;
   box.innerHTML = `<details class="mon" id="mon-details" ${state.monOpen ? "open" : ""}>
     <summary>🚨 監視メール 24 時間で ${recent} 件・${kinds.length} 種類${bursts ? `・🔥 急増 ${bursts}` : ""}</summary>
-    <div class="cal-legend" style="margin:6px 0 4px">1 マス = 1 時間（左が古い）。色が濃いほど件数が多い。🔥 = 24 時間で 5 件以上</div>
+    <div class="cal-legend" style="margin:6px 0 4px">1 マス = 1 時間（左が古い）。色が濃いほど件数が多い。🔥 = 24 時間で 5 件以上。🙈 = この種類を隠す・📝 = 判定メモ（次からの要約と、同じ種類のメールに出ます）</div>
+    ${monTagChips(r)}
     <div class="tablewrap"><table class="mon-t"><tr><th>種類（件名から数字・ID を除いたもの）</th><th>24h</th><th>時間ごと</th><th>過去のメモ</th></tr>
     ${shown.map(k => {
       const vs = k.variants || [], split = vs.length > 1;
-      const head = `<tr${k.burst ? ' class="mon-burst"' : ""}><td><a href="#" data-mailopen="${esc(k.last_id)}">${k.burst ? "🔥 " : ""}${esc(k.kind)}</a>
+      const tools = (variant = "") => `<span style="white-space:nowrap;margin-left:4px">${variant ? "" : `<button class="ok-btn" data-monhide="${esc(k.kind)}" title="この種類を一覧から隠す（あとで戻せます）" style="border:0;padding:0 2px">🙈</button>`}<button class="ok-btn" data-monmemo="${esc(k.kind)}" data-variant="${esc(variant)}" title="判定メモを書く（原因・対応・無視してよいか）" style="border:0;padding:0 2px">📝</button></span>`;
+      const head = `<tr${k.burst ? ' class="mon-burst"' : ""}><td><a href="#" data-mailopen="${esc(k.last_id)}">${k.burst ? "🔥 " : ""}${esc(k.kind)}</a>${tools()}
         ${vs.length === 1 ? `<div class="mon-body">本文: ${esc(vs[0].text)}</div>` : ""}
         ${split ? `<div class="cal-legend" style="margin:2px 0 0">本文で ${vs.length} パターンに分かれます ↓</div>` : ""}
         ${k.summary ? `<div class="mon-sum">${esc(k.summary)}</div>` : ""}</td>
       <td style="text-align:right">${k.recent}<div class="muted" style="font-size:11px">累計 ${k.total}</div></td><td style="white-space:nowrap">${cells(k)}</td>
       <td style="font-size:12px">${k.memos.map(x => `・${esc(x.text)}`).join("<br>") || '<span class="muted">なし</span>'}</td></tr>`;
-      const sub = split ? vs.map(v => `<tr class="mon-var"><td>└ <a href="#" data-mailopen="${esc(v.last_id)}">${esc(v.text || "（本文から読み取れない）")}</a></td>
-        <td style="text-align:right">${v.recent}<span class="muted">／${v.total}</span></td><td style="white-space:nowrap">${cells(v)}</td><td></td></tr>`).join("") : "";
+      const sub = split ? vs.map(v => `<tr class="mon-var"><td>└ <a href="#" data-mailopen="${esc(v.last_id)}">${esc(v.text || "（本文から読み取れない）")}</a>${tools(v.text || " ")}</td>
+        <td style="text-align:right">${v.recent}<span class="muted">／${v.total}</span></td><td style="white-space:nowrap">${cells(v)}</td>
+        <td style="font-size:12px">${(v.memos || []).map(x => `・${esc(x.text)}`).join("<br>")}</td></tr>`).join("") : "";
       return head + sub;
     }).join("")}</table></div>
     ${kinds.length > 10 ? `<button class="btn" id="mon-all" style="margin-top:6px">${state.monAll ? "上位 10 種類だけにする" : `全部見る（${kinds.length} 種類）`}</button>` : ""}
@@ -2304,6 +2307,33 @@ async function monitorBoard() {
   document.getElementById("mon-details").addEventListener("toggle", e => { state.monOpen = e.target.open; });
   document.getElementById("mon-all")?.addEventListener("click", () => { state.monAll = !state.monAll; monitorBoard(); });
 }
+// q215: hide alert kinds by their subject tag ([SYS-IF:ALERT] -> SYS-IF) or one by one; hidden ones are only counted
+function monTagChips(r) {
+  const tags = (r.tags || []).filter(t => t.kinds >= 2 || t.hidden).slice(0, 14);
+  if (!tags.length && !r.hidden) return "";
+  return `<div class="row" style="gap:4px;flex-wrap:wrap;margin:0 0 6px"><span class="cal-legend" style="margin:0">🏷 タグで隠す:</span>
+    ${tags.map(t => `<button class="btn btn-xs${t.hidden ? "" : " primary"}" data-montag="${esc(t.tag)}" data-hide="${t.hidden ? "0" : "1"}"
+      title="${t.hidden ? "押すと表示に戻す" : `[${esc(t.tag)}] の付いた ${t.kinds} 種類を隠す`}">${t.hidden ? "🙈 <s>" + esc(t.tag) + "</s>" : esc(t.tag)} <span class="muted">${t.kinds}</span></button>`).join("")}
+    ${r.hidden ? `<span class="cal-legend" style="margin:0 0 0 6px">非表示 ${r.hidden} 種類</span>` : ""}
+    ${(r.hidden_kinds || []).length ? `<details style="display:inline-block;margin-left:6px"><summary class="cal-legend" style="margin:0;cursor:pointer">個別に隠した ${r.hidden_kinds.length}</summary>
+      ${r.hidden_kinds.map(k => `<div class="cal-legend" style="margin:2px 0">${esc(k)} <button class="btn btn-xs" data-monunhide="${esc(k)}">↩ 戻す</button></div>`).join("")}</details>` : ""}</div>`;
+}
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-montag],[data-monhide],[data-monunhide],[data-monmemo]"); if (!t) return;
+  e.preventDefault();
+  try {
+    if (t.dataset.montag) await api("/api/mail/monitor/hide", { tag: t.dataset.montag, hide: t.dataset.hide === "1" });
+    else if (t.dataset.monhide) await api("/api/mail/monitor/hide", { kind: t.dataset.monhide, hide: true });
+    else if (t.dataset.monunhide) await api("/api/mail/monitor/hide", { kind: t.dataset.monunhide, hide: false });
+    else {
+      const text = (prompt(`判定メモ（${t.dataset.variant.trim() ? "このエラー文" : "この種類"}）: 原因・対応・無視してよいか など`, "") || "").trim();
+      if (!text) return;
+      await api("/api/mail/monitor/memo", { kind: t.dataset.monmemo, variant: t.dataset.variant.trim(), text });
+      toast("判定メモを残しました");
+    }
+    state.monOpen = true; monitorBoard();
+  } catch (er) { toast(er.message); }
+});
 document.addEventListener("change", e => { if (e.target.id === "olk-alerts") { state.showAlerts = e.target.checked; render(); } });
 document.addEventListener("click", e => {
   const f = e.target.closest("[data-mailfolder]");

@@ -4079,6 +4079,12 @@ class _Handler(BaseHTTPRequestHandler):
             from .work import mailtriage
             self._dispatch(lambda: mailtriage.decide_escalation(str(body.get("id", ""))[:12], str(body.get("decision", "")),
                                                                str(body.get("title", ""))[:200], str(body.get("due", ""))[:10]))
+        elif url.path == "/api/mail/monitor/hide":  # alert board: hide / show a tag (e.g. SYS-IF) or one kind
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.set_hidden(str(body.get("tag", ""))[:60], str(body.get("kind", ""))[:300], body.get("hide", True) is not False))
+        elif url.path == "/api/mail/monitor/memo":  # alert board: a judgement memo on a kind / one error text of it
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.kind_memo(str(body.get("kind", ""))[:300], str(body.get("text", ""))[:1000], str(body.get("variant", ""))[:500]))
         elif url.path == "/api/mail/memo":  # memo on a mail -> kept + 御用聞き shares it with every agent
             from .work import mailtriage
             self._dispatch(lambda: mailtriage.save_memo(str(body.get("id", ""))[:12], str(body.get("text", ""))[:4000]))
