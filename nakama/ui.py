@@ -4082,6 +4082,13 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/mail/monitor/hide":  # alert board: hide / show a tag (e.g. SYS-IF) or one kind
             from .work import mailtriage
             self._dispatch(lambda: mailtriage.set_hidden(str(body.get("tag", ""))[:60], str(body.get("kind", ""))[:300], body.get("hide", True) is not False))
+        elif url.path == "/api/mail/monitor/purge":  # alert board: bulk-delete old alerts (dry_run counts first)
+            from .work import mailtriage
+            tags = body.get("tags")
+            tags = [str(t)[:60] for t in tags][:100] if isinstance(tags, list) else None
+            self._dispatch(lambda: mailtriage.purge_alerts(max(1, min(3650, int(body.get("days") or 30))), tags,
+                                                          bool(body.get("untagged")), max(0, int(body.get("limit") or 0)),
+                                                          body.get("dry_run", True) is not False))
         elif url.path == "/api/mail/monitor/memo":  # alert board: a judgement memo on a kind / one error text of it
             from .work import mailtriage
             self._dispatch(lambda: mailtriage.kind_memo(str(body.get("kind", ""))[:300], str(body.get("text", ""))[:1000], str(body.get("variant", ""))[:500]))

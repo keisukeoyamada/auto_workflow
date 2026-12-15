@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import threading
 from datetime import datetime, timedelta
@@ -24,6 +25,8 @@ from pathlib import Path
 from typing import Any
 
 from ..config import WORKSPACE_DIR, load_fleet
+
+log = logging.getLogger(__name__)
 
 MAIL_DIR = WORKSPACE_DIR / "mail"
 INBOX = MAIL_DIR / "inbox"
@@ -566,6 +569,79 @@ def kind_memo(kind: str, text: str, variant: str = "") -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - the memo is kept on the kind anyway
         pass
     return {"kind": kind, "memos": row["memos"][-3:][::-1]}
+
+
+ALERT_TRASH = MAIL_DIR / "_deleted_alerts"  # purged alert files (kept on disk, out of the inbox)
+
+
+def _old_alerts(days: int, now: datetime | None = None) -> list[tuple[Path, dict[str, str], list[str]]]:
+    """Alert mails (status alert / monitor) dated more than `days` ago, oldest first, with their subject tags."""
+    cutoff = (now or datetime.now().astimezone()) - timedelta(days=days)
+    out = []
+    for p in INBOX.glob("M-*.md"):
+        meta, _ = read(p)
+        if meta.get("status") not in ("alert", "monitor"):
+            continue
+        try:
+            t = datetime.fromisoformat(meta.get("date", ""))
+        except ValueError:
+            continue
+        if t.tzinfo is None:
+            t = t.astimezone()
+        if t < cutoff:
+            out.append((p, meta, kind_tags(meta.get("kind", ""))))
+    out.sort(key=lambda x: x[1].get("date", ""))
+    return out
+
+
+def purge_alerts(days: int = 30, tags: list[str] | None = None, untagged: bool = False, limit: int = 0,
+                 dry_run: bool = True, outlook: bool = True, now: datetime | None = None, app=None) -> dict[str, Any]:
+    """Bulk-delete old alert mails: those older than `days`, carrying one of `tags` (or no tag, with `untagged`;
+    tags=None = every alert). dry_run only counts (with a per-tag breakdown for the picker).
+    Otherwise the mails are deleted in Outlook too (-> 削除済みアイテム), the files move to _deleted_alerts/ and
+    their occurrences leave the board. Kind summaries and judgement memos stay for the next alert of the kind."""
+    days = int(days)
+    if days < 1:
+        raise ValueError("日数は 1 以上で指定してください")
+    cands = _old_alerts(days, now)
+    by_tag: dict[str, int] = {}
+    no_tag = 0
+    for _, _, tg in cands:
+        for t in tg:
+            by_tag[t] = by_tag.get(t, 0) + 1
+        no_tag += not tg
+    want = set(tags or [])
+    sel = [c for c in cands if tags is None or want.intersection(c[2]) or (untagged and not c[2])]
+    if limit and int(limit) > 0:
+        sel = sel[:int(limit)]
+    res: dict[str, Any] = {"days": days, "count": len(sel), "kinds": len({c[1].get("kind", "") for c in sel}),
+                           "oldest": sel[0][1].get("date", "")[:10] if sel else "",
+                           "newest": sel[-1][1].get("date", "")[:10] if sel else "",
+                           "by_tag": [{"tag": t, "count": n} for t, n in sorted(by_tag.items(), key=lambda x: (-x[1], x[0]))],
+                           "untagged": no_tag, "all": len(cands)}
+    if dry_run or not sel:
+        return res
+    ol = {"deleted": [], "missing": []}
+    ol_mids = [c[1].get("id") or c[0].stem for c in sel if c[1].get("source") == "outlook"]
+    if outlook and ol_mids:
+        from . import outlookmail
+        try:
+            ol = outlookmail.delete_in_outlook(ol_mids, app=app)
+        except outlookmail.OutlookError as exc:  # Outlook closed: touch nothing, so both sides stay in step
+            raise ValueError(str(exc)) from exc
+    ALERT_TRASH.mkdir(parents=True, exist_ok=True)
+    gone = set()
+    for p, _, _ in sel:
+        p.replace(ALERT_TRASH / p.name)
+        gone.add(p.stem)
+    kinds = _kinds()
+    for row in kinds.values():
+        row["seen"] = [o for o in row.get("seen", []) if o[1] not in gone]
+    _save_kinds(kinds)
+    log.info("purged %d alert mails older than %d days (Outlook %d deleted, %d missing)",
+             len(gone), days, len(ol["deleted"]), len(ol["missing"]))
+    res.update(deleted=len(gone), outlook_deleted=len(ol["deleted"]), outlook_missing=len(ol["missing"]))
+    return res
 
 
 def monitor_board(now: datetime | None = None, hours: int = 24) -> dict[str, Any]:

@@ -439,6 +439,27 @@ def mark_in_outlook(mid: str, read: bool = False, add_category: str = "", remove
         return False
 
 
+def delete_in_outlook(mids: list[str], app=None) -> dict[str, list[str]]:
+    """Delete imported mails in Outlook (item.Delete -> 削除済みアイテム, so the owner can still restore them).
+    Mails Outlook no longer has (moved / already deleted) are listed in `missing`; the import map is kept so a mail
+    is never imported again. Raises OutlookError when Outlook is not running (nothing is deleted then)."""
+    by_mid = {m: eid for eid, m in _read_json(SEEN, {}).items()}
+    ns = (app or _app()).GetNamespace("MAPI")
+    done, missing = [], []
+    for mid in mids:
+        eid = by_mid.get(mid)
+        if not eid:
+            missing.append(mid)
+            continue
+        try:
+            ns.GetItemFromID(eid).Delete()
+            done.append(mid)
+        except Exception as exc:  # noqa: BLE001 - moved or deleted by hand already
+            log.info("Outlook delete of %s skipped: %s", mid, exc)
+            missing.append(mid)
+    return {"deleted": done, "missing": missing}
+
+
 def open_in_outlook(mid: str, reply: bool = False, body: str = "", app=None) -> dict[str, Any]:
     """Show the mail in Outlook, or a reply window with `body` put above the quoted original (not sent)."""
     eid = entry_id(mid)
