@@ -51,6 +51,28 @@ def test_wbs_detect_parse_and_write_back(tmp_path, monkeypatch):
 
 
 
+def test_wbs_copies_and_bkup_folders_are_listed_once(tmp_path, monkeypatch):
+    import shutil
+
+    f = tmp_path / "proj" / "a_WBS.xlsx"
+    f.parent.mkdir()
+    _make_wbs(f)
+    for d in ("proj/upload/sub", "proj/bkup", "other"):
+        (tmp_path / d).mkdir(parents=True)
+    shutil.copy2(f, tmp_path / "proj" / "upload" / "sub" / "a_WBS.xlsx")  # identical copy: hidden
+    shutil.copy2(f, tmp_path / "proj" / "bkup" / "a_WBS_old.xlsx")        # backup folder: skipped
+    g = tmp_path / "other" / "a_WBS.xlsx"                                 # same name, other content: kept
+    _make_wbs(g)
+    import openpyxl as ox
+    wb = ox.load_workbook(g)
+    wb.active.append(["2", "別案件"])
+    wb.save(g)
+    monkeypatch.setattr(wbs, "roots", lambda: [tmp_path])
+    monkeypatch.setattr(wbs, "STAGE_DIR", tmp_path / "stage")
+    monkeypatch.setattr(vault, "claude_roots", lambda: ([], []))
+    assert wbs.discover(refresh=True) == sorted([g, f])
+
+
 def test_wbs_staged_edits_then_flush(tmp_path, monkeypatch):
     (tmp_path / "proj").mkdir()
     f = tmp_path / "proj" / "x_WBS.xlsx"

@@ -25,7 +25,7 @@ from typing import Any
 from ..config import LOGS_DIR, load_fleet
 
 SKIP_NAME = re.compile(r"(bak|bkup|backup|archive|~\$)", re.I)
-SKIP_DIRS = {".obsidian", ".trash", ".git", "node_modules", "_backup", "backup"}
+SKIP_DIRS = {".obsidian", ".trash", ".git", "node_modules", "_backup", "backup", "bkup", "bak"}  # compared lower-case
 BACKUP_DIR = LOGS_DIR / "wbs-backup"
 COLS = {  # field -> header keywords (first match wins, normalised: no spaces / newlines)
     "no": ("WBS", "No", "番号"), "title": ("タスク", "作業", "項目"), "owner": ("担当",), "effort": ("工数",),
@@ -149,14 +149,38 @@ def _discover(limit: int) -> list[Path]:
     for root in roots():
         for dirpath, dirnames, filenames in os.walk(root):
             here = Path(dirpath)
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")
+            dirnames[:] = [d for d in dirnames if d.lower() not in SKIP_DIRS and not d.startswith(".")
                            and not any(here / d == l or l in (here / d).parents for l in locked)]
             for fn in filenames:
                 if fn.lower().endswith((".xlsx", ".xlsm")) and "wbs" in fn.lower() and not SKIP_NAME.search(fn):
                     found.append(here / fn)
                     if len(found) >= limit:
-                        return found
-    return sorted(set(found))
+                        return _drop_copies(found)
+    return _drop_copies(found)
+
+
+def _drop_copies(found: list[Path]) -> list[Path]:
+    """The same workbook copied elsewhere (e.g. a folder for uploading to SharePoint) is listed once: files with the
+    same name, size and content keep only the shallowest path. Same name but different content stays (another project)."""
+    groups: dict[tuple[str, int], list[Path]] = {}
+    for p in sorted(set(found)):
+        try:
+            groups.setdefault((p.name.lower(), p.stat().st_size), []).append(p)
+        except OSError:
+            continue
+    out: list[Path] = []
+    for same in groups.values():
+        if len(same) == 1:
+            out += same
+            continue
+        by_hash: dict[str, list[Path]] = {}
+        for p in same:
+            try:
+                by_hash.setdefault(hashlib.md5(p.read_bytes()).hexdigest(), []).append(p)
+            except OSError:
+                out.append(p)
+        out += [min(ps, key=lambda p: (len(p.parts), len(str(p)))) for ps in by_hash.values()]
+    return sorted(out)
 
 
 def _header(ws) -> tuple[int, dict[str, int]] | None:
