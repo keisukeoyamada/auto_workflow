@@ -98,7 +98,10 @@ EDITABLE_STATUS = {
     WORKSPACE_DIR / "action_items": {"open", "waiting", "done"},
     WORKSPACE_DIR / "requests": {"open", "done"},
     WORKSPACE_DIR / "memos": {"new", "triaged", "done", "archived"},
+    WORKSPACE_DIR / "mail" / "drafts": {"draft", "done", "closed"},  # 送った / 送らずクローズ / 下書きに戻す
 }
+DRAFT_CLOSED = {"done", "closed"}
+DRAFT_TRASH = WORKSPACE_DIR / "mail" / "drafts" / "_deleted"  # out of the list's glob; kept so a mistake can be undone
 MAX_LIST = 200
 MAX_FILE_BYTES = 512 * 1024
 
@@ -425,7 +428,7 @@ def overview(samples: bool = True) -> dict:
         "jobs": system_jobs(),
         "deploy": deploy_state(),
         "counts": {
-            "drafts": count("drafts"),
+            "drafts": sum(1 for i in _list_kind("drafts", samples) if i["meta"].get("status") not in DRAFT_CLOSED),
             "action_items_open": count("action_items", "open"),
             "requests_open": count("requests", "open"),
             **_inbox_counts(_list_kind("inbox", samples), datetime.now(tz)),
@@ -1985,7 +1988,7 @@ def _more_notices(add, today, samples: bool) -> None:
         if rows:
             add(kind, f"{label} {len(rows)} 件", key=f"{kind}-{iso}-{len(rows)}", when=iso, tab="tasks", group="タスク",
                 extra=[{"title": t["title"], "detail": t["due"], "link": t.get("link") or ""} for t in rows[:15]])
-    drafts = _list_kind("drafts", samples)
+    drafts = [d for d in _list_kind("drafts", samples) if d["meta"].get("status") not in DRAFT_CLOSED]
     if drafts:
         add("draft", f"レビュー待ちの下書き {len(drafts)} 件", key=f"drafts-{len(drafts)}-{max(d['mtime'] for d in drafts):.0f}",
             when=fmt_mtime(max(d["mtime"] for d in drafts)), tab="drafts", group="下書き・メモ",
@@ -2690,7 +2693,7 @@ def _queues(fleet, samples: bool = True) -> dict[str, int]:
         "sabaki": count("leads", lambda m: m.get("status") == "assigned" and m.get("owner") == fleet.owner.get("member_id")),
         "henji": count("inbox", lambda m: m.get("status") in INBOX_WAITING),
         "coordinator": count("requests", lambda m: m.get("status") == "open"),
-        "you_drafts": count("drafts", lambda m: True),
+        "you_drafts": count("drafts", lambda m: m.get("status") not in DRAFT_CLOSED),
         "you_actions": count("action_items", lambda m: m.get("status") == "open"),
     }
     spec = fleet.agents.get("kintai")
@@ -2784,6 +2787,34 @@ def set_status(rel: str, status: str) -> None:
     else:
         head = f"status: {status}\n{head}"
     path.write_text(m.group(1) + head + m.group(3) + text[m.end():], encoding="utf-8")
+
+
+def draft_close(rel: str, status: str) -> dict[str, Any]:
+    """送った (done) / 送らずクローズ (closed) / 下書きに戻す (draft) on a mail draft. The mail it answers
+    (in_reply_to: M-...) follows: 送った -> 返信した, 送らずクローズ -> 返信不要, so it leaves 要対応 too."""
+    set_status(rel, status)
+    path = _safe_path(rel)
+    m = re.search(r"^in_reply_to:\s*\"?(M-\d+)", path.read_text(encoding="utf-8"), re.M)
+    mail = ""
+    if m and status in DRAFT_CLOSED:
+        from .work import mailtriage
+        try:
+            mailtriage.set_judgement(m.group(1), "done" if status == "done" else "skipped")
+            mail = m.group(1)
+        except (OSError, ValueError, KeyError) as exc:  # the mail may be gone (pruned); the draft is closed anyway
+            log.info("draft %s: mail %s not updated: %s", rel, m.group(1), exc)
+    return {"ok": True, "status": status, "mail": mail}
+
+
+def draft_delete(rel: str) -> dict[str, Any]:
+    """Move one draft to drafts/_deleted/ (not listed any more; restore by moving the file back)."""
+    path = _safe_path(rel)
+    if path.parent != KINDS["drafts"][0].resolve() or path.suffix != ".md" or not path.is_file():
+        raise PermissionError(f"not a draft: {rel}")
+    DRAFT_TRASH.mkdir(parents=True, exist_ok=True)
+    target = DRAFT_TRASH / f"{datetime.now():%Y%m%d-%H%M%S}_{path.name}"
+    path.replace(target)
+    return {"ok": True, "moved_to": str(target.relative_to(ROOT)).replace("\\", "/")}
 
 
 ANSWER_MAX = 1000
@@ -4394,9 +4425,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: set_answer(str(body.get("path", "")), str(body.get("answer", ""))))
         elif url.path == "/api/status":
             def update():
+                if "/mail/drafts/" in str(body.get("path", "")).replace("\\", "/"):
+                    return draft_close(str(body.get("path", "")), str(body.get("status", "")))
                 set_status(str(body.get("path", "")), str(body.get("status", "")))
                 return {"ok": True}
             self._dispatch(update)
+        elif url.path == "/api/drafts/delete":  # 下書き削除 (moved to drafts/_deleted/)
+            self._dispatch(lambda: draft_delete(str(body.get("path", ""))))
         else:
             self._send(404, {"error": "not found"})
 

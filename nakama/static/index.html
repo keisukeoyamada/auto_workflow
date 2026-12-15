@@ -2437,6 +2437,13 @@ document.addEventListener("click", async e => {
   catch (er) { toast(er.message); }
   if (state.tab === "inbox") render();
 });
+document.addEventListener("click", async e => {
+  if (e.target.id !== "draft-del") return;
+  const path = document.getElementById("viewer").dataset.path;
+  if (!confirm("この下書きを削除しますか？（drafts/_deleted/ に移すだけなので、ファイルを戻せば復活します）")) return;
+  try { await api("/api/drafts/delete", { path }); toast("下書きを削除しました"); state.selected[state.tab] = ""; state.listCache = {}; await refreshOverview(); render(); }
+  catch (er) { toast(er.message); }
+});
 async function openFile(path) {
   state.selected[state.tab] = path;
   document.querySelectorAll(".list .item").forEach(el => el.classList.toggle("active", el.dataset.path === path));
@@ -2444,7 +2451,14 @@ async function openFile(path) {
   try {
     const f = await api("/api/file?path=" + encodeURIComponent(path));
     const [fm, body] = path.endsWith(".json") ? ["", "```\n" + f.content + "\n```"] : splitFrontMatter(f.content);
-    const statusBtns = f.editable_status.map(s => `<button class="btn${path.includes("/mail/inbox/") && s === "new" ? " primary" : ""}" data-status="${esc(s)}">${esc((path.includes("/mail/inbox/") && MAIL_STATUS_BTN[s]) || s + " にする")}</button>`).join("");
+    // q214: a mail draft is closed from here (送った / 送らずクローズ, the mail it answers follows) or deleted
+    const isDraft = path.includes("/mail/drafts/"), dst = ((fm.match(/^status:[ \t]*(.*)$/m) || [])[1] || "").trim();
+    const statusBtns = isDraft
+      ? (DONE_STATUS.has(dst) ? `<span class="pill done">${dst === "done" ? "送信済み" : "クローズ"}</span><button class="btn" data-status="draft">↩ 下書きに戻す</button>`
+          : `<button class="btn" data-status="done" title="送った。返信元のメールも「返信済み」になり要対応から消えます">✓ 送った（クローズ）</button>
+             <button class="btn" data-status="closed" title="送らずに閉じる。返信元のメールは「返信不要」になります">送らずクローズ</button>`)
+        + `<button class="btn" id="draft-del" title="下書きを削除（workspace/mail/drafts/_deleted/ に移すので戻せます）">🗑 削除</button>`
+      : f.editable_status.map(s => `<button class="btn${path.includes("/mail/inbox/") && s === "new" ? " primary" : ""}" data-status="${esc(s)}">${esc((path.includes("/mail/inbox/") && MAIL_STATUS_BTN[s]) || s + " にする")}</button>`).join("");
     const assistBtn = path.includes("/action_items/") ? '<button class="btn" data-assist="action">🤖 相談</button>' : "";
     let copyBtn = path.includes("/mail/drafts/") ? '<button class="btn primary" id="copy">本文をコピー（要約を除く）</button>' : "";
     if (path.includes("/attendance/outbox/")) {
@@ -8644,7 +8658,10 @@ document.addEventListener("click", async ev => {
   }
   if (t.dataset.status) {
     const path = document.getElementById("viewer").dataset.path;
-    try { await api("/api/status", { path, status: t.dataset.status }); toast(`status: ${t.dataset.status}`); await refreshOverview(); render(); }
+    const DRAFT_TOAST = { done: "送ったのでクローズしました", closed: "送らずにクローズしました", draft: "下書きに戻しました" };
+    try { const r = await api("/api/status", { path, status: t.dataset.status });
+          toast(path.includes("/mail/drafts/") ? DRAFT_TOAST[t.dataset.status] + (r.mail ? `（${r.mail} も更新）` : "") : `status: ${t.dataset.status}`);
+          state.listCache = {}; await refreshOverview(); render(); }
     catch (e) { toast(e.message); }
     return;
   }
