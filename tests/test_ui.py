@@ -38,6 +38,33 @@ def test_set_status_only_on_allowed_folders(tmp_path, monkeypatch):
         ui.set_status("knowledge/rulebook.md", "done")
 
 
+def test_draft_close_follows_the_mail_and_delete_moves_it(monkeypatch):
+    folder = WORKSPACE_DIR / "mail" / "drafts"
+    folder.mkdir(parents=True, exist_ok=True)
+    item = folder / "zz-test-draft.md"
+    item.write_text('---\nid: D-ZZ\nin_reply_to: M-99999\nsubject: "RE: x"\n---\nbody\n', encoding="utf-8")
+    judged = []
+    from nakama.work import mailtriage
+    monkeypatch.setattr(mailtriage, "set_judgement", lambda mid, st: judged.append((mid, st)))
+    rel = "workspace/mail/drafts/zz-test-draft.md"
+    moved = None
+    try:
+        assert ui.draft_close(rel, "done")["mail"] == "M-99999"
+        assert "status: done" in item.read_text(encoding="utf-8") and judged == [("M-99999", "done")]
+        ui.draft_close(rel, "closed")
+        assert judged[-1] == ("M-99999", "skipped")
+        ui.draft_close(rel, "draft")
+        assert len(judged) == 2  # reopening does not touch the mail
+        moved = ui.ROOT / ui.draft_delete(rel)["moved_to"]
+        assert moved.is_file() and not item.exists()
+        with pytest.raises(PermissionError):
+            ui.draft_delete("workspace/action_items/whatever.md")
+    finally:
+        item.unlink(missing_ok=True)
+        if moved:
+            moved.unlink(missing_ok=True)
+
+
 @pytest.fixture()
 def server():
     srv = ui.make_server("127.0.0.1", 0)  # port 0 = pick a free port

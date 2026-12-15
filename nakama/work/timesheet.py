@@ -258,8 +258,8 @@ def import_from_reader(period: str = "", run: Callable[..., Any] | None = None) 
         cmd = [str(c) for c in r["command"]] + ["--period", end.isoformat()]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console window on Windows (the browser still shows)
         try:
-            proc = (run or subprocess.run)(cmd, capture_output=True, timeout=int(_num(r.get("timeout_sec"), 300)),
-                                           creationflags=flags)
+            proc = (run or subprocess.run)(cmd, capture_output=True, stdin=subprocess.DEVNULL,  # no console: see __main__
+                                           timeout=int(_num(r.get("timeout_sec"), 300)), creationflags=flags)
         except FileNotFoundError as exc:
             raise ValueError(f"読み取りコマンドが見つかりません: {cmd[0]}") from exc
         except subprocess.TimeoutExpired as exc:

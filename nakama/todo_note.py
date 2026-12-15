@@ -12,6 +12,7 @@ in logs/note-backup/ and replaces the file atomically. Configure in fleet.yaml:
   todo_note:
     path: "C:/path/to/vault/todo.md"
     add_section: "ASAP"        # where new items go
+    add_due: next_business_day # new items get "📅 <next business day>" unless they carry a date; "off" to stop
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import hashlib
 import re
 import shutil
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -146,7 +147,22 @@ def set_done(line_no: int, raw: str, done: bool) -> dict[str, Any]:
     return {"line": i, "changed": True, "raw": lines[i]}
 
 
-def add_item(text: str, section: str | None = None, star: bool = False) -> dict[str, Any]:
+def default_due(today: date | None = None) -> str:
+    """The date a new item gets when none is given: the next business day (holidays.json), adjusted later by hand."""
+    if str(config().get("add_due") or "next_business_day").lower() in ("off", "none", "false", ""):
+        return ""
+    from .bizdays import is_business_day
+
+    d = (today or date.today()) + timedelta(days=1)
+    for _ in range(30):
+        if is_business_day(d):
+            break
+        d += timedelta(days=1)
+    return d.isoformat()
+
+
+def add_item(text: str, section: str | None = None, star: bool = False, due: str | None = None) -> dict[str, Any]:
+    """due: "YYYY-MM-DD", "" for none, or None for default_due() (unless the text already has a 📅 date)."""
     text = " ".join(text.split())
     if not text:
         raise NoteError("内容が空です")
@@ -158,7 +174,11 @@ def add_item(text: str, section: str | None = None, star: bool = False) -> dict[
     section = section or str(config().get("add_section") or "")
     body, nl = _read(path)
     lines = body.splitlines()
-    new_line = ("★" if star else "") + "□" + text
+    if due is None:
+        due = "" if DUE_RE.search(text) else default_due()
+    elif due:
+        datetime.strptime(due, "%Y-%m-%d")
+    new_line = ("★" if star else "") + "□" + text + (f" 📅 {due}" if due else "")
     start = next((i for i, l in enumerate(lines) if (h := HEADING_RE.match(l)) and h.group(2).strip() == section), None) \
         if section else None
     if start is None:  # no such section: put it on top, under the first heading if any

@@ -32,6 +32,8 @@ FEEDBACK = MAIL_DIR / "feedback.jsonl"
 LEARNED = MAIL_DIR / "learned.md"
 LEARN_STATE = MAIL_DIR / "learned_state.json"  # how many feedback events the rules already include
 MONITOR = MAIL_DIR / "monitor_kinds.json"      # alert kind -> summary, occurrences, memos
+MONITOR_HIDDEN = MAIL_DIR / "monitor_hidden.json"  # {"tags": [...], "kinds": [...]} left off the alert board
+TAG_RE = re.compile(r"^\s*(?:\[([^\]]{1,40})\]|【([^】]{1,40})】)")
 BURST = 5            # this many of one kind within an hour = a burst (highlighted)
 KIND_SUMMARIES = 15  # Claude summaries of new alert kinds per run (the first import can bring dozens of kinds)
 DEFAULT_MODEL = "claude-opus-5-5"  # Work: Opus by default
@@ -508,8 +510,71 @@ def _backfill_variants(kinds: dict[str, Any], alert_variant) -> int:
     return n
 
 
+def kind_tags(kind: str) -> list[str]:
+    """The bracket tags a kind starts with: "[SYS-IF:ALERT][WARN]..." -> ["SYS-IF", "WARN"] (":ALERT" etc. dropped,
+    so an alert and its recovery share the system tag). Numbers were already replaced by # in the kind."""
+    tags, rest = [], kind
+    while (m := TAG_RE.match(rest)):
+        tag = (m.group(1) or m.group(2) or "").split(":")[0].strip()
+        if tag and tag not in tags:
+            tags.append(tag)
+        rest = rest[m.end():]
+    return tags
+
+
+def _hidden() -> dict[str, list[str]]:
+    try:
+        d = json.loads(MONITOR_HIDDEN.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    return {"tags": [str(x) for x in d.get("tags") or []], "kinds": [str(x) for x in d.get("kinds") or []]}
+
+
+def set_hidden(tag: str = "", kind: str = "", hide: bool = True) -> dict[str, list[str]]:
+    """Hide / show one tag (every kind carrying it) or one kind on the alert board. Mail is not touched."""
+    if not tag and not kind:
+        raise ValueError("tag か kind を指定してください")
+    d = _hidden()
+    for key, val in (("tags", tag), ("kinds", kind)):
+        if not val:
+            continue
+        if hide and val not in d[key]:
+            d[key].append(val)
+        elif not hide and val in d[key]:
+            d[key].remove(val)
+    MAIL_DIR.mkdir(parents=True, exist_ok=True)
+    MONITOR_HIDDEN.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    return d
+
+
+def kind_memo(kind: str, text: str, variant: str = "") -> dict[str, Any]:
+    """A judgement memo on an alert kind (or one error text of it), e.g. "これは夜間バッチの既知事象。翌朝の再実行で解消".
+    Shown on the board and on every mail of the kind; it also goes into the summary prompt of the kind."""
+    text = " ".join(str(text or "").split())[:1000]
+    if not text:
+        raise ValueError("メモが空です")
+    kinds = _kinds()
+    row = kinds.get(kind)
+    if row is None:
+        raise ValueError("そのアラートの種類が見つかりません")
+    row.setdefault("memos", []).append({"at": datetime.now().isoformat(timespec="minutes"), "mid": "", "text": text,
+                                        "variant": variant})
+    _save_kinds(kinds)
+    try:
+        from .. import goyoukiki
+        goyoukiki.hear(text, f"監視アラート「{kind[:40]}」", f"アラートの種類: {kind}\n本文のパターン: {variant}")
+    except Exception:  # noqa: BLE001 - the memo is kept on the kind anyway
+        pass
+    return {"kind": kind, "memos": row["memos"][-3:][::-1]}
+
+
 def monitor_board(now: datetime | None = None, hours: int = 24) -> dict[str, Any]:
-    """Kinds seen in the last `hours`: count per hour (oldest -> newest), bursts, latest memos."""
+    """Kinds seen in the last `hours`: count per hour (oldest -> newest), bursts, latest memos.
+    Kinds whose tag or name is hidden (set_hidden) are counted in `tags` / `hidden` but not listed."""
+    hid = _hidden()
+    hidden_tags, hidden_kinds = set(hid["tags"]), set(hid["kinds"])
+    tag_count: dict[str, list[int]] = {}
+    hidden_rows = 0
     now = now or datetime.now().astimezone()
     start = (now - timedelta(hours=hours - 1)).replace(minute=0, second=0, microsecond=0)
     rows = []
@@ -542,11 +607,24 @@ def monitor_board(now: datetime | None = None, hours: int = 24) -> dict[str, Any
         vlist = sorted(variants.values(), key=lambda v: (-v["recent"], -v["total"]))
         if len(vlist) == 1 and not vlist[0]["text"]:
             vlist = []
-        rows.append({"kind": k, "summary": row.get("summary", ""), "folder": row.get("folder", ""), "hours": per,
+        for v in vlist:  # memos written on this error text (from a mail of it, or on the board)
+            v["memos"] = [m for m in row.get("memos", []) if m.get("variant") == v["text"]][-2:][::-1]
+        tags = kind_tags(k)
+        for t in tags:
+            c = tag_count.setdefault(t, [0, 0])
+            c[0] += 1
+            c[1] += sum(per)
+        if k in hidden_kinds or hidden_tags.intersection(tags):
+            hidden_rows += 1
+            continue
+        rows.append({"kind": k, "tags": tags, "summary": row.get("summary", ""), "folder": row.get("folder", ""), "hours": per,
                      "recent": sum(per), "total": total, "last": last, "last_id": last_id,
                      "burst": max(per) >= BURST, "memos": row.get("memos", [])[-3:][::-1], "variants": vlist})
     rows.sort(key=lambda r: (not r["burst"], -r["recent"]))
-    return {"start": start.isoformat(timespec="minutes"), "hours": hours, "kinds": rows}
+    tags = [{"tag": t, "kinds": c[0], "recent": c[1], "hidden": t in hidden_tags}
+            for t, c in sorted(tag_count.items(), key=lambda x: (-x[1][0], x[0]))]
+    return {"start": start.isoformat(timespec="minutes"), "hours": hours, "kinds": rows, "tags": tags,
+            "hidden": hidden_rows, "hidden_kinds": sorted(hidden_kinds)}
 
 
 def pending() -> list[Path]:

@@ -14,7 +14,7 @@ from nakama.work import outlookmail as om
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     for mod, names in ((mt, {"MAIL_DIR": "", "INBOX": "inbox", "DRAFTS": "drafts", "FEEDBACK": "feedback.jsonl",
-                             "LEARNED": "learned.md", "LEARN_STATE": "learned_state.json", "MONITOR": "kinds.json",
+                             "LEARNED": "learned.md", "LEARN_STATE": "learned_state.json", "MONITOR": "kinds.json", "MONITOR_HIDDEN": "hidden.json",
                              "ACTION_ITEMS": "action_items", "ESC_DIR": "escalations"}),
                        (om, {"INBOX": "inbox", "SEEN": "seen.json", "STATUS": "status.json"}),
                        (goyoukiki, {"DIR": "gy", "NOTES": "gy/notes.jsonl", "SHARED": "gy/shared.md"})):
@@ -95,6 +95,32 @@ def test_alert_kinds_counts_and_memos(ws, monkeypatch):
     d = mt.save_memo(ids[0], "DB のディスク逼迫が原因。再実行で解消")
     assert d["same_kind"]["memos"][0]["text"].startswith("DB のディスク逼迫")
     assert "DB のディスク逼迫" in goyoukiki.shared_block()  # shared with every agent at once
+
+
+def test_alert_tags_hide_kinds_and_board_memos(ws, monkeypatch):
+    monkeypatch.setattr(goyoukiki.threading, "Thread", lambda target, **k: SimpleNamespace(start=target))
+    assert mt.kind_tags("[SYS-IF:ALERT][WARN][batch#]Disk I/O") == ["SYS-IF", "WARN", "batch#"]
+    assert mt.kind_tags("【障害検知連絡】x") == ["障害検知連絡"] and mt.kind_tags("no tag") == []
+    for i, subj in enumerate(["[SYS-IF:ALERT][WARN]Disk full on 1", "[SYS-IF][RECOVERY]Disk full on 1", "[OTHER:ALERT]Job failed 3"]):
+        put(f"t{i}", subj, folder="受信トレイ/監視", status="monitor", kind=om.alert_kind(subj), date=f"2026-12-07T10:0{i}:00+09:00")
+    mt.triage(ask=lambda p, s: json.dumps({"summary": "s"}))
+    at = datetime(2026, 12, 7, 11, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+    b = mt.monitor_board(at)
+    assert len(b["kinds"]) == 3 and next(t for t in b["tags"] if t["tag"] == "SYS-IF")["kinds"] == 2
+    mt.set_hidden(tag="SYS-IF")
+    b = mt.monitor_board(at)
+    assert [k["kind"] for k in b["kinds"]] == [om.alert_kind("[OTHER:ALERT]Job failed 3")] and b["hidden"] == 2
+    other = b["kinds"][0]["kind"]
+    mt.set_hidden(kind=other)
+    assert mt.monitor_board(at)["kinds"] == [] and mt.monitor_board(at)["hidden_kinds"] == [other]
+    mt.set_hidden(tag="SYS-IF", hide=False)
+    mt.set_hidden(kind=other, hide=False)
+    assert len(mt.monitor_board(at)["kinds"]) == 3
+    r = mt.kind_memo(other, "夜間バッチの既知事象。翌朝の再実行で解消")
+    assert r["memos"][0]["text"].startswith("夜間バッチ")
+    assert next(k for k in mt.monitor_board(at)["kinds"] if k["kind"] == other)["memos"][0]["text"].startswith("夜間バッチ")
+    with pytest.raises(ValueError):
+        mt.kind_memo("no such kind", "x")
 
 
 def test_goyoukiki_digest_shares_files_devreq_and_rule(ws, monkeypatch):
