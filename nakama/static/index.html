@@ -2360,9 +2360,15 @@ document.addEventListener("click", async e => {
   const s = monPurgeSel();
   if (!s.tags.length && !s.kinds.length && !s.untagged && !s.keyword) { toast("消すタグ・件名・言葉を 1 つ以上選んでください"); return; }
   try {
-    const p = await api("/api/mail/monitor/purge", { ...s, dry_run: true });
+    let p = await api("/api/mail/monitor/purge", { ...s, dry_run: true });
+    if (!p.count && s.days > 0) {  // nothing that old yet: offer the same picks over every date
+      const all = await api("/api/mail/monitor/purge", { ...s, days: 0, dry_run: true });
+      if (!all.count) { toast("条件に合うメールはありません"); return; }
+      if (!confirm(`${s.days} 日より前には当てはまるメールがありません（取り込みが最近のため）。\n全期間なら ${all.count} 件（${all.oldest}〜${all.newest}）あります。全期間で消す確認に進みますか？`)) return;
+      s.days = 0; p = all;
+    }
     if (!p.count) { toast("条件に合うメールはありません"); return; }
-    if (!confirm(`${s.days} 日より前の監視メール ${p.count} 件（${p.kinds} 種類・${p.oldest}〜${p.newest}）を消します。\n` +
+    if (!confirm(`${s.days ? s.days + " 日より前の" : "全期間の"}監視メール ${p.count} 件（${p.kinds} 種類・${p.oldest}〜${p.newest}）を消します。\n` +
       `条件: ${[...s.tags.map(t => "[" + t + "]"), ...(s.untagged ? ["タグなし全部"] : []), ...s.kinds.map(x => x.slice(0, 40)), ...(s.keyword ? [`件名に「${s.keyword}」`] : [])].join(" / ")}\n\nOutlook でも削除します（削除済みアイテムに移るので、そこから戻せます）。よいですか？`)) return;
     e.target.disabled = true; e.target.textContent = "消しています…";
     const r = await api("/api/mail/monitor/purge", { ...s, dry_run: false });
