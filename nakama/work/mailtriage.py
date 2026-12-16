@@ -680,15 +680,22 @@ def purge_alerts(days: int = 30, tags: list[str] | None = None, untagged: bool =
     return res
 
 
-def monitor_board(now: datetime | None = None, hours: int = 24) -> dict[str, Any]:
-    """Kinds seen in the last `hours`: count per hour (oldest -> newest), bursts, latest memos.
+def monitor_board(now: datetime | None = None, hours: int = 24, unit: str = "hour") -> dict[str, Any]:
+    """Kinds seen in the last `hours` slots: count per slot (oldest -> newest), bursts, latest memos.
+    unit "hour" = one slot per hour; "day" = one slot per calendar day (then `hours` is the number of days).
+    `totals` sums the listed kinds per slot (the chart above the table).
     Kinds whose tag or name is hidden (set_hidden) are counted in `tags` / `hidden` but not listed."""
+    day = unit == "day"
     hid = _hidden()
     hidden_tags, hidden_kinds = set(hid["tags"]), set(hid["kinds"])
     tag_count: dict[str, list[int]] = {}
     hidden_rows = 0
     now = now or datetime.now().astimezone()
-    start = (now - timedelta(hours=hours - 1)).replace(minute=0, second=0, microsecond=0)
+    if day:
+        start = (now - timedelta(days=hours - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        start = (now - timedelta(hours=hours - 1)).replace(minute=0, second=0, microsecond=0)
+    step = 86400 if day else 3600
     rows = []
     for k, row in _kinds().items():
         per = [0] * hours
@@ -708,7 +715,7 @@ def monitor_board(now: datetime | None = None, hours: int = 24) -> dict[str, Any
             if at > v["last"]:
                 v["last"], v["last_id"] = at, mid
             if t >= start:
-                slot = min(hours - 1, int((t - start).total_seconds() // 3600))
+                slot = min(hours - 1, int((t - start).total_seconds() // step))
                 per[slot] += 1
                 v["hours"][slot] += 1
         if not sum(per):
@@ -731,12 +738,15 @@ def monitor_board(now: datetime | None = None, hours: int = 24) -> dict[str, Any
             continue
         rows.append({"kind": k, "tags": tags, "summary": row.get("summary", ""), "folder": row.get("folder", ""), "hours": per,
                      "recent": sum(per), "total": total, "last": last, "last_id": last_id,
-                     "burst": max(per) >= BURST, "memos": row.get("memos", [])[-3:][::-1], "variants": vlist})
+                     "burst": max(per) >= (BURST * 4 if day else BURST), "memos": row.get("memos", [])[-3:][::-1], "variants": vlist})
     rows.sort(key=lambda r: (not r["burst"], -r["recent"]))
+    for t in hidden_tags - set(tag_count):  # hidden but quiet in this window: still listed, so it can be shown again
+        tag_count[t] = [0, 0]
     tags = [{"tag": t, "kinds": c[0], "recent": c[1], "hidden": t in hidden_tags}
-            for t, c in sorted(tag_count.items(), key=lambda x: (-x[1][0], x[0]))]
-    return {"start": start.isoformat(timespec="minutes"), "hours": hours, "kinds": rows, "tags": tags,
-            "hidden": hidden_rows, "hidden_kinds": sorted(hidden_kinds)}
+            for t, c in sorted(tag_count.items(), key=lambda x: (-x[1][1], -x[1][0], x[0]))]
+    totals = [sum(r["hours"][i] for r in rows) for i in range(hours)]
+    return {"start": start.isoformat(timespec="minutes"), "hours": hours, "unit": "day" if day else "hour", "kinds": rows,
+            "tags": tags, "totals": totals, "hidden": hidden_rows, "hidden_kinds": sorted(hidden_kinds)}
 
 
 def pending() -> list[Path]:

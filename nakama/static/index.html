@@ -96,7 +96,14 @@ __NAKAMA_ICON_HEAD__
   .mon-c.l1 { background: var(--mon1); } .mon-c.l2 { background: var(--mon2); } .mon-c.l3 { background: var(--mon3); } .mon-c.l4 { background: var(--mon4); }
   .mon-t td { vertical-align: top; } .mon-burst td { background: var(--accent-soft); }
   .mon-t a { color: var(--text); font-weight: 600; text-decoration: none; } .mon-t a:hover { color: var(--accent); text-decoration: underline; }
-  .mon-sum { color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.5; }
+  .mon-sum { color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+  .mon-sum.open { display: block; }
+  .mon-chart { display: flex; align-items: flex-end; gap: 3px; padding: 6px 4px 2px; margin: 4px 0 6px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .mon-bar { display: flex; flex-direction: column; align-items: center; min-width: 26px; flex: 1; }
+  .mon-bar i { display: block; width: 70%; min-height: 1px; background: var(--accent); border-radius: 2px 2px 0 0; opacity: .75; }
+  .mon-bar.we i { opacity: .4; } .mon-bar .n { font-size: 10px; color: var(--muted); } .mon-bar .x { font-size: 10px; color: var(--muted); white-space: nowrap; height: 14px; }
+  .mon-chart-sum { font-size: 11px; color: var(--muted); padding-left: 8px; white-space: nowrap; align-self: center; }
+  .mon-tag { font-size: 12px; white-space: nowrap; cursor: pointer; } .mon-tag.off { opacity: .5; text-decoration: line-through; }
   details.mon > summary { cursor: pointer; font-weight: 600; }
   .fc-log { max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px;
             background: var(--bg); border-radius: 10px; }
@@ -2272,34 +2279,45 @@ async function mailPanel(mid, given) {
 }
 async function monitorBoard() {
   const box = document.getElementById("olk-mon"); if (!box) return;
-  let r; try { r = await api("/api/mail/monitor?hours=24"); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  if (!r.kinds.length && !r.hidden) { box.innerHTML = '<div class="cal-legend" style="margin:0">監視メール: 過去 24 時間はありません</div>' + monPurgeHtml(); return; }
+  const day = state.monUnit === "day";
+  let r; try { r = await api(day ? "/api/mail/monitor?unit=day&days=14" : "/api/mail/monitor?hours=24"); }
+  catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const span = day ? "14 日" : "24 時間";
+  if (!r.kinds.length && !r.hidden) { box.innerHTML = `<div class="cal-legend" style="margin:0">監視メール: 過去 ${span}はありません</div>` + monPurgeHtml(); return; }
+  // slot i -> label: "16時" / "12/3(水)"
+  const t0 = new Date(r.start);
+  const slotDate = i => new Date(t0.getTime() + i * (day ? 86400000 : 3600000));
+  const label = i => { const d = slotDate(i); return day ? `${d.getMonth() + 1}/${d.getDate()}(${"日月火水木金土"[d.getDay()]})` : `${d.getHours()}時`; };
   const maxv = Math.max(1, ...r.kinds.flatMap(k => k.hours));
-  const h0 = new Date(r.start).getHours();
-  // 0 = empty, 1..4 = share of the busiest hour (discrete steps read better than opacity)
-  const level = v => v ? Math.min(4, Math.ceil(4 * v / maxv)) : 0;
-  const cells = k => k.hours.map((v, i) => `<span class="mon-c${level(v) ? " l" + level(v) : ""}" title="${(h0 + i) % 24}時台 ${v} 件"></span>`).join("");
-  // Bursts first, then the busiest in the last 24h; only the top 10 unless 全部見る
+  const level = v => v ? Math.min(4, Math.ceil(4 * v / maxv)) : 0;  // discrete steps read better than opacity
+  const cells = k => k.hours.map((v, i) => `<span class="mon-c${level(v) ? " l" + level(v) : ""}" title="${label(i)} ${v} 件"></span>`).join("");
   const kinds = [...r.kinds].sort((a, b) => (b.burst - a.burst) || (b.recent - a.recent) || (b.total - a.total));
   const shown = state.monAll ? kinds : kinds.slice(0, 10);
   const recent = kinds.reduce((n, k) => n + k.recent, 0), bursts = kinds.filter(k => k.burst).length;
   box.innerHTML = `<details class="mon" id="mon-details" ${state.monOpen ? "open" : ""}>
-    <summary>🚨 監視メール 24 時間で ${recent} 件・${kinds.length} 種類${bursts ? `・🔥 急増 ${bursts}` : ""}</summary>
-    <div class="cal-legend" style="margin:6px 0 4px">1 行 = 1 種類（件名から数字・ID を除いて同じになるアラートをまとめたもの。1 通ずつではありません）。件名を押すと最新の 1 通が開きます。1 通ずつ見たいときは下の「監視メールも一覧に出す」。<br>1 マス = 1 時間（左が古い）。色が濃いほど件数が多い。🔥 = 24 時間で 5 件以上。🙈 = この種類を隠す・📝 = 判定メモ（次からの要約と、同じ種類のメールに出ます）</div>
+    <summary>🚨 監視メール ${span}で ${recent} 件・${kinds.length} 種類${bursts ? `・🔥 急増 ${bursts}` : ""}</summary>
+    <div class="row" style="gap:6px;margin:8px 0 4px;align-items:center">
+      <button class="btn btn-xs${day ? "" : " primary"}" data-monunit="hour">⏱ 時間ごと（24 時間）</button>
+      <button class="btn btn-xs${day ? " primary" : ""}" data-monunit="day">📅 日ごと（14 日）</button>
+      <span class="cal-legend" style="margin:0">1 行 = 1 種類（件名から数字・ID を除いて同じになるアラートのまとめ）。件名を押すと最新の 1 通。1 通ずつ見るなら下の「監視メールも一覧に出す」</span></div>
+    ${monChart(r.totals || [], label, day)}
     ${monTagChips(r)}
-    <div class="tablewrap"><table class="mon-t"><tr><th>種類（件名から数字・ID を除いたもの）</th><th>24h</th><th>時間ごと</th><th>過去のメモ</th></tr>
+    <div class="tablewrap"><table class="mon-t"><tr><th>種類</th><th style="text-align:right">${span}<div class="muted" style="font-weight:400">累計</div></th>
+      <th>${day ? "日ごと" : "時間ごと"}<div class="muted" style="font-weight:400">${label(0)} → ${label(r.hours - 1)}</div></th><th>判定メモ</th></tr>
     ${shown.map(k => {
       const vs = k.variants || [], split = vs.length > 1;
       const tools = (variant = "") => `<span style="white-space:nowrap;margin-left:4px">${variant ? "" : `<button class="ok-btn" data-monhide="${esc(k.kind)}" title="この種類を一覧から隠す（あとで戻せます）" style="border:0;padding:0 2px">🙈</button>`}<button class="ok-btn" data-monmemo="${esc(k.kind)}" data-variant="${esc(variant)}" title="判定メモを書く（原因・対応・無視してよいか）" style="border:0;padding:0 2px">📝</button></span>`;
       const head = `<tr${k.burst ? ' class="mon-burst"' : ""}><td><a href="#" data-mailopen="${esc(k.last_id)}">${k.burst ? "🔥 " : ""}${esc(k.kind)}</a>${tools()}
         ${vs.length === 1 ? `<div class="mon-body">本文: ${esc(vs[0].text)}</div>` : ""}
-        ${split ? `<div class="cal-legend" style="margin:2px 0 0">本文で ${vs.length} パターンに分かれます ↓</div>` : ""}
-        ${k.summary ? `<div class="mon-sum">${esc(k.summary)}</div>` : ""}</td>
-      <td style="text-align:right">${k.recent}<div class="muted" style="font-size:11px">累計 ${k.total}</div></td><td style="white-space:nowrap">${cells(k)}</td>
-      <td style="font-size:12px">${k.memos.map(x => `・${esc(x.text)}`).join("<br>") || '<span class="muted">なし</span>'}</td></tr>`;
-      const sub = split ? vs.map(v => `<tr class="mon-var"><td>└ <a href="#" data-mailopen="${esc(v.last_id)}">${esc(v.text || "（本文から読み取れない）")}</a>${tools(v.text || " ")}</td>
+        ${k.summary ? `<div class="mon-sum" title="押すと全文">${esc(k.summary)}</div>` : ""}
+        ${split ? `<div class="cal-legend" style="margin:2px 0 0">本文で ${vs.length} パターン ↓</div>` : ""}</td>
+      <td style="text-align:right;white-space:nowrap"><b>${k.recent}</b><div class="muted" style="font-size:11px">${k.total}</div></td><td style="white-space:nowrap">${cells(k)}</td>
+      <td style="font-size:12px">${k.memos.map(x => `・${esc(x.text)}`).join("<br>") || '<span class="muted">—</span>'}</td></tr>`;
+      const openV = (state.monVarOpen || {})[k.kind], vshow = openV ? vs : vs.slice(0, 3);  // top 3 patterns unless opened
+      const more = split && vs.length > 3 ? `<tr class="mon-var"><td colspan="4"><a href="#" data-monvars="${esc(k.kind)}" style="font-family:inherit">${openV ? "▲ 上位 3 パターンだけにする" : `▼ 他 ${vs.length - 3} パターンも見る`}</a></td></tr>` : "";
+      const sub = split ? vshow.map(v => `<tr class="mon-var"><td>└ <a href="#" data-mailopen="${esc(v.last_id)}">${esc(v.text || "（本文から読み取れない）")}</a>${tools(v.text || " ")}</td>
         <td style="text-align:right">${v.recent}<span class="muted">／${v.total}</span></td><td style="white-space:nowrap">${cells(v)}</td>
-        <td style="font-size:12px">${(v.memos || []).map(x => `・${esc(x.text)}`).join("<br>")}</td></tr>`).join("") : "";
+        <td style="font-size:12px">${(v.memos || []).map(x => `・${esc(x.text)}`).join("<br>")}</td></tr>`).join("") + more : "";
       return head + sub;
     }).join("")}</table></div>
     ${kinds.length > 10 ? `<button class="btn" id="mon-all" style="margin-top:6px">${state.monAll ? "上位 10 種類だけにする" : `全部見る（${kinds.length} 種類）`}</button>` : ""}
@@ -2307,6 +2325,16 @@ async function monitorBoard() {
   </details>`;
   document.getElementById("mon-details").addEventListener("toggle", e => { state.monOpen = e.target.open; });
   document.getElementById("mon-all")?.addEventListener("click", () => { state.monAll = !state.monAll; monitorBoard(); });
+}
+// totals per slot as a bar chart (count on top, hour / date below); weekends tinted in day mode
+function monChart(totals, label, day) {
+  if (!totals.length) return "";
+  const mx = Math.max(1, ...totals), sum = totals.reduce((a, b) => a + b, 0);
+  const every = day ? 1 : 3;  // hour labels every 3 h, or they overlap
+  return `<div class="mon-chart" title="表示中の種類の合計（隠したタグ・種類は含まない）">
+    ${totals.map((v, i) => { const d = label(i), we = day && /\((土|日)\)/.test(d);
+      return `<div class="mon-bar${we ? " we" : ""}" title="${d} ${v} 件"><span class="n">${v || ""}</span><i style="height:${Math.round(56 * v / mx)}px"></i><span class="x">${i % every === 0 || i === totals.length - 1 ? d.replace(/\(.\)/, day ? "" : "") : ""}</span></div>`; }).join("")}
+    <div class="mon-chart-sum">合計 ${sum} 件<br>最大 ${mx} 件／${day ? "日" : "時"}</div></div>`;
 }
 // q217: bulk-delete old alert mails (Nakama copy + Outlook -> 削除済みアイテム). Counts first, then asks.
 // state.monPurge = {days, keep, r}: the open picker survives the board being redrawn (auto refresh)
@@ -2360,9 +2388,15 @@ document.addEventListener("click", async e => {
   const s = monPurgeSel();
   if (!s.tags.length && !s.kinds.length && !s.untagged && !s.keyword) { toast("消すタグ・件名・言葉を 1 つ以上選んでください"); return; }
   try {
-    const p = await api("/api/mail/monitor/purge", { ...s, dry_run: true });
+    let p = await api("/api/mail/monitor/purge", { ...s, dry_run: true });
+    if (!p.count && s.days > 0) {  // nothing that old yet: offer the same picks over every date
+      const all = await api("/api/mail/monitor/purge", { ...s, days: 0, dry_run: true });
+      if (!all.count) { toast("条件に合うメールはありません"); return; }
+      if (!confirm(`${s.days} 日より前には当てはまるメールがありません（取り込みが最近のため）。\n全期間なら ${all.count} 件（${all.oldest}〜${all.newest}）あります。全期間で消す確認に進みますか？`)) return;
+      s.days = 0; p = all;
+    }
     if (!p.count) { toast("条件に合うメールはありません"); return; }
-    if (!confirm(`${s.days} 日より前の監視メール ${p.count} 件（${p.kinds} 種類・${p.oldest}〜${p.newest}）を消します。\n` +
+    if (!confirm(`${s.days ? s.days + " 日より前の" : "全期間の"}監視メール ${p.count} 件（${p.kinds} 種類・${p.oldest}〜${p.newest}）を消します。\n` +
       `条件: ${[...s.tags.map(t => "[" + t + "]"), ...(s.untagged ? ["タグなし全部"] : []), ...s.kinds.map(x => x.slice(0, 40)), ...(s.keyword ? [`件名に「${s.keyword}」`] : [])].join(" / ")}\n\nOutlook でも削除します（削除済みアイテムに移るので、そこから戻せます）。よいですか？`)) return;
     e.target.disabled = true; e.target.textContent = "消しています…";
     const r = await api("/api/mail/monitor/purge", { ...s, dry_run: false });
@@ -2374,23 +2408,39 @@ document.addEventListener("click", async e => {
 const monPurgeKeep = e => { if (state.monPurge && e.target.closest?.("#mon-purge") && e.target.matches("input")) state.monPurge.keep = monPurgeSel(); };
 document.addEventListener("change", monPurgeKeep);
 document.addEventListener("input", monPurgeKeep);
-// q215: hide alert kinds by their subject tag ([SYS-IF:ALERT] -> SYS-IF) or one by one; hidden ones are only counted
+// q215/q219: which subject tags ([SYS-IF:ALERT] -> SYS-IF) are shown; unticking hides every kind with the tag
 function monTagChips(r) {
-  const tags = (r.tags || []).filter(t => t.kinds >= 2 || t.hidden).slice(0, 14);
+  const tags = [...(r.tags || [])].sort((a, b) => (/IF/i.test(b.tag) - /IF/i.test(a.tag)) || (b.recent - a.recent)).slice(0, 30);
   if (!tags.length && !r.hidden) return "";
-  return `<div class="row" style="gap:4px;flex-wrap:wrap;margin:0 0 6px"><span class="cal-legend" style="margin:0">🏷 タグで隠す:</span>
-    ${tags.map(t => `<button class="btn btn-xs${t.hidden ? "" : " primary"}" data-montag="${esc(t.tag)}" data-hide="${t.hidden ? "0" : "1"}"
-      title="${t.hidden ? "押すと表示に戻す" : `[${esc(t.tag)}] の付いた ${t.kinds} 種類を隠す`}">${t.hidden ? "🙈 <s>" + esc(t.tag) + "</s>" : esc(t.tag)} <span class="muted">${t.kinds}</span></button>`).join("")}
-    ${r.hidden ? `<span class="cal-legend" style="margin:0 0 0 6px">非表示 ${r.hidden} 種類</span>` : ""}
-    ${(r.hidden_kinds || []).length ? `<details style="display:inline-block;margin-left:6px"><summary class="cal-legend" style="margin:0;cursor:pointer">個別に隠した ${r.hidden_kinds.length}</summary>
-      ${r.hidden_kinds.map(k => `<div class="cal-legend" style="margin:2px 0">${esc(k)} <button class="btn btn-xs" data-monunhide="${esc(k)}">↩ 戻す</button></div>`).join("")}</details>` : ""}</div>`;
+  return `<div style="margin:6px 0"><span class="cal-legend" style="margin:0">🏷 表示するタグ（チェックを外すと、そのタグの付いた種類を隠す。IF のタグが先頭）</span>
+    <div class="row" style="gap:4px 10px;flex-wrap:wrap;margin-top:2px">
+    ${tags.map(t => `<label class="mon-tag${t.hidden ? " off" : ""}" title="[${esc(t.tag)}] の付いた ${t.kinds} 種類・${t.recent} 件"><input type="checkbox" data-montagchk="${esc(t.tag)}" ${t.hidden ? "" : "checked"}> ${esc(t.tag)} <span class="muted">${t.recent}</span></label>`).join("")}
+    <button class="btn btn-xs" data-montagall="1">全部表示</button>
+    ${r.hidden ? `<span class="cal-legend" style="margin:0">非表示 ${r.hidden} 種類</span>` : ""}
+    ${(r.hidden_kinds || []).length ? `<details style="display:inline-block"><summary class="cal-legend" style="margin:0;cursor:pointer">個別に隠した ${r.hidden_kinds.length}</summary>
+      ${r.hidden_kinds.map(k => `<div class="cal-legend" style="margin:2px 0">${esc(k)} <button class="btn btn-xs" data-monunhide="${esc(k)}">↩ 戻す</button></div>`).join("")}</details>` : ""}</div></div>`;
 }
+document.addEventListener("change", async e => {
+  const c = e.target.closest?.("[data-montagchk]"); if (!c) return;
+  try { await api("/api/mail/monitor/hide", { tag: c.dataset.montagchk, hide: !c.checked }); state.monOpen = true; monitorBoard(); }
+  catch (er) { toast(er.message); c.checked = !c.checked; }
+});
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-montag],[data-monhide],[data-monunhide],[data-monmemo]"); if (!t) return;
+  const mv = e.target.closest("[data-monvars]");
+  if (mv) { e.preventDefault(); state.monVarOpen = { ...(state.monVarOpen || {}), [mv.dataset.monvars]: !(state.monVarOpen || {})[mv.dataset.monvars] }; state.monOpen = true; monitorBoard(); return; }
+  const u = e.target.closest("[data-monunit]");
+  if (u) { state.monUnit = u.dataset.monunit; state.monOpen = true; monitorBoard(); return; }
+  if (!e.target.closest("[data-montagall]")) return;
+  const off = [...document.querySelectorAll("[data-montagchk]:not(:checked)")].map(x => x.dataset.montagchk);
+  try { for (const tag of off) await api("/api/mail/monitor/hide", { tag, hide: false }); state.monOpen = true; monitorBoard(); }
+  catch (er) { toast(er.message); }
+});
+document.addEventListener("click", async e => {
+  const sm = e.target.closest(".mon-sum"); if (sm) { sm.classList.toggle("open"); return; }  // summary: 2 lines <-> full
+  const t = e.target.closest("[data-monhide],[data-monunhide],[data-monmemo]"); if (!t) return;
   e.preventDefault();
   try {
-    if (t.dataset.montag) await api("/api/mail/monitor/hide", { tag: t.dataset.montag, hide: t.dataset.hide === "1" });
-    else if (t.dataset.monhide) await api("/api/mail/monitor/hide", { kind: t.dataset.monhide, hide: true });
+    if (t.dataset.monhide) await api("/api/mail/monitor/hide", { kind: t.dataset.monhide, hide: true });
     else if (t.dataset.monunhide) await api("/api/mail/monitor/hide", { kind: t.dataset.monunhide, hide: false });
     else {
       const text = (prompt(`判定メモ（${t.dataset.variant.trim() ? "このエラー文" : "この種類"}）: 原因・対応・無視してよいか など`, "") || "").trim();

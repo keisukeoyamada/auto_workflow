@@ -3541,7 +3541,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._dispatch(lambda: mailtriage.detail(str(q.get("id", ""))[:12]))
         elif url.path == "/api/mail/monitor":  # alert mail: kinds x hours, bursts, past memos
             from .work import mailtriage
-            self._dispatch(lambda: mailtriage.monitor_board(hours=max(6, min(72, int(q.get("hours") or 24)))))
+            if q.get("unit") == "day":  # one slot per day, `days` back
+                self._dispatch(lambda: mailtriage.monitor_board(hours=max(2, min(60, int(q.get("days") or 14))), unit="day"))
+            else:
+                self._dispatch(lambda: mailtriage.monitor_board(hours=max(6, min(72, int(q.get("hours") or 24)))))
         elif url.path == "/api/outlook":  # Outlook import: settings + last run (Work only)
             from .work import outlookmail
             self._dispatch(lambda: outlookmail.status() | {"work": spaces.has("work")})

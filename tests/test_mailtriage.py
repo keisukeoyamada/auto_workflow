@@ -123,6 +123,19 @@ def test_alert_tags_hide_kinds_and_board_memos(ws, monkeypatch):
         mt.kind_memo("no such kind", "x")
 
 
+def test_board_by_day_with_totals_and_quiet_hidden_tags(ws):
+    for i, d in enumerate(("2026-12-13T09:00:00+09:00", "2026-12-15T08:00:00+09:00", "2026-12-15T22:00:00+09:00")):
+        put(f"d{i}", f"[SYS-IF:ALERT] job {i}", status="monitor", folder="監視", kind="[SYS-IF:ALERT] job #", date=d)
+    mt.index_monitor(ask=lambda p, s: json.dumps({"summary": "s"}))
+    now = datetime(2026, 12, 15, 23, tzinfo=ZoneInfo("Asia/Tokyo"))
+    r = mt.monitor_board(now=now, hours=3, unit="day")
+    assert r["unit"] == "day" and r["start"].startswith("2026-12-13T00:00") and r["totals"] == [1, 0, 2]
+    assert r["kinds"][0]["hours"] == [1, 0, 2]
+    mt.set_hidden(tag="OLD-IF")  # hidden, nothing in the window: still offered so it can be shown again
+    tags = {t["tag"]: t for t in mt.monitor_board(now=now, hours=3, unit="day")["tags"]}
+    assert tags["OLD-IF"]["hidden"] and tags["SYS-IF"]["recent"] == 3
+
+
 def test_purge_old_alerts_counts_then_deletes_here_and_in_outlook(ws, monkeypatch):
     monkeypatch.setattr(mt, "ALERT_TRASH", ws / "trash")
     old, new = "2026-11-01T09:00:00+09:00", "2026-12-14T09:00:00+09:00"
