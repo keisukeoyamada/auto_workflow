@@ -103,6 +103,10 @@ __NAKAMA_ICON_HEAD__
   .mon-bar i { display: block; width: 70%; min-height: 1px; background: var(--accent); border-radius: 2px 2px 0 0; opacity: .75; }
   .mon-bar.we i { opacity: .4; } .mon-bar .n { font-size: 10px; color: var(--muted); } .mon-bar .x { font-size: 10px; color: var(--muted); white-space: nowrap; height: 14px; }
   .mon-chart-sum { font-size: 11px; color: var(--muted); padding-left: 8px; white-space: nowrap; align-self: center; }
+  .mon-pills { margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px; }
+  .mon-pill { font-size: 11px; padding: 0 6px; border-radius: 9px; background: var(--mon0); color: var(--muted); line-height: 18px; }
+  .mon-pill.u { background: var(--accent-soft); color: var(--accent); font-weight: 600; } .mon-pill.u a { margin-left: 4px; color: inherit; text-decoration: none; }
+  .mon-pill.add { background: transparent; border: 1px dashed var(--line); text-decoration: none; }
   .mon-tag { font-size: 12px; white-space: nowrap; cursor: pointer; } .mon-tag.off { opacity: .5; text-decoration: line-through; }
   details.mon > summary { cursor: pointer; font-weight: 600; }
   .fc-log { max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px;
@@ -2307,7 +2311,9 @@ async function monitorBoard() {
     ${shown.map(k => {
       const vs = k.variants || [], split = vs.length > 1;
       const tools = (variant = "") => `<span style="white-space:nowrap;margin-left:4px">${variant ? "" : `<button class="ok-btn" data-monhide="${esc(k.kind)}" title="この種類を一覧から隠す（あとで戻せます）" style="border:0;padding:0 2px">🙈</button>`}<button class="ok-btn" data-monmemo="${esc(k.kind)}" data-variant="${esc(variant)}" title="判定メモを書く（原因・対応・無視してよいか）" style="border:0;padding:0 2px">📝</button></span>`;
-      const head = `<tr${k.burst ? ' class="mon-burst"' : ""}><td><a href="#" data-mailopen="${esc(k.last_id)}">${k.burst ? "🔥 " : ""}${esc(k.kind)}</a>${tools()}
+      const mine = new Set((k.user_tags || []).map(x => x.tag));
+      const pills = `<div class="mon-pills">${(k.tags || []).filter(t => !mine.has(t)).map(t => `<span class="mon-pill" title="件名のタグ">${esc(t)}</span>`).join("")}${(k.user_tags || []).map(x => `<span class="mon-pill u" title="自分で付けたタグ（件名に「${esc(x.match)}」を含む種類すべて）">${esc(x.tag)}<a href="#" data-montagdel="${esc(x.tag)}" data-match="${esc(x.match)}" title="このタグを外す">×</a></span>`).join("")}<a href="#" class="mon-pill add" data-montagadd="${esc(k.kind)}" title="タグを付ける（例: ウォッチしない → すぐ隠れる）">🏷 ＋タグ</a></div>`;
+      const head = `<tr${k.burst ? ' class="mon-burst"' : ""}><td><a href="#" data-mailopen="${esc(k.last_id)}">${k.burst ? "🔥 " : ""}${esc(k.kind)}</a>${tools()}${pills}
         ${vs.length === 1 ? `<div class="mon-body">本文: ${esc(vs[0].text)}</div>` : ""}
         ${k.summary ? `<div class="mon-sum" title="押すと全文">${esc(k.summary)}</div>` : ""}
         ${split ? `<div class="cal-legend" style="margin:2px 0 0">本文で ${vs.length} パターン ↓</div>` : ""}</td>
@@ -2412,7 +2418,7 @@ document.addEventListener("input", monPurgeKeep);
 function monTagChips(r) {
   const tags = [...(r.tags || [])].sort((a, b) => (/IF/i.test(b.tag) - /IF/i.test(a.tag)) || (b.recent - a.recent)).slice(0, 30);
   if (!tags.length && !r.hidden) return "";
-  return `<div style="margin:6px 0"><span class="cal-legend" style="margin:0">🏷 表示するタグ（チェックを外すと、そのタグの付いた種類を隠す。IF のタグが先頭）</span>
+  return `<div style="margin:6px 0"><span class="cal-legend" style="margin:0">🏷 表示するタグ（チェックを外すと、そのタグの付いた種類を隠す。IF のタグが先頭。各行の「🏷 ＋タグ」で自分のタグも付けられます。「ウォッチしない」は付けるとすぐ隠れます）</span>
     <div class="row" style="gap:4px 10px;flex-wrap:wrap;margin-top:2px">
     ${tags.map(t => `<label class="mon-tag${t.hidden ? " off" : ""}" title="[${esc(t.tag)}] の付いた ${t.kinds} 種類・${t.recent} 件"><input type="checkbox" data-montagchk="${esc(t.tag)}" ${t.hidden ? "" : "checked"}> ${esc(t.tag)} <span class="muted">${t.recent}</span></label>`).join("")}
     <button class="btn btn-xs" data-montagall="1">全部表示</button>
@@ -2426,6 +2432,25 @@ document.addEventListener("change", async e => {
   catch (er) { toast(er.message); c.checked = !c.checked; }
 });
 document.addEventListener("click", async e => {
+  const ta = e.target.closest("[data-montagadd],[data-montagdel]");
+  if (ta) {
+    e.preventDefault();
+    try {
+      if (ta.dataset.montagdel) {
+        if (!confirm(`タグ「${ta.dataset.montagdel}」を外します（件名に「${ta.dataset.match}」を含む種類すべてから）。よいですか？`)) return;
+        await api("/api/mail/monitor/tag", { tag: ta.dataset.montagdel, match: ta.dataset.match, remove: true });
+      } else {
+        const tag = (prompt("付けるタグ（例: ウォッチしない / Salesforce / 夜間バッチ）\n「ウォッチしない」は付けた時点で一覧から隠れます", "ウォッチしない") || "").trim();
+        if (!tag) return;
+        const match = (prompt("どの件名に付けますか？ 件名にこの文字を含む種類すべて（これから来る種類も）に付きます。\n短くすると似た種類にまとめて付きます（例: Developer script exception）", ta.dataset.montagadd) || "").trim();
+        if (!match) return;
+        const r = await api("/api/mail/monitor/tag", { tag, match });
+        toast(`「${tag}」を ${r.kinds} 種類に付けました${r.hidden ? "（一覧から隠しました。タグのチェックで戻せます）" : ""}`);
+      }
+      state.monOpen = true; monitorBoard();
+    } catch (er) { toast(er.message); }
+    return;
+  }
   const mv = e.target.closest("[data-monvars]");
   if (mv) { e.preventDefault(); state.monVarOpen = { ...(state.monVarOpen || {}), [mv.dataset.monvars]: !(state.monVarOpen || {})[mv.dataset.monvars] }; state.monOpen = true; monitorBoard(); return; }
   const u = e.target.closest("[data-monunit]");

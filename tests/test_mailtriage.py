@@ -14,7 +14,7 @@ from nakama.work import outlookmail as om
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     for mod, names in ((mt, {"MAIL_DIR": "", "INBOX": "inbox", "DRAFTS": "drafts", "FEEDBACK": "feedback.jsonl",
-                             "LEARNED": "learned.md", "LEARN_STATE": "learned_state.json", "MONITOR": "kinds.json", "MONITOR_HIDDEN": "hidden.json",
+                             "LEARNED": "learned.md", "LEARN_STATE": "learned_state.json", "MONITOR": "kinds.json", "MONITOR_HIDDEN": "hidden.json", "MONITOR_TAGS": "tags.json",
                              "ACTION_ITEMS": "action_items", "ESC_DIR": "escalations"}),
                        (om, {"INBOX": "inbox", "SEEN": "seen.json", "STATUS": "status.json"}),
                        (goyoukiki, {"DIR": "gy", "NOTES": "gy/notes.jsonl", "SHARED": "gy/shared.md"})):
@@ -134,6 +134,26 @@ def test_board_by_day_with_totals_and_quiet_hidden_tags(ws):
     mt.set_hidden(tag="OLD-IF")  # hidden, nothing in the window: still offered so it can be shown again
     tags = {t["tag"]: t for t in mt.monitor_board(now=now, hours=3, unit="day")["tags"]}
     assert tags["OLD-IF"]["hidden"] and tags["SYS-IF"]["recent"] == 3
+
+
+def test_own_tags_show_on_kinds_hide_and_drive_the_purge(ws):
+    put("u1", "Developer script exception from A : 'JobA'", status="monitor", folder="監視", kind="Developer script exception from A : 'JobA'")
+    put("u2", "Developer script exception from A : 'JobB'", status="monitor", folder="監視", kind="Developer script exception from A : 'JobB'")
+    put("u3", "[SYS-IF:ALERT] disk", status="monitor", folder="監視", kind="[SYS-IF:ALERT] disk")
+    mt.index_monitor(ask=lambda p, s: json.dumps({"summary": "s"}))
+    now = datetime(2026, 12, 7, 12, tzinfo=ZoneInfo("Asia/Tokyo"))
+    r = mt.tag_rule("Salesforce", "developer script EXCEPTION")  # case ignored, every matching kind
+    assert r["kinds"] == 2 and not r["hidden"]
+    rows = {k["kind"]: k for k in mt.monitor_board(now=now)["kinds"]}
+    assert rows["[SYS-IF:ALERT] disk"]["tags"] == ["SYS-IF"]
+    assert rows["Developer script exception from A : 'JobA'"]["user_tags"] == [{"tag": "Salesforce", "match": "developer script EXCEPTION"}]
+    assert mt.purge_alerts(0, tags=["Salesforce"], now=now)["count"] == 2
+
+    assert mt.tag_rule(mt.NO_WATCH, "JobB")["hidden"]  # 「ウォッチしない」 hides at once
+    b = mt.monitor_board(now=now)
+    assert {k["kind"] for k in b["kinds"]} == {"Developer script exception from A : 'JobA'", "[SYS-IF:ALERT] disk"} and b["hidden"] == 1
+    mt.tag_rule(mt.NO_WATCH, "JobB", remove=True)
+    assert len(mt.monitor_board(now=now)["kinds"]) == 3  # rule gone (the tag stays hidden, but nothing carries it)
 
 
 def test_purge_old_alerts_counts_then_deletes_here_and_in_outlook(ws, monkeypatch):

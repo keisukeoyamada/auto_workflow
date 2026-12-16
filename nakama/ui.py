@@ -4096,6 +4096,9 @@ class _Handler(BaseHTTPRequestHandler):
                                                           bool(body.get("untagged")), max(0, int(body.get("limit") or 0)),
                                                           body.get("dry_run", True) is not False, kinds=kinds,
                                                           keyword=str(body.get("keyword") or "")[:100]))
+        elif url.path == "/api/mail/monitor/tag":  # alert board: the owner's own tag on kinds whose name contains `match`
+            from .work import mailtriage
+            self._dispatch(lambda: mailtriage.tag_rule(str(body.get("tag", "")), str(body.get("match", "")), bool(body.get("remove"))))
         elif url.path == "/api/mail/monitor/memo":  # alert board: a judgement memo on a kind / one error text of it
             from .work import mailtriage
             self._dispatch(lambda: mailtriage.kind_memo(str(body.get("kind", ""))[:300], str(body.get("text", ""))[:1000], str(body.get("variant", ""))[:500]))

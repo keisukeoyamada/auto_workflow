@@ -36,6 +36,8 @@ LEARNED = MAIL_DIR / "learned.md"
 LEARN_STATE = MAIL_DIR / "learned_state.json"  # how many feedback events the rules already include
 MONITOR = MAIL_DIR / "monitor_kinds.json"      # alert kind -> summary, occurrences, memos
 MONITOR_HIDDEN = MAIL_DIR / "monitor_hidden.json"  # {"tags": [...], "kinds": [...]} left off the alert board
+MONITOR_TAGS = MAIL_DIR / "monitor_tags.json"      # [{"tag": "ウォッチしない", "match": "Developer script exception"}]
+NO_WATCH = "ウォッチしない"                          # a tag that is hidden as soon as it is given
 TAG_RE = re.compile(r"^\s*(?:\[([^\]]{1,40})\]|【([^】]{1,40})】)")
 BURST = 5            # this many of one kind within an hour = a burst (highlighted)
 KIND_SUMMARIES = 15  # Claude summaries of new alert kinds per run (the first import can bring dozens of kinds)
@@ -541,6 +543,48 @@ def kind_tags(kind: str) -> list[str]:
     return tags
 
 
+def _tag_rules() -> list[dict[str, str]]:
+    try:
+        d = json.loads(MONITOR_TAGS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [{"tag": str(r.get("tag", "")), "match": str(r.get("match", ""))} for r in d if r.get("tag") and r.get("match")]
+
+
+def user_tags(kind: str, rules: list[dict[str, str]] | None = None) -> list[dict[str, str]]:
+    """The owner's own tags on a kind: every rule whose `match` text is in the kind name (case ignored)."""
+    low, out = kind.lower(), []
+    for r in _tag_rules() if rules is None else rules:
+        if r["match"].lower() in low and r["tag"] not in [x["tag"] for x in out]:
+            out.append(r)
+    return out
+
+
+def all_tags(kind: str, rules: list[dict[str, str]] | None = None) -> list[str]:
+    """Subject tags + the owner's tags: what the board's tag filter and the bulk delete go by."""
+    tags = kind_tags(kind)
+    return tags + [r["tag"] for r in user_tags(kind, rules) if r["tag"] not in tags]
+
+
+def tag_rule(tag: str, match: str, remove: bool = False) -> dict[str, Any]:
+    """Give / take back an owner's tag on every kind whose name contains `match` (also future kinds).
+    Tag 「ウォッチしない」 is hidden on the board right away."""
+    tag, match = " ".join(str(tag or "").split())[:30], " ".join(str(match or "").split())[:300]
+    if not tag or (not match and not remove):
+        raise ValueError("タグ名と、付ける件名（の一部）を入れてください")
+    rules = _tag_rules()
+    if remove:
+        rules = [r for r in rules if not (r["tag"] == tag and (not match or r["match"] == match))]
+    elif not any(r["tag"] == tag and r["match"] == match for r in rules):
+        rules.append({"tag": tag, "match": match})
+    MAIL_DIR.mkdir(parents=True, exist_ok=True)
+    MONITOR_TAGS.write_text(json.dumps(rules, ensure_ascii=False, indent=1), encoding="utf-8")
+    if tag == NO_WATCH and not remove:
+        set_hidden(tag=tag)
+    n = sum(1 for k in _kinds() if match and match.lower() in k.lower())
+    return {"rules": rules, "kinds": n, "hidden": tag == NO_WATCH and not remove}
+
+
 def _hidden() -> dict[str, list[str]]:
     try:
         d = json.loads(MONITOR_HIDDEN.read_text(encoding="utf-8"))
@@ -594,7 +638,7 @@ def _alerts(days: int, now: datetime | None = None) -> list[tuple[Path, dict[str
     """Every alert mail (status alert / monitor), oldest first: (path, meta, subject tags, older than `days`).
     days=0 counts every alert as old (no age limit)."""
     cutoff = (now or datetime.now().astimezone()) - timedelta(days=days)
-    out = []
+    out, rules = [], _tag_rules()
     for p in INBOX.glob("M-*.md"):
         meta = read_head(p)
         if meta.get("status") not in ("alert", "monitor"):
@@ -605,7 +649,7 @@ def _alerts(days: int, now: datetime | None = None) -> list[tuple[Path, dict[str
             continue
         if t.tzinfo is None:
             t = t.astimezone()
-        out.append((p, meta, kind_tags(meta.get("kind", "")), days <= 0 or t < cutoff))
+        out.append((p, meta, all_tags(meta.get("kind", ""), rules), days <= 0 or t < cutoff))
     out.sort(key=lambda x: x[1].get("date", ""))
     return out
 
@@ -690,6 +734,7 @@ def monitor_board(now: datetime | None = None, hours: int = 24, unit: str = "hou
     hidden_tags, hidden_kinds = set(hid["tags"]), set(hid["kinds"])
     tag_count: dict[str, list[int]] = {}
     hidden_rows = 0
+    rules = _tag_rules()
     now = now or datetime.now().astimezone()
     if day:
         start = (now - timedelta(days=hours - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -728,7 +773,7 @@ def monitor_board(now: datetime | None = None, hours: int = 24, unit: str = "hou
             vlist = []
         for v in vlist:  # memos written on this error text (from a mail of it, or on the board)
             v["memos"] = [m for m in row.get("memos", []) if m.get("variant") == v["text"]][-2:][::-1]
-        tags = kind_tags(k)
+        tags = all_tags(k, rules)
         for t in tags:
             c = tag_count.setdefault(t, [0, 0])
             c[0] += 1
@@ -736,7 +781,7 @@ def monitor_board(now: datetime | None = None, hours: int = 24, unit: str = "hou
         if k in hidden_kinds or hidden_tags.intersection(tags):
             hidden_rows += 1
             continue
-        rows.append({"kind": k, "tags": tags, "summary": row.get("summary", ""), "folder": row.get("folder", ""), "hours": per,
+        rows.append({"kind": k, "tags": tags, "user_tags": user_tags(k, rules), "summary": row.get("summary", ""), "folder": row.get("folder", ""), "hours": per,
                      "recent": sum(per), "total": total, "last": last, "last_id": last_id,
                      "burst": max(per) >= (BURST * 4 if day else BURST), "memos": row.get("memos", [])[-3:][::-1], "variants": vlist})
     rows.sort(key=lambda r: (not r["burst"], -r["recent"]))
