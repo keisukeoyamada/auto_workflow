@@ -83,7 +83,23 @@ def settings() -> dict[str, Any]:
 # ---------- front matter (own tiny parser: values written by outlookmail are JSON-quoted) ----------
 
 def read(path: Path) -> tuple[dict[str, str], str]:
-    text = path.read_text(encoding="utf-8")
+    return _split(path.read_text(encoding="utf-8"))
+
+
+def read_head(path: Path) -> dict[str, str]:
+    """Only the front matter (stops at the closing ---): for scans over every mail, which need no body."""
+    lines = []
+    with path.open(encoding="utf-8") as f:
+        if f.readline().strip() != "---":
+            return {}
+        for ln in f:
+            if ln.strip() == "---":
+                break
+            lines.append(ln)
+    return _split("---\n" + "".join(lines) + "---\n")[0]
+
+
+def _split(text: str) -> tuple[dict[str, str], str]:
     m = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n?", text, re.S)
     if not m:
         return {}, text
@@ -580,7 +596,7 @@ def _alerts(days: int, now: datetime | None = None) -> list[tuple[Path, dict[str
     cutoff = (now or datetime.now().astimezone()) - timedelta(days=days)
     out = []
     for p in INBOX.glob("M-*.md"):
-        meta, _ = read(p)
+        meta = read_head(p)
         if meta.get("status") not in ("alert", "monitor"):
             continue
         try:
