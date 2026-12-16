@@ -136,7 +136,8 @@ def test_purge_old_alerts_counts_then_deletes_here_and_in_outlook(ws, monkeypatc
     now = datetime(2026, 12, 15, 9, tzinfo=ZoneInfo("Asia/Tokyo"))
 
     p = mt.purge_alerts(30, now=now)  # dry run, no filter: the picker's counts
-    assert (p["all"], p["count"]) == (2, 2) and p["by_tag"] == [{"tag": "DB", "count": 1}, {"tag": "SYS-IF", "count": 1}]
+    assert (p["all"], p["count"], p["total"]) == (2, 2, 3)
+    assert p["by_tag"] == [{"tag": "SYS-IF", "count": 1, "total": 2}, {"tag": "DB", "count": 1, "total": 1}]
 
     deleted = []
     item = lambda eid: SimpleNamespace(Delete=lambda: deleted.append(eid))
@@ -151,6 +152,15 @@ def test_purge_old_alerts_counts_then_deletes_here_and_in_outlook(ws, monkeypatc
     assert (ws / "inbox" / f"{b}.md").exists() and (ws / "inbox" / f"{c}.md").exists() and (ws / "inbox" / f"{d}.md").exists()
     row = mt._kinds()["[SYS-IF:ALERT] job # failed"]
     assert [o[1] for o in row["seen"]] == [b] and row["memos"] and row["summary"]  # memo and summary stay
+
+    # alerts without a tag: picked by their kind or a word in the subject; days=0 = any age
+    e = put("e5", "Developer script exception from X", status="monitor", folder="監視", kind="Developer script exception from X", date=new)
+    p = mt.purge_alerts(0, now=now)
+    assert p["by_kind"] == [{"kind": "Developer script exception from X", "count": 1, "total": 1}] and p["untagged_total"] == 1
+    assert mt.purge_alerts(30, kinds=["Developer script exception from X"], now=now)["count"] == 0  # too new
+    assert mt.purge_alerts(0, kinds=["Developer script exception from X"], now=now)["count"] == 1
+    assert mt.purge_alerts(0, keyword="script EXCEPTION", now=now)["count"] == 1
+    assert mt.purge_alerts(0, keyword="slow", now=now)["count"] == 1 and (ws / "inbox" / f"{e}.md").exists()
 
     # Outlook closed: nothing is deleted on either side
     monkeypatch.setattr(om, "_app", lambda: (_ for _ in ()).throw(om.OutlookError("Outlook が起動していません")))

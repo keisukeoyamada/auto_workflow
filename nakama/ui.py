@@ -4086,9 +4086,13 @@ class _Handler(BaseHTTPRequestHandler):
             from .work import mailtriage
             tags = body.get("tags")
             tags = [str(t)[:60] for t in tags][:100] if isinstance(tags, list) else None
-            self._dispatch(lambda: mailtriage.purge_alerts(max(1, min(3650, int(body.get("days") or 30))), tags,
+            kinds = body.get("kinds")
+            kinds = [str(k)[:300] for k in kinds][:100] if isinstance(kinds, list) else None
+            days = body.get("days")
+            self._dispatch(lambda: mailtriage.purge_alerts(max(0, min(3650, int(30 if days in (None, "") else days))), tags,
                                                           bool(body.get("untagged")), max(0, int(body.get("limit") or 0)),
-                                                          body.get("dry_run", True) is not False))
+                                                          body.get("dry_run", True) is not False, kinds=kinds,
+                                                          keyword=str(body.get("keyword") or "")[:100]))
         elif url.path == "/api/mail/monitor/memo":  # alert board: a judgement memo on a kind / one error text of it
             from .work import mailtriage
             self._dispatch(lambda: mailtriage.kind_memo(str(body.get("kind", ""))[:300], str(body.get("text", ""))[:1000], str(body.get("variant", ""))[:500]))

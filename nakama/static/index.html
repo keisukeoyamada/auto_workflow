@@ -2285,7 +2285,7 @@ async function monitorBoard() {
   const recent = kinds.reduce((n, k) => n + k.recent, 0), bursts = kinds.filter(k => k.burst).length;
   box.innerHTML = `<details class="mon" id="mon-details" ${state.monOpen ? "open" : ""}>
     <summary>🚨 監視メール 24 時間で ${recent} 件・${kinds.length} 種類${bursts ? `・🔥 急増 ${bursts}` : ""}</summary>
-    <div class="cal-legend" style="margin:6px 0 4px">1 マス = 1 時間（左が古い）。色が濃いほど件数が多い。🔥 = 24 時間で 5 件以上。🙈 = この種類を隠す・📝 = 判定メモ（次からの要約と、同じ種類のメールに出ます）</div>
+    <div class="cal-legend" style="margin:6px 0 4px">1 行 = 1 種類（件名から数字・ID を除いて同じになるアラートをまとめたもの。1 通ずつではありません）。件名を押すと最新の 1 通が開きます。1 通ずつ見たいときは下の「監視メールも一覧に出す」。<br>1 マス = 1 時間（左が古い）。色が濃いほど件数が多い。🔥 = 24 時間で 5 件以上。🙈 = この種類を隠す・📝 = 判定メモ（次からの要約と、同じ種類のメールに出ます）</div>
     ${monTagChips(r)}
     <div class="tablewrap"><table class="mon-t"><tr><th>種類（件名から数字・ID を除いたもの）</th><th>24h</th><th>時間ごと</th><th>過去のメモ</th></tr>
     ${shown.map(k => {
@@ -2310,49 +2310,57 @@ async function monitorBoard() {
 }
 // q217: bulk-delete old alert mails (Nakama copy + Outlook -> 削除済みアイテム). Counts first, then asks.
 function monPurgeHtml() {
-  return `<div id="mon-purge" style="margin-top:8px"><button class="btn" id="mon-purge-open" title="古い監視メールを Nakama と Outlook からまとめて消す">🧹 古いアラートをまとめて消す</button></div>`;
+  return `<div id="mon-purge" style="margin-top:8px"><button class="btn" id="mon-purge-open" title="古い監視メールを Nakama と Outlook からまとめて消す">🧹 監視メールをまとめて消す</button></div>`;
 }
 function monPurgeSel() {
   const box = document.getElementById("mon-purge");
-  const tags = [...box.querySelectorAll("[data-purgetag]:checked")].map(x => x.dataset.purgetag);
-  return { days: +document.getElementById("mon-purge-days").value || 30, tags,
+  const pick = a => [...box.querySelectorAll(`[${a}]:checked`)].map(x => x.getAttribute(a));
+  const dv = document.getElementById("mon-purge-days").value;
+  return { days: dv === "" ? 30 : +dv, tags: pick("data-purgetag"), kinds: pick("data-purgekind"),
+    keyword: document.getElementById("mon-purge-kw").value.trim(),
     untagged: !!document.getElementById("mon-purge-untagged")?.checked, limit: +document.getElementById("mon-purge-limit").value || 0 };
 }
 async function monPurgeOpen(days = 30, keep = null) {
   const box = document.getElementById("mon-purge"); if (!box) return;
   let r; try { r = await api("/api/mail/monitor/purge", { days, tags: null, dry_run: true }); } catch (e) { toast(e.message); return; }
-  const on = new Set(keep || []);
+  const k = keep || {}, onT = new Set(k.tags || []), onK = new Set(k.kinds || []);
+  // "古い件数 / 全件数": every tag shows even when nothing is old enough yet
+  const n = x => `<span class="muted">${x.count}${x.count === x.total ? "" : `／全 ${x.total}`}</span>`;
+  const box2 = (attr, val, label, x, on) => `<label style="white-space:nowrap${x.count ? "" : ";opacity:.5"}" title="${esc(val)}"><input type="checkbox" ${attr}="${esc(val)}" ${on ? "checked" : ""}> ${esc(label)} ${n(x)}</label>`;
   box.innerHTML = `<div class="card" style="padding:8px;margin:0">
     <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap"><b>🧹 まとめて消す</b>
-      <input id="mon-purge-days" type="number" min="1" value="${days}" style="width:60px"> 日より前（${r.all} 件）・最大
-      <input id="mon-purge-limit" type="number" min="0" placeholder="全部" style="width:70px"> 件
-      <button class="btn btn-xs" id="mon-purge-reload">↻ 数え直す</button></div>
-    <div class="cal-legend" style="margin:4px 0">消すタグを選んでください（Outlook でも消え、削除済みアイテムに移ります。判定メモと要約は残ります）</div>
-    <div class="row" style="gap:8px;flex-wrap:wrap">
-      ${r.by_tag.map(t => `<label style="white-space:nowrap"><input type="checkbox" data-purgetag="${esc(t.tag)}" ${on.has(t.tag) ? "checked" : ""}> ${esc(t.tag)} <span class="muted">${t.count}</span></label>`).join("")}
-      ${r.untagged ? `<label style="white-space:nowrap"><input type="checkbox" id="mon-purge-untagged"> タグなし <span class="muted">${r.untagged}</span></label>` : ""}
-      ${!r.all ? '<span class="muted">対象のメールはありません</span>' : ""}</div>
-    <div class="row" style="gap:6px;margin-top:6px"><button class="btn primary" id="mon-purge-run" ${r.all ? "" : "disabled"}>選んだタグを消す…</button>
+      <input id="mon-purge-days" type="number" min="0" value="${days}" style="width:60px"> 日より前（0 = 期間を問わず）
+      ${[0, 7, 14, 30].map(d => `<button class="btn btn-xs${d === days ? " primary" : ""}" data-purgedays="${d}">${d ? d + " 日" : "全期間"}</button>`).join("")}
+      <span class="muted">対象 ${r.all}／全 ${r.total} 件</span>・最大 <input id="mon-purge-limit" type="number" min="0" placeholder="全部" style="width:70px"> 件</div>
+    <div class="cal-legend" style="margin:6px 0 2px">どれかに当てはまるメールを消します（数字 = この日数より前の件数／全件数）。Outlook でも消え、削除済みアイテムに移ります。判定メモと要約は残ります</div>
+    <div style="margin:4px 0"><b style="font-size:12px">🔎 件名に含む</b> <input id="mon-purge-kw" placeholder="例: Developer script exception / Salesforce" value="${esc(k.keyword || "")}" style="width:320px"></div>
+    ${r.by_tag.length ? `<div style="margin:4px 0"><b style="font-size:12px">🏷 タグ</b><div class="row" style="gap:8px;flex-wrap:wrap">${r.by_tag.map(t => box2("data-purgetag", t.tag, t.tag, t, onT.has(t.tag))).join("")}</div></div>` : ""}
+    ${r.by_kind.length ? `<div style="margin:4px 0"><b style="font-size:12px">📨 タグのない件名（多い順）</b>
+      <label style="white-space:nowrap;margin-left:8px"><input type="checkbox" id="mon-purge-untagged" ${k.untagged ? "checked" : ""}> タグなし全部 <span class="muted">${r.untagged}／全 ${r.untagged_total}</span></label>
+      <div style="display:grid;gap:2px;margin-top:2px">${r.by_kind.map(x => box2("data-purgekind", x.kind, x.kind.length > 90 ? x.kind.slice(0, 90) + "…" : x.kind, x, onK.has(x.kind))).join("")}</div></div>` : ""}
+    ${!r.total ? '<span class="muted">監視メールはありません</span>' : ""}
+    <div class="row" style="gap:6px;margin-top:6px"><button class="btn primary" id="mon-purge-run" ${r.total ? "" : "disabled"}>選んだものを消す…</button>
       <button class="btn" id="mon-purge-close">閉じる</button></div></div>`;
 }
 document.addEventListener("click", async e => {
   const id = e.target.id;
   if (id === "mon-purge-open") return monPurgeOpen();
   if (id === "mon-purge-close") { document.getElementById("mon-purge").outerHTML = monPurgeHtml(); return; }
-  if (id === "mon-purge-reload") { const s = monPurgeSel(); return monPurgeOpen(s.days, s.tags); }
+  if (id === "mon-purge-reload") { const s = monPurgeSel(); return monPurgeOpen(s.days, s); }
+  if (e.target.dataset.purgedays !== undefined) { const s = monPurgeSel(); return monPurgeOpen(+e.target.dataset.purgedays, s); }
   if (id !== "mon-purge-run") return;
   const s = monPurgeSel();
-  if (!s.tags.length && !s.untagged) { toast("消すタグを 1 つ以上選んでください"); return; }
+  if (!s.tags.length && !s.kinds.length && !s.untagged && !s.keyword) { toast("消すタグ・件名・言葉を 1 つ以上選んでください"); return; }
   try {
     const p = await api("/api/mail/monitor/purge", { ...s, dry_run: true });
     if (!p.count) { toast("条件に合うメールはありません"); return; }
     if (!confirm(`${s.days} 日より前の監視メール ${p.count} 件（${p.kinds} 種類・${p.oldest}〜${p.newest}）を消します。\n` +
-      `タグ: ${[...s.tags, ...(s.untagged ? ["タグなし"] : [])].join(", ")}\n\nOutlook でも削除します（削除済みアイテムに移るので、そこから戻せます）。よいですか？`)) return;
+      `条件: ${[...s.tags.map(t => "[" + t + "]"), ...(s.untagged ? ["タグなし全部"] : []), ...s.kinds.map(x => x.slice(0, 40)), ...(s.keyword ? [`件名に「${s.keyword}」`] : [])].join(" / ")}\n\nOutlook でも削除します（削除済みアイテムに移るので、そこから戻せます）。よいですか？`)) return;
     e.target.disabled = true; e.target.textContent = "消しています…";
     const r = await api("/api/mail/monitor/purge", { ...s, dry_run: false });
     toast(`${r.deleted} 件を消しました（Outlook ${r.outlook_deleted} 件削除${r.outlook_missing ? `・${r.outlook_missing} 件は Outlook に見つからず` : ""}）`);
     state.monOpen = true; monitorBoard();
-  } catch (er) { e.target.disabled = false; e.target.textContent = "選んだタグを消す…"; toast(er.message); }
+  } catch (er) { e.target.disabled = false; e.target.textContent = "選んだものを消す…"; toast(er.message); }
 });
 // q215: hide alert kinds by their subject tag ([SYS-IF:ALERT] -> SYS-IF) or one by one; hidden ones are only counted
 function monTagChips(r) {
