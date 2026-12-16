@@ -574,8 +574,9 @@ def kind_memo(kind: str, text: str, variant: str = "") -> dict[str, Any]:
 ALERT_TRASH = MAIL_DIR / "_deleted_alerts"  # purged alert files (kept on disk, out of the inbox)
 
 
-def _old_alerts(days: int, now: datetime | None = None) -> list[tuple[Path, dict[str, str], list[str]]]:
-    """Alert mails (status alert / monitor) dated more than `days` ago, oldest first, with their subject tags."""
+def _alerts(days: int, now: datetime | None = None) -> list[tuple[Path, dict[str, str], list[str], bool]]:
+    """Every alert mail (status alert / monitor), oldest first: (path, meta, subject tags, older than `days`).
+    days=0 counts every alert as old (no age limit)."""
     cutoff = (now or datetime.now().astimezone()) - timedelta(days=days)
     out = []
     for p in INBOX.glob("M-*.md"):
@@ -588,37 +589,56 @@ def _old_alerts(days: int, now: datetime | None = None) -> list[tuple[Path, dict
             continue
         if t.tzinfo is None:
             t = t.astimezone()
-        if t < cutoff:
-            out.append((p, meta, kind_tags(meta.get("kind", ""))))
+        out.append((p, meta, kind_tags(meta.get("kind", "")), days <= 0 or t < cutoff))
     out.sort(key=lambda x: x[1].get("date", ""))
     return out
 
 
 def purge_alerts(days: int = 30, tags: list[str] | None = None, untagged: bool = False, limit: int = 0,
-                 dry_run: bool = True, outlook: bool = True, now: datetime | None = None, app=None) -> dict[str, Any]:
-    """Bulk-delete old alert mails: those older than `days`, carrying one of `tags` (or no tag, with `untagged`;
-    tags=None = every alert). dry_run only counts (with a per-tag breakdown for the picker).
+                 dry_run: bool = True, outlook: bool = True, now: datetime | None = None, app=None,
+                 kinds: list[str] | None = None, keyword: str = "") -> dict[str, Any]:
+    """Bulk-delete old alert mails: older than `days` (0 = any age) and matching any of: a subject tag in `tags`,
+    no tag (`untagged`), a kind in `kinds` (alerts without tags, e.g. "Developer script exception from ..."), or
+    `keyword` in the subject. No condition at all = every old alert. dry_run only counts, with the picker's lists
+    (counts over every alert, so tags show even when none is old yet).
     Otherwise the mails are deleted in Outlook too (-> 削除済みアイテム), the files move to _deleted_alerts/ and
     their occurrences leave the board. Kind summaries and judgement memos stay for the next alert of the kind."""
     days = int(days)
-    if days < 1:
-        raise ValueError("日数は 1 以上で指定してください")
-    cands = _old_alerts(days, now)
-    by_tag: dict[str, int] = {}
-    no_tag = 0
-    for _, _, tg in cands:
+    if days < 0:
+        raise ValueError("日数は 0 以上で指定してください（0 = 期間を問わず）")
+    every = _alerts(days, now)
+    tag_n: dict[str, list[int]] = {}
+    kind_n: dict[str, list[int]] = {}
+    untag = [0, 0]
+    for _, meta, tg, old in every:
         for t in tg:
-            by_tag[t] = by_tag.get(t, 0) + 1
-        no_tag += not tg
-    want = set(tags or [])
-    sel = [c for c in cands if tags is None or want.intersection(c[2]) or (untagged and not c[2])]
+            c = tag_n.setdefault(t, [0, 0])
+            c[0] += old
+            c[1] += 1
+        if not tg:
+            untag[0] += old
+            untag[1] += 1
+            c = kind_n.setdefault(meta.get("kind") or "(件名なし)", [0, 0])
+            c[0] += old
+            c[1] += 1
+    want_t, want_k, kw = set(tags or []), set(kinds or []), (keyword or "").strip().lower()
+    any_cond = tags is not None or kinds is not None or untagged or kw
+
+    def hit(meta: dict[str, str], tg: list[str]) -> bool:
+        if not any_cond:
+            return True
+        return bool(want_t.intersection(tg) or (untagged and not tg) or (meta.get("kind") or "(件名なし)") in want_k
+                    or (kw and kw in str(meta.get("subject", "")).lower()))
+
+    sel = [c for c in every if c[3] and hit(c[1], c[2])]
     if limit and int(limit) > 0:
         sel = sel[:int(limit)]
-    res: dict[str, Any] = {"days": days, "count": len(sel), "kinds": len({c[1].get("kind", "") for c in sel}),
-                           "oldest": sel[0][1].get("date", "")[:10] if sel else "",
-                           "newest": sel[-1][1].get("date", "")[:10] if sel else "",
-                           "by_tag": [{"tag": t, "count": n} for t, n in sorted(by_tag.items(), key=lambda x: (-x[1], x[0]))],
-                           "untagged": no_tag, "all": len(cands)}
+    res: dict[str, Any] = {
+        "days": days, "count": len(sel), "kinds": len({c[1].get("kind", "") for c in sel}),
+        "oldest": sel[0][1].get("date", "")[:10] if sel else "", "newest": sel[-1][1].get("date", "")[:10] if sel else "",
+        "by_tag": [{"tag": t, "count": n[0], "total": n[1]} for t, n in sorted(tag_n.items(), key=lambda x: (-x[1][1], x[0]))],
+        "by_kind": [{"kind": k, "count": n[0], "total": n[1]} for k, n in sorted(kind_n.items(), key=lambda x: (-x[1][1], x[0]))][:15],
+        "untagged": untag[0], "untagged_total": untag[1], "all": sum(c[3] for c in every), "total": len(every)}
     if dry_run or not sel:
         return res
     ol = {"deleted": [], "missing": []}
@@ -631,7 +651,7 @@ def purge_alerts(days: int = 30, tags: list[str] | None = None, untagged: bool =
             raise ValueError(str(exc)) from exc
     ALERT_TRASH.mkdir(parents=True, exist_ok=True)
     gone = set()
-    for p, _, _ in sel:
+    for p, *_ in sel:
         p.replace(ALERT_TRASH / p.name)
         gone.add(p.stem)
     kinds = _kinds()
