@@ -131,6 +131,9 @@ def test_board_by_day_with_totals_and_quiet_hidden_tags(ws):
     r = mt.monitor_board(now=now, hours=3, unit="day")
     assert r["unit"] == "day" and r["start"].startswith("2026-12-13T00:00") and r["totals"] == [1, 0, 2]
     assert r["kinds"][0]["hours"] == [1, 0, 2]
+    sm = r["slot_mails"]  # the mails behind each bar, newest first, numbered by inbox id
+    assert [len(x) for x in sm] == [1, 0, 2] and sm[2][0]["at"] == "12/15 22:00" and sm[2][0]["no"].startswith("#")
+    assert sm[2][0]["subject"] == "[SYS-IF:ALERT] job 2"
     mt.set_hidden(tag="OLD-IF")  # hidden, nothing in the window: still offered so it can be shown again
     tags = {t["tag"]: t for t in mt.monitor_board(now=now, hours=3, unit="day")["tags"]}
     assert tags["OLD-IF"]["hidden"] and tags["SYS-IF"]["recent"] == 3

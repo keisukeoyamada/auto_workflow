@@ -741,11 +741,12 @@ def monitor_board(now: datetime | None = None, hours: int = 24, unit: str = "hou
     else:
         start = (now - timedelta(hours=hours - 1)).replace(minute=0, second=0, microsecond=0)
     step = 86400 if day else 3600
-    rows = []
+    rows, window_mails = [], []
     for k, row in _kinds().items():
         per = [0] * hours
         total, last, last_id = 0, "", ""
         variants: dict[str, dict[str, Any]] = {}
+        in_window: list[tuple[int, str, str]] = []  # (slot, date, mail id) for the chart's per-bar mail list
         for occ in row.get("seen", []):
             at, mid, var = occ[0], occ[1], (occ[2] if len(occ) > 2 else "")
             try:
@@ -763,6 +764,7 @@ def monitor_board(now: datetime | None = None, hours: int = 24, unit: str = "hou
                 slot = min(hours - 1, int((t - start).total_seconds() // step))
                 per[slot] += 1
                 v["hours"][slot] += 1
+                in_window.append((slot, at, mid))
         if not sum(per):
             continue
         for v in variants.values():
@@ -781,6 +783,7 @@ def monitor_board(now: datetime | None = None, hours: int = 24, unit: str = "hou
         if k in hidden_kinds or hidden_tags.intersection(tags):
             hidden_rows += 1
             continue
+        window_mails += [(s, at, mid, k) for s, at, mid in in_window]
         rows.append({"kind": k, "tags": tags, "user_tags": user_tags(k, rules), "summary": row.get("summary", ""), "folder": row.get("folder", ""), "hours": per,
                      "recent": sum(per), "total": total, "last": last, "last_id": last_id,
                      "burst": max(per) >= (BURST * 4 if day else BURST), "memos": row.get("memos", [])[-3:][::-1], "variants": vlist})
@@ -790,8 +793,27 @@ def monitor_board(now: datetime | None = None, hours: int = 24, unit: str = "hou
     tags = [{"tag": t, "kinds": c[0], "recent": c[1], "hidden": t in hidden_tags}
             for t, c in sorted(tag_count.items(), key=lambda x: (-x[1][1], -x[1][0], x[0]))]
     totals = [sum(r["hours"][i] for r in rows) for i in range(hours)]
+    slot_mails = _slot_mails(window_mails, hours, day)
     return {"start": start.isoformat(timespec="minutes"), "hours": hours, "unit": "day" if day else "hour", "kinds": rows,
-            "tags": tags, "totals": totals, "hidden": hidden_rows, "hidden_kinds": sorted(hidden_kinds)}
+            "tags": tags, "totals": totals, "slot_mails": slot_mails, "hidden": hidden_rows, "hidden_kinds": sorted(hidden_kinds)}
+
+
+SLOT_MAILS = 30  # mails listed per chart bar (newest first); the bar's count stays exact
+
+
+def _slot_mails(items: list[tuple[int, str, str, str]], slots: int, day: bool) -> list[list[dict[str, str]]]:
+    """Per chart bar: the mails behind it as {no: "#1427", id, at, subject} (number = the inbox id, unique and stable)."""
+    out: list[list[dict[str, str]]] = [[] for _ in range(slots)]
+    for s, at, mid, kind in sorted(items, key=lambda x: x[1], reverse=True):
+        if len(out[s]) >= SLOT_MAILS:
+            continue
+        try:
+            subject = re.sub(r"^\s*\[(?:external|外部|外部メール|ext)\]\s*", "", read_head(INBOX / f"{mid}.md").get("subject") or kind, flags=re.I)
+        except OSError:  # purged / moved: the kind still says what it was
+            subject = kind
+        out[s].append({"no": "#" + mid.split("-")[-1].lstrip("0"), "id": mid,
+                       "at": at[5:16].replace("-", "/").replace("T", " ") if day else at[11:16], "subject": subject})
+    return out
 
 
 def pending() -> list[Path]:
