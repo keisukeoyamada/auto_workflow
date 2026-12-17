@@ -79,3 +79,49 @@ def test_read_docx_numbers_paragraphs_and_marks_highlights(tmp_path):
 def test_docx_tools_are_allowed_and_check_their_own_paths(env):
     assert mr.check("mcp__docx__read_docx", "") is None
     assert mr.check("Write", str(env.tmp / "elsewhere" / "x.docx")) is not None   # edit_docx uses this rule
+
+
+def _pptx(path):
+    """Two slides listed in reverse file order (show order comes from presentation.xml), a table, notes, a hidden slide."""
+    import zipfile
+    ns = ('xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+          'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+    rel = 'http://schemas.openxmlformats.org/package/2006/relationships'
+    sp = lambda t: f'<p:sp><p:txBody><a:p><a:r><a:t>{t}</a:t></a:r></a:p></p:txBody></p:sp>'
+    tbl = ('<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>企業</a:t></a:r></a:p></a:txBody></a:tc>'
+           '<a:tc><a:txBody><a:p><a:r><a:t>回線</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>')
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("ppt/presentation.xml", f'<p:presentation {ns}><p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId1"/></p:sldIdLst></p:presentation>')
+        z.writestr("ppt/_rels/presentation.xml.rels", f'<Relationships xmlns="{rel}"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>')
+        z.writestr("ppt/slides/slide2.xml", f'<p:sld {ns}><p:cSld><p:spTree>{sp("12月度 定例")}{tbl}</p:spTree></p:cSld></p:sld>')
+        z.writestr("ppt/slides/slide1.xml", f'<p:sld {ns} show="0"><p:cSld><p:spTree>{sp("Appendix")}</p:spTree></p:cSld></p:sld>')
+        z.writestr("ppt/slides/_rels/slide1.xml.rels", f'<Relationships xmlns="{rel}"><Relationship Id="rId9" Target="../notesSlides/notesSlide1.xml"/></Relationships>')
+        z.writestr("ppt/notesSlides/notesSlide1.xml", f'<p:notes {ns}><p:cSld><p:spTree>{sp("補足のメモ")}{sp("2")}</p:spTree></p:cSld></p:notes>')
+
+
+def test_read_pptx_in_show_order_with_tables_and_notes(tmp_path, env):
+    from nakama.work import docx_tools
+    f = tmp_path / "deck.pptx"
+    _pptx(f)
+    assert docx_tools.read_pptx(str(f)).splitlines() == [
+        "=== スライド 1", "12月度 定例", "| 企業 | 回線 |",
+        "=== スライド 2（非表示）", "Appendix", "（ノート）補足のメモ"]       # the slide number in the notes is dropped
+    assert "mcp__docx__read_pptx" in mr.DOCX_TOOLS and "read_pptx" in mr._system()
+
+
+def test_write_and_edit_keep_a_backup_of_the_original(env, monkeypatch):
+    import asyncio
+    monkeypatch.setattr(mr, "BACKUP_DIR", env.tmp / "bk")
+    memo = env.deck / "20261217" / "memo.md"
+    memo.parent.mkdir()
+    memo.write_text("前の版", encoding="utf-8")
+    guard = mr._hook("")
+    assert asyncio.run(guard({"tool_name": "Edit", "tool_input": {"file_path": str(memo)}}, None, None)) == {}
+    kept = list((env.tmp / "bk").glob("memo_退避_*.md"))
+    assert len(kept) == 1 and kept[0].read_text(encoding="utf-8") == "前の版"
+    new = env.deck / "20261217" / "new.md"                                       # a new file: nothing to keep
+    assert asyncio.run(guard({"tool_name": "Write", "tool_input": {"file_path": str(new)}}, None, None)) == {}
+    assert len(list((env.tmp / "bk").iterdir())) == 1
+    denied = asyncio.run(guard({"tool_name": "Write", "tool_input": {"file_path": str(env.tmp / "x.md")}}, None, None))
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny" and len(list((env.tmp / "bk").iterdir())) == 1

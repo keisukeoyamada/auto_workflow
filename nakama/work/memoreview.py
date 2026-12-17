@@ -16,6 +16,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 from datetime import datetime
@@ -105,7 +106,13 @@ def check(tool: str, raw: str, extra_root: str = "") -> str | None:
 def _hook(extra_root: str):
     async def guard(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
         args = input_data.get("tool_input") or {}
-        reason = check(input_data.get("tool_name", ""), str(args.get("file_path") or args.get("path") or ""), extra_root)
+        name, target = input_data.get("tool_name", ""), str(args.get("file_path") or args.get("path") or "")
+        reason = check(name, target, extra_root)
+        if not reason and name in WRITE_TOOLS:
+            try:
+                backup(target)  # the original is kept before Write / Edit change it
+            except OSError as exc:
+                reason = f"退避ファイルを作れなかったので書き込みません: {exc}"
         if reason:
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                            "permissionDecisionReason": reason}}
@@ -244,10 +251,25 @@ def _system() -> str:
             f"スキルの付属ファイル（必要に応じて Read で読む。reference や examples の参照指示があれば必ず読む）:\n{files}\n\n"
             "Word（.docx）は Read では読めないので mcp__docx__read_docx で読み、直すときは mcp__docx__edit_docx を使う"
             "（自動で退避ファイルを作る。直した所は既定でピンクのハイライト）。"
+            "PowerPoint（.pptx）も Read では読めないので mcp__docx__read_pptx で読む（スライド番号順の文字・表・ノート）。"
+            "議事メモを投影資料から更新するときは、同じフォルダの .pptx をこれで読んでから書く。"
+            "Write / Edit で既存のファイルを書き換えると、元のファイルは自動で退避される（退避先を答えに書く）。"
             "ファイルの編集・書き込みは、利用者が明示的に頼んだときだけ行う（先に何をどう変えるか示す）。日本語で答える。")
 
 
-DOCX_TOOLS = ["mcp__docx__read_docx", "mcp__docx__edit_docx"]
+DOCX_TOOLS = ["mcp__docx__read_docx", "mcp__docx__edit_docx", "mcp__docx__read_pptx"]
+BACKUP_DIR = DIR / "backup"  # originals before any change (Word edits and Write / Edit); kept, never pruned
+
+
+def backup(path: str) -> Path | None:
+    """Copy an existing file into BACKUP_DIR before it is changed (name_退避_YYYYmmdd-HHMMSS.ext). None if it is new."""
+    src = Path(path).expanduser()
+    if not src.is_file():
+        return None
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    dst = BACKUP_DIR / f"{src.stem}_退避_{datetime.now():%Y%m%d-%H%M%S}{src.suffix}"
+    shutil.copy2(src, dst)
+    return dst
 
 
 def _docx_server(extra_root: str):
@@ -278,17 +300,29 @@ def _docx_server(extra_root: str):
         if reason:
             return err(reason)
         try:
-            r = await asyncio.to_thread(docx_tools.edit_docx, path, list(args.get("edits") or []), DIR / "backup")
+            r = await asyncio.to_thread(docx_tools.edit_docx, path, list(args.get("edits") or []), BACKUP_DIR)
         except Exception as exc:  # noqa: BLE001
             return err(f"直せませんでした（何も書き込んでいません）: {exc}")
         return ok(json.dumps(r, ensure_ascii=False))
 
+    async def read_ppt(args: dict[str, Any]) -> dict[str, Any]:
+        path = str(args.get("path", ""))
+        reason = check("Read", path, extra_root)
+        if reason:
+            return err(reason)
+        try:
+            return ok(await asyncio.to_thread(docx_tools.read_pptx, path))
+        except Exception as exc:  # noqa: BLE001 - reported to the model
+            return err(f"読めませんでした: {exc}")
+
+    t_ppt = tool("read_pptx", "PowerPoint(.pptx) を読む。スライド番号順に文字・表（| 区切りの行）・ノート。図やグラフの中身は読めない。",
+                 {"path": str})(read_ppt)
     t_read = tool("read_docx", "Word(.docx) を読む。段落番号つき、ハイライトは [[yellow:…]] [[pink:…]]、箇条書きは「•」。",
                   {"path": str})(read)
     t_edit = tool("edit_docx", "Word(.docx) を直す（Windows）。自動で退避ファイルを作る。edits=[{para, old, new, highlight}] で"
                   "段落 para の old を new に置換、{after, text, highlight} で段落 after の後に追加。highlight は pink(既定)/green/yellow/none。"
                   "old は read_docx で読んだとおりの文字列（[[ ]] の印は含めない）。", {"path": str, "edits": list})(edit)
-    return create_sdk_mcp_server("docx", tools=[t_read, t_edit])
+    return create_sdk_mcp_server("docx", tools=[t_read, t_edit, t_ppt])
 
 
 def _call_claude(turns: list[dict[str, Any]], extra_root: str = "") -> tuple[str, float]:

@@ -1,4 +1,6 @@
-"""Word (.docx) tools for the 議事メモレビュー agent: read with highlights, and edit with a backup.
+"""Word (.docx) / PowerPoint (.pptx) tools for the 議事メモレビュー agent: read, and edit Word with a backup.
+
+- read_pptx: the slides' text in show order (tables as rows, speaker notes), parsed from the XML (any OS).
 
 - read_docx: parses word/document.xml directly (any OS). Each paragraph is numbered like Word's Paragraphs(n);
   highlighted runs are shown as [[色:text]] and list paragraphs start with "•".
@@ -61,6 +63,77 @@ def read_docx(path: str) -> str:
                 parts.append((color, text))
         line = "".join(f"[[{c}:{s}]]" if c and c not in ("none", "white") else s for c, s in parts)
         out.append(f"{i:04d} {bullet}{line}")
+    text = "\n".join(out)
+    return text if len(text) <= MAX_CHARS else text[:MAX_CHARS] + "\n…（長いため以降は省略）"
+
+
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+P_NS = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+R_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+
+
+def _rels(z: zipfile.ZipFile, part: str) -> dict[str, str]:
+    """Relationship id -> target part name (e.g. rId2 -> ppt/slides/slide1.xml)."""
+    folder, name = part.rsplit("/", 1)
+    try:
+        root = ET.fromstring(z.read(f"{folder}/_rels/{name}.rels"))
+    except KeyError:
+        return {}
+    out = {}
+    for r in root.findall(f"{REL}Relationship"):
+        target = r.get("Target", "")
+        if r.get("TargetMode") == "External":
+            continue
+        parts = (target.lstrip("/") if target.startswith("/") else f"{folder}/{target}").split("/")
+        norm: list[str] = []
+        for p in parts:  # resolve "../"
+            if p == "..":
+                if norm:
+                    norm.pop()
+            elif p and p != ".":
+                norm.append(p)
+        out[r.get("Id", "")] = "/".join(norm)
+    return out
+
+
+def _shape_lines(node) -> list[str]:
+    """Text of the shapes on a slide in document order: one line per paragraph, a table row as `a | b | c`."""
+    lines: list[str] = []
+    for el in node.iter():
+        if el.tag == f"{A}tbl":
+            for tr in el.findall(f"{A}tr"):
+                cells = [" / ".join("".join(t.text or "" for t in p.iter(f"{A}t")) for p in tc.iter(f"{A}p")).strip(" /")
+                         for tc in tr.findall(f"{A}tc")]
+                if any(cells):
+                    lines.append("| " + " | ".join(cells) + " |")
+            el.clear()  # its paragraphs are done; keep them out of the loop below
+        elif el.tag == f"{A}p":
+            text = "".join(t.text or "" for t in el.iter(f"{A}t")).strip()
+            if text:
+                lines.append(text)
+    return lines
+
+
+def read_pptx(path: str) -> str:
+    """Slides in show order: `=== スライド 3` then its text (tables as rows), then its speaker notes.
+    Hidden slides are marked. Charts / pictures are not read (no text in them)."""
+    with zipfile.ZipFile(path) as z:
+        pres = "ppt/presentation.xml"
+        rels = _rels(z, pres)
+        ids = ET.fromstring(z.read(pres)).find(f"{P_NS}sldIdLst")
+        order = [rels.get(s.get(f"{R_NS}id", ""), "") for s in (ids if ids is not None else [])]
+        out = []
+        for n, part in enumerate([p for p in order if p], start=1):
+            root = ET.fromstring(z.read(part))
+            hidden = "（非表示）" if root.get("show") == "0" else ""
+            out.append(f"=== スライド {n}{hidden}")
+            out += _shape_lines(root.find(f"{P_NS}cSld") if root.find(f"{P_NS}cSld") is not None else root)
+            notes = [p for p in _rels(z, part).values() if "notesSlide" in p]
+            if notes:
+                note = [ln for ln in _shape_lines(ET.fromstring(z.read(notes[0]))) if not ln.isdigit()]
+                if note:
+                    out.append("（ノート）" + " / ".join(note))
     text = "\n".join(out)
     return text if len(text) <= MAX_CHARS else text[:MAX_CHARS] + "\n…（長いため以降は省略）"
 
