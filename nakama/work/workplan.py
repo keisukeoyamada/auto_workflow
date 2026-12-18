@@ -21,6 +21,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -38,7 +39,10 @@ SETTINGS = WORKSPACE_DIR / "workplan" / "settings.json"
 COLS = {"kind": 2, "major": 3, "minor": 4, "menu": 5, "task": 7, "content": 8, "flag": 9, "date": 10,
         "plan": 11, "actual": 12, "who": 14}
 HEADERS = {"kind": "作業分類", "major": "大分類", "minor": "小分類", "menu": "作業概要", "task": "作業名", "content": "内容",
-           "flag": "見込/実績", "date": "対応日", "plan": "見込工数*", "actual": "実績工数*", "who": "作業者"}
+           "flag": "見込/実績", "date": "対応日", "plan": "見込工数*", "actual": "実績工数*", "who": "作業者",
+           "transfer": "移管作業"}  # optional; filled from past rows of the same task (see transfer_for)
+TRANSFER_KIND = "運用"   # only these rows take 移管作業 (the sheet greys it out for 管理 / その他)
+YELLOW, NO_FILL = 65535, -4142  # Interior.Color yellow / ColorIndex xlNone
 REQUIRED = ("task", "date", "plan", "actual", "who")
 TEXT_KEYS = ("kind", "major", "minor", "menu", "task", "content", "flag")
 CACHE = WORKSPACE_DIR / "workplan" / "cache.json"  # parsed rows of the closed workbook, keyed by its mtime + size
@@ -278,7 +282,8 @@ def load(force: bool = False) -> dict[str, Any]:
                 disk = json.loads(CACHE.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 disk = {}
-            if not force and disk.get("key") == key and disk.get("stamp") == stamp and disk.get("sheet") == s["sheet"]:
+            if (not force and disk.get("key") == key and disk.get("stamp") == stamp and disk.get("sheet") == s["sheet"]
+                    and "transfers" in (disk.get("data") or {})):  # caches from before 移管作業 are parsed again
                 _use_columns(disk["cols"])
                 data = disk["data"] | {"source": "cache"}
                 _cache[key] = {"at": time.time(), "data": data}
@@ -289,7 +294,7 @@ def load(force: bool = False) -> dict[str, Any]:
         _note_header(_header_texts(tuple(vals[s["header_row"] - 1])))
         _use_columns(detect_columns(tuple(vals[s["header_row"] - 1])))
         width = max(COLS.values())
-        rows, last_dated, catalog = [], s["header_row"], {}
+        rows, last_dated, catalog, transfers = [], s["header_row"], {}, {}
         for i, v in enumerate(vals, start=1):
             if i <= s["header_row"]:
                 continue
@@ -300,12 +305,18 @@ def load(force: bool = False) -> dict[str, Any]:
                 task = str(v[COLS["task"] - 1] or "").strip()
                 if task:  # categories of every task name (anyone's rows), newest wins
                     catalog[task] = {k: str(v[COLS[k] - 1] or "").strip() for k in ("kind", "major", "minor", "menu")}
+                    tv = str(v[COLS["transfer"] - 1] or "").strip() if "transfer" in COLS else ""
+                    if tv:  # 移管作業 of the task (month tags dropped), newest wins
+                        transfers[task_key(task)] = tv
             if not day or s["member"] not in str(v[COLS["who"] - 1] or ""):
                 continue
             row = {k: (str(v[COLS[k] - 1] or "").strip() if k in COLS else "") for k in TEXT_KEYS}
-            row.update(row=i, date=day.isoformat(), plan=_num(v[COLS["plan"] - 1]), actual=_num(v[COLS["actual"] - 1]))
+            row.update(row=i, date=day.isoformat(), plan=_num(v[COLS["plan"] - 1]), actual=_num(v[COLS["actual"] - 1]),
+                       transfer=str(v[COLS["transfer"] - 1] or "").strip() if "transfer" in COLS else "")
             rows.append(row)
-        data = {"rows": rows, "catalog": catalog, "last_dated": last_dated, "source": source, "read_at": datetime.now().isoformat(timespec="seconds")}
+        for row in rows:  # what the sheet would get: the known value, or ask at the evening meeting
+            row["transfer_auto"], row["transfer_ask"] = transfer_for(row, transfers)
+        data = {"rows": rows, "catalog": catalog, "transfers": transfers, "last_dated": last_dated, "source": source, "read_at": datetime.now().isoformat(timespec="seconds")}
         _cache[key] = {"at": time.time(), "data": data}
         if source == "file":  # keep the parse of the closed file (next start / next read skips the 2 MB workbook)
             try:
@@ -315,6 +326,42 @@ def load(force: bool = False) -> dict[str, Any]:
             except OSError:
                 pass
         return data
+
+
+def task_key(task: str) -> str:
+    """作業名 without its month tag, so 「問い合わせ対応（202612）」 and 「202612障害対応」 match the rows of other
+    months."""
+    t = unicodedata.normalize("NFKC", task or "")
+    t = re.sub(r"[(]?\d{6}[)]?", "", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def transfer_for(row: dict[str, Any], transfers: dict[str, str]) -> tuple[str, bool]:
+    """(移管作業 to write, ask?) for a row: 運用 rows take the value past rows of the same task had; a 運用 task never
+    given one is to be asked (yellow). Other kinds, and rows that already have a value, get nothing."""
+    if row.get("transfer") or str(row.get("kind") or "").strip() != TRANSFER_KIND:
+        return "", False
+    known = transfers.get(task_key(str(row.get("task") or "")), "")
+    return known, not known
+
+
+def _fill_transfer(ws, rr: int, row: dict[str, Any], transfers: dict[str, str]) -> str:
+    """Write 移管作業 into an empty cell of a 運用 row, or paint it yellow to ask. Returns "filled" / "ask" / ""."""
+    if "transfer" not in COLS:
+        return ""
+    cell = ws.Cells(rr, COLS["transfer"])
+    if str(cell.Value or "").strip():
+        return ""
+    value, ask = transfer_for({**row, "transfer": ""}, transfers)
+    if value:
+        cell.Value = value
+        if int(cell.Interior.Color) == YELLOW:  # asked earlier, answered by the catalog now
+            cell.Interior.ColorIndex = NO_FILL
+        return "filled"
+    if ask:
+        cell.Interior.Color = YELLOW
+        return "ask"
+    return ""
 
 
 # ---------- views ----------
@@ -442,6 +489,8 @@ def propose_plan(day: str) -> dict[str, Any]:
         return {"date": day, "exists": False, "rows": [], "tsv": ""}
     base = [r for r in data["rows"] if r["date"] == before[-1]]
     rows = [{**{k: r[k] for k in TEXT_KEYS}, "date": day, "plan": r["actual"] or r["plan"], "actual": 0.0} for r in base]
+    for r in rows:  # 移管作業 the new row will get (or be asked about)
+        r["transfer_auto"], r["transfer_ask"] = transfer_for(r, data.get("transfers") or {})
     return {"date": day, "exists": False, "from": before[-1], "rows": rows, "tsv": to_tsv(rows), "layout": layout()}
 
 
@@ -527,17 +576,23 @@ def apply_actuals(day: str, values: dict[str, Any]) -> dict[str, Any]:
             raise WorkplanError(f"{r} 行目の時間が範囲外です: {h}")
         content = v.get("content")
         plan.append((r, h, None if content is None else str(content).strip()[:500]))
+    transfers = _transfers_for_write() if "transfer" in COLS else {}
+    marks = {"filled": 0, "ask": 0}
     for r, h, content in plan:
         ws.Cells(r, COLS["actual"]).Value = h
         if content is not None and str(ws.Cells(r, COLS["content"]).Value or "").strip() != content:
             ws.Cells(r, COLS["content"]).Value = content
+        m = _fill_transfer(ws, r, {"kind": ws.Cells(r, COLS["kind"]).Value if "kind" in COLS else "",
+                                   "task": ws.Cells(r, COLS["task"]).Value}, transfers)
+        if m:
+            marks[m] += 1
     bad = [r for r, h, content in plan  # read back: a co-author or a cell rule may have changed it
            if float(ws.Cells(r, COLS["actual"]).Value or 0) != h
            or (content is not None and str(ws.Cells(r, COLS["content"]).Value or "").strip() != content)]
     _cache.clear()
     if bad:
         raise WorkplanError(f"書いた値が Excel で確認できません（{', '.join(map(str, bad))} 行目）。Excel で確認してください")
-    return {"date": day, "rows": [r for r, _, _ in plan], "verified": True}
+    return {"date": day, "rows": [r for r, _, _ in plan], "verified": True, "transfer": marks}
 
 
 MTG_WORDS = ("MTG", "ミーティング", "会議")
@@ -612,6 +667,17 @@ def _write_row(ws, rr: int, row: dict[str, Any], serial: int, member: str) -> No
     ws.Cells(rr, COLS["plan"]).Value = float(row.get("plan") or 0)
     ws.Cells(rr, COLS["actual"]).Value = float(row.get("actual") or 0)
     ws.Cells(rr, COLS["who"]).Value = member
+    if "transfer" in COLS:  # an inserted row copies the row above's fill: start clean, then fill / ask
+        ws.Cells(rr, COLS["transfer"]).Value = ""
+        ws.Cells(rr, COLS["transfer"]).Interior.ColorIndex = NO_FILL
+        _fill_transfer(ws, rr, row, _transfers_for_write())
+
+
+def _transfers_for_write() -> dict[str, str]:
+    try:
+        return load().get("transfers") or {}
+    except WorkplanError:
+        return {}
 
 
 def _insert_into_day(ws, s: dict[str, Any], day: str, rows: list[dict[str, Any]], day_rows: list[int]) -> dict[str, Any]:

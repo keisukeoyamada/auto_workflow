@@ -349,6 +349,7 @@ __NAKAMA_ICON_HEAD__
   .wp-bar.plan { background: transparent; outline: 1.5px dashed var(--accent); outline-offset: -1.5px; }
   .wp-bar.act { background: var(--accent); }
   .wp-gap { color: var(--bad); font-weight: 600; }
+  .wp-ask { background: #fff59d; color: #5d4037; padding: 0 4px; border-radius: 3px; white-space: nowrap; }
   .wp-tbl input.num { width: 56px; text-align: right; }
   .ts-codes { --ts-base: #2f6fde; }
   @media (prefers-color-scheme: dark) { :root[data-theme="auto"] .ts-codes { --ts-base: #5b8def; } }
@@ -2817,14 +2818,14 @@ function wpPaintPlan() {
   const box = document.getElementById("wp-plan"), p = state.wpPlan; if (!box || !p) return;
   if (p.exists) {
     box.innerHTML = `<div class="cal-legend" style="margin:0">✓ ${wpMd(p.date)} の行は Excel にあります（見込 計 ${wpH(p.rows.reduce((a, r) => a + r.plan, 0))}h）</div>
-      <div class="tablewrap"><table class="wp-tbl"><tr><th>行</th><th>作業名</th><th>内容</th><th>見込</th><th>実績</th></tr>
-      ${p.rows.map(r => `<tr><td>${r.row}</td><td>${esc(r.task)}</td><td>${esc(r.content)}</td><td class="num">${wpH(r.plan)}</td><td class="num">${wpH(r.actual)}</td></tr>`).join("")}</table></div>`;
+      <div class="tablewrap"><table class="wp-tbl"><tr><th>行</th><th>作業名</th><th>内容</th><th>見込</th><th>実績</th><th>移管作業</th></tr>
+      ${p.rows.map(r => `<tr><td>${r.row}</td><td>${esc(r.task)}</td><td>${esc(r.content)}</td><td class="num">${wpH(r.plan)}</td><td class="num">${wpH(r.actual)}</td><td>${wpTransfer(r)}</td></tr>`).join("")}</table></div>`;
     return;
   }
   if (!p.rows.length) { box.innerHTML = '<div class="empty">元にする前の日の行がありません</div>'; return; }
   box.innerHTML = `<div class="cal-legend" style="margin:0">${wpMd(p.from)} の行をもとにした案（見込＝その日の実績）。直してから書き込むか、コピーして Excel の B 列に貼り付け（作業者は ${esc(wpWhoCol())} 列）</div>
     <div class="tablewrap"><table class="wp-tbl"><tr><th>作業名</th><th>内容</th><th>見込(h)</th><th></th></tr>
-    ${p.rows.map((r, i) => `<tr><td>${esc(r.task)}<div class="cal-legend" style="margin:0">${esc(r.kind)} / ${esc(r.menu)}</div></td>
+    ${p.rows.map((r, i) => `<tr><td>${esc(r.task)}<div class="cal-legend" style="margin:0">${esc(r.kind)} / ${esc(r.menu)}${r.transfer_auto || r.transfer_ask ? " ・移管作業: " + wpTransfer(r) : ""}</div></td>
       <td><input class="wp-pc" data-i="${i}" value="${esc(r.content)}" style="width:100%;min-width:200px"></td>
       <td><input class="num wp-ph" data-i="${i}" value="${wpH(r.plan)}" inputmode="decimal"></td>
       <td style="white-space:nowrap"><button class="btn btn-xs" data-wpmove="${i}:-1" title="上へ">↑</button><button class="btn btn-xs" data-wpmove="${i}:1" title="下へ">↓</button>
@@ -2834,6 +2835,13 @@ function wpPaintPlan() {
       <button class="btn" id="wp-psort" title="作業分類 → 大分類 → 小分類 → 作業概要 → 作業名 の順に一度で並べ替え（同じカテゴリがまとまる）">↕ カテゴリ順に並べる</button>
       <button class="btn" id="wp-pcopy">📋 貼り付け用をコピー</button><button class="btn primary" id="wp-pwrite">✍ Excel に書き込む</button></div>`;
   wpPlanSum();
+}
+// 移管作業: the sheet's value, the value it will get from past rows of the task, or ask (yellow cell)
+function wpTransfer(r) {
+  if (r.transfer) return esc(r.transfer);
+  if (r.transfer_auto) return `<span class="muted" title="Excel に反映すると、過去の同じ作業と同じ値を入れます">→ ${esc(r.transfer_auto)}</span>`;
+  if (r.transfer_ask) return '<span class="wp-ask" title="過去に無い対応。Excel に反映するとこのセルを黄色にします（夕会で確認）">❓ 夕会で確認</span>';
+  return "";
 }
 // q174: a suggested (or new) task -> editable row -> today's plan proposal, or straight into Excel as an extra row
 function wpMonthTag(task, day) {  // 「定常運用問い合わせ（202607）」 -> the plan day's month
@@ -2925,10 +2933,10 @@ async function wpLoadAct() {
       <span>Excel の実績 計 <b>${wpH(a.actual_total)}h</b></span>
       ${el === null || el === undefined ? "" : `<span title="始業から今まで（昼休みを除く）">経過 <b>${wpH(el)}h</b>（見込との差 <b class="${Math.abs(a.plan_total - el) >= 0.5 ? "wp-gap" : ""}">${a.plan_total - el >= 0 ? "残り " + wpH(a.plan_total - el) : "超過 " + wpH(el - a.plan_total)}h</b>・実績との差 <b class="${Math.abs(el - a.actual_total) >= 0.5 ? "wp-gap" : ""}">${wpH(el - a.actual_total)}h</b>）</span>`}</div>
     <div class="cal-legend" style="margin:0">勤怠の実働: ${a.target === null ? "未取込" : wpH(a.target) + "h"}。入っていない行は勤怠の実働を見込の比で配分した案（0.5h 単位）${a.note ? "・" + esc(a.note) : ""}</div>
-    <div class="tablewrap"><table class="wp-tbl"><tr><th>行</th><th>作業名</th><th>内容</th><th>見込</th><th>Excel の実績</th><th>案</th></tr>
-    ${a.rows.map(r => `<tr><td>${r.row}</td><td>${esc(r.task)}</td><td><input class="wp-ac" data-row="${r.row}" value="${esc(r.content)}" title="内容（Excel に反映で一緒に書き込み）" style="width:100%;min-width:200px"></td><td class="num">${wpH(r.plan)}</td><td class="num">${wpH(r.actual)}</td>
+    <div class="tablewrap"><table class="wp-tbl"><tr><th>行</th><th>作業名</th><th>移管作業</th><th>内容</th><th>見込</th><th>Excel の実績</th><th>案</th></tr>
+    ${a.rows.map(r => `<tr><td>${r.row}</td><td>${esc(r.task)}</td><td>${wpTransfer(r)}</td><td><input class="wp-ac" data-row="${r.row}" value="${esc(r.content)}" title="内容（Excel に反映で一緒に書き込み）" style="width:100%;min-width:200px"></td><td class="num">${wpH(r.plan)}</td><td class="num">${wpH(r.actual)}</td>
       <td><input class="num wp-ah" data-row="${r.row}" value="${wpH(r.proposed)}" inputmode="decimal"></td></tr>`).join("")}
-    <tr class="wp-sumrow"><td colspan="3">合計（SUM）</td><td class="num">${wpH(a.plan_total)}</td><td class="num">${wpH(a.actual_total)}</td><td class="num" id="wp-asum-cell"></td></tr></table></div>
+    <tr class="wp-sumrow"><td colspan="4">合計（SUM）</td><td class="num">${wpH(a.plan_total)}</td><td class="num">${wpH(a.actual_total)}</td><td class="num" id="wp-asum-cell"></td></tr></table></div>
     <div class="row" style="gap:6px;margin-top:6px"><span class="cal-legend" style="margin:0" id="wp-asum"></span>
       <button class="btn" id="wp-acopy" title="実績列（L）に縦に貼り付け">📋 実績列をコピー</button><button class="btn primary" id="wp-awrite">✍ Excel に反映</button></div>`;
   wpActSum();
@@ -3007,7 +3015,8 @@ function wpWire(main) {
         content: (document.querySelector(`.wp-ac[data-row="${r.row}"]`) || {}).value ?? r.content }]));
       const edited = rows.filter(r => values[String(r.row)].content !== r.content).length;
       if (!confirm(`${wpMd(state.wpActDate)} の実績 ${rows.length} 行${edited ? `（内容の変更 ${edited} 行を含む）` : ""}を共有 Excel に反映します。よろしいですか？`)) return;
-      try { await api("/api/workplan/apply_actuals", { date: state.wpActDate, values }); toast("Excel に反映しました（書いた値を確認済み）"); renderWorkplan(); }
+      try { const res = await api("/api/workplan/apply_actuals", { date: state.wpActDate, values }); const m = res.transfer || {};
+            toast(`Excel に反映しました（書いた値を確認済み）${m.filled ? `・移管作業 ${m.filled} 行を過去と同じ値で記入` : ""}${m.ask ? `・新しい対応 ${m.ask} 行の移管作業を黄色にしました（夕会で確認）` : ""}`); renderWorkplan(); }
       catch (e) { toast(e.message); }
     }
   });
