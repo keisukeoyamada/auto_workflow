@@ -275,3 +275,45 @@ def test_meetings_always_come_first(monkeypatch):
     # another タスク外MTG added: on top of the day
     wp.append_plan("2026-12-05", [{"task": "各種MTG", "content": "タスク外MTG(夕会)"}], extra=True)
     assert sheet.grid[(7, 8)] == "タスク外MTG(朝会)" and sheet.grid[(8, 8)] == "タスク外MTG(夕会)"
+
+
+class _Interior:
+    def __init__(self):
+        self.Color, self.ColorIndex = 16777215, -4142
+
+
+class _ColorSheet(_Sheet):
+    """_Sheet plus cell fills (Interior), for 移管作業."""
+    def __init__(self, rows):
+        super().__init__(rows)
+        self.fill = {}
+
+    def Cells(self, r, c):  # noqa: N802
+        cell = _Cell(self.grid, r, c)
+        cell.Interior = self.fill.setdefault((r, c), _Interior())
+        return cell
+
+
+def test_transfer_comes_from_past_rows_or_is_asked_in_yellow(monkeypatch):
+    transfers = {"問い合わせ対応": "問い合わせ区分A", "障害対応": "障害区分B"}
+    assert wp.task_key("問い合わせ対応（202612）") == "問い合わせ対応"
+    assert wp.task_key("202612障害対応") == "障害対応"
+    assert wp.transfer_for({"kind": "運用", "task": "問い合わせ対応（202701）"}, transfers) == ("問い合わせ区分A", False)
+    assert wp.transfer_for({"kind": "運用", "task": "新しい作業（202612）"}, transfers) == ("", True)   # never given: ask
+    assert wp.transfer_for({"kind": "管理", "task": "定例MTG"}, transfers) == ("", False)                   # greyed kinds: nothing
+    assert wp.transfer_for({"kind": "運用", "task": "x", "transfer": "既に入力"}, transfers) == ("", False)
+
+    sheet = _ColorSheet({5: (_serial("2026-12-18"), "Me"), 6: (_serial("2026-12-18"), "Me"), 7: (_serial("2026-12-18"), "Me")})
+    for r, kind, task in ((5, "運用", "問い合わせ対応（202612）"), (6, "運用", "新しい作業（202612）"), (7, "管理", "定例MTG")):
+        sheet.grid[(r, 2)], sheet.grid[(r, 7)] = kind, task
+    monkeypatch.setattr(wp, "_sheet_for_write", lambda: ({"member": "Me", "header_row": 3}, sheet))
+    monkeypatch.setattr(wp, "COLS", {"kind": 2, "task": 7, "content": 8, "date": 10, "plan": 11, "actual": 12, "transfer": 13, "who": 14})
+    monkeypatch.setattr(wp, "load", lambda force=False: {"transfers": transfers})
+    r = wp.apply_actuals("2026-12-18", {"5": 1, "6": 2, "7": 1})
+    assert r["transfer"] == {"filled": 1, "ask": 1}
+    assert sheet.grid[(5, 13)] == "問い合わせ区分A" and sheet.fill[(5, 13)].Color == 16777215
+    assert not sheet.grid.get((6, 13)) and sheet.fill[(6, 13)].Color == wp.YELLOW                   # new task: yellow
+    assert not sheet.grid.get((7, 13)) and sheet.fill[(7, 13)].Color == 16777215                    # 管理: untouched
+    transfers["新しい作業"] = "問い合わせ区分A"                                       # answered at the meeting
+    wp.apply_actuals("2026-12-18", {"6": 2})
+    assert sheet.grid[(6, 13)] == "問い合わせ区分A" and sheet.fill[(6, 13)].ColorIndex == wp.NO_FILL
